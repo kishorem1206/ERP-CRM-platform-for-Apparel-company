@@ -20,6 +20,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
 from app.domain.business_rules import BusinessRulesError
+from app.models.inventory import InventoryTransaction
 from app.models.master import Product, ProductVariant, Warehouse
 from app.models.retail import (
     RetailCoupon, RetailCouponRedemption, RetailCustomer, RetailEstimate, RetailEstimateItem, RetailInvoice,
@@ -562,6 +563,17 @@ class RetailService(RetailCreditMixin, RetailEngagementMixin):
             customer=customer, coupon_code=body.coupon_code, redeem_points=body.redeem_points, on=today,
         )
         benefits = totals.pop("_benefits")
+        # Every line needs a unit for the stock ledger: the product's own, else
+        # the unit its stock was recorded in. Checked before anything is saved.
+        for line in lines:
+            if not line["unit_id"]:
+                line["unit_id"] = (await self.db.execute(
+                    select(InventoryTransaction.unit_id).where(
+                        InventoryTransaction.product_id == line["product_id"], InventoryTransaction.company_id == company_id,
+                    ).order_by(InventoryTransaction.created_at.desc()).limit(1)
+                )).scalar_one_or_none()
+            if not line["unit_id"]:
+                raise BusinessRulesError("NO_UNIT", f"{line['description']} has no unit set in the product master")
         coupon = benefits["coupon"]
         total = totals["total_amount"]
         paid_now = total if body.payment_mode == "cash" else _q(body.amount_paid_now or Decimal("0"))

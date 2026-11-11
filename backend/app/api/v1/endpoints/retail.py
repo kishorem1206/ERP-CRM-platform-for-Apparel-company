@@ -556,3 +556,54 @@ async def get_return(return_id: UUID, db: DBSession, user: AuthUser):
     if not r:
         raise HTTPException(404, "Return not found")
     return ApiResponse(success=True, data=_return_out(r))
+
+
+# ── Stage 4: dashboard and reports ────────────────────────────────────────────
+
+@router.get("/dashboard")
+async def retail_dashboard(db: DBSession, user: AuthUser, from_date: date | None = None, to_date: date | None = None):
+    user.require("retail.view")
+    from app.services.retail_reports import RetailReports, default_range
+    start, end = default_range(from_date, to_date)
+    data = await RetailReports(db).dashboard(user.company_id, start, end)
+    return ApiResponse(success=True, data={"from_date": start, "to_date": end, **data})
+
+
+@router.get("/reports")
+async def list_reports(user: AuthUser):
+    user.require("retail.view")
+    from app.services.retail_reports import REPORTS
+    return ApiResponse(success=True, data=[{"key": k, **v} for k, v in REPORTS.items()])
+
+
+@router.get("/reports/{key}")
+async def run_report(
+    key: str, db: DBSession, user: AuthUser, from_date: date | None = None, to_date: date | None = None,
+    customer_id: UUID | None = None, format: str = "json",
+):
+    """One retail report as JSON, an Excel file (format=xlsx) or a PDF (format=pdf)."""
+    user.require("retail.view")
+    from fastapi.responses import Response
+    from app.models.company import Company
+    from app.services.retail_reports import REPORTS, RetailReports, default_range, to_pdf, to_xlsx
+    start, end = default_range(from_date, to_date)
+    report = await RetailReports(db).run(key, user.company_id, start, end, customer_id)
+    subtitle = "As of " + date.today().strftime("%d %b %Y") if REPORTS[key].get("as_of") else f"{start:%d %b %Y} – {end:%d %b %Y}"
+    if key == "customer_history" and customer_id:
+        c = await RetailService(db).get_customer(customer_id, user.company_id)
+        if c:
+            subtitle = f"{c.name} ({c.mobile}) · {subtitle}"
+    filename = f"{report['title'].replace(' ', '_')}_{start:%Y%m%d}-{end:%Y%m%d}"
+    if format == "xlsx":
+        return Response(
+            content=to_xlsx(report, subtitle),
+            media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+            headers={"Content-Disposition": f'attachment; filename="{filename}.xlsx"'},
+        )
+    if format == "pdf":
+        company = (await db.execute(select(Company.name).where(Company.id == user.company_id))).scalar_one_or_none()
+        return Response(
+            content=to_pdf(report, subtitle, company), media_type="application/pdf",
+            headers={"Content-Disposition": f'attachment; filename="{filename}.pdf"'},
+        )
+    return ApiResponse(success=True, data={**report, "subtitle": subtitle, "from_date": start, "to_date": end})

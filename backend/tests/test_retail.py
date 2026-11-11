@@ -406,3 +406,92 @@ def test_retail_credit_collections_and_returns():
     assert r["cash_cancel"] == ("cancelled", "unpaid", Decimal("1000"))
     # b1 cancelled (0); b2 fully returned (0); b3 ₹1000 -> spent 1000, 1 item
     assert r["stats"] == (Decimal("1000.00"), Decimal("1.000"))
+
+
+async def _reports_scenario():
+    from app.schemas.retail import RetailCouponIn, RetailReturnCreate, RetailReturnLineIn
+    from app.services.retail_reports import RetailReports, to_pdf, to_xlsx
+
+    async with AsyncSessionLocal() as db:
+        try:
+            user_id, company_id = (await db.execute(
+                select(User.id, User.company_id).where(User.email == "admin@company.com")
+            )).one()
+            unit = (await db.execute(select(Unit.id).where(Unit.company_id == company_id).limit(1))).scalar_one()
+            svc = RetailService(db)
+            settings = await svc.get_settings(company_id)
+            await svc.update_settings(RetailSettingsUpdate(min_discount_pct=Decimal("0"), max_discount_pct=Decimal("10")), company_id, user_id)
+            product = Product(company_id=company_id, code=f"RT-{uuid4().hex[:6]}", name="Retail Report Tee",
+                              product_type="finished_good", unit_id=unit, mrp=Decimal("500"))
+            db.add(product)
+            await db.flush()
+            pid = product.id
+            await InventoryService(db).receive(ReceiveParams(
+                company_id=company_id, product_id=pid, warehouse_id=settings.warehouse_id, quantity=Decimal("50"),
+                unit_id=unit, unit_cost=Decimal("200"), transaction_date=date.today() - timedelta(days=5),
+            ), user_id=user_id)
+            today = date.today()
+            # Baseline so other data in the database doesn't matter
+            rep = RetailReports(db)
+            before = (await rep.dashboard(company_id, today, today))["kpis"]
+            cust = await svc.create_customer(RetailCustomerCreate(name="Report Ravi", mobile="9600000001"), company_id, user_id)
+            cust_id = cust.id
+            line = lambda q: RetailLineIn(product_id=pid, quantity=Decimal(q))
+            await svc.save_coupon(RetailCouponIn(code="RPT50", name="Rpt", discount_type="fixed", discount_value=Decimal("50"),
+                                                 start_date=today, expiry_date=today), company_id, user_id)
+            cash = await svc.create_invoice(RetailInvoiceCreate(customer_id=cust_id, coupon_code="RPT50", items=[line("4")]), company_id, user_id, False)
+            credit = await svc.create_invoice(RetailInvoiceCreate(customer_id=cust_id, payment_mode="credit", items=[line("2")]), company_id, user_id, False)
+            credit_id, item_id = credit.id, credit.items[0].id
+            await svc.record_payment(credit_id, RetailPaymentCreate(amount=Decimal("300")), company_id, user_id)
+            await svc.create_return(credit_id, RetailReturnCreate(
+                items=[RetailReturnLineIn(invoice_item_id=item_id, quantity=Decimal("1"))], reason="Too big", refund_mode="cash",
+            ), company_id, user_id)
+
+            k = (await rep.dashboard(company_id, today, today))["kpis"]
+            d = lambda key: Decimal(k[key]) - Decimal(before[key])
+            r = {
+                "sales": (d("gross_sales"), d("cash_sales"), d("credit_sales"), k["bills"] - before["bills"]),
+                "returns_net": (d("returned_value"), d("net_sales")),
+                "money": (d("cash_collected"), d("credit_collected")),
+                "discount": d("coupon_discount"),
+                "products": d("products_sold"),
+            }
+            daily = (await rep.run("daily_sales", company_id, today, today))["rows"][0]
+            r["daily_matches"] = Decimal(daily["sales"]) == Decimal(k["gross_sales"]) and Decimal(daily["credit_collected"]) == Decimal(k["credit_collected"])
+            cvc = {row["mode"]: row for row in (await rep.run("cash_vs_credit", company_id, today, today))["rows"]}
+            r["cvc_credit_outstanding"] = Decimal(cvc["Credit"]["outstanding"]) >= Decimal("200")
+            best = next(row for row in (await rep.run("best_products", company_id, today, today))["rows"] if row["product_id"] == pid)
+            r["best"] = (Decimal(best["qty_sold"]), Decimal(best["qty_returned"]), Decimal(best["net_qty"]), Decimal(best["net_sales"]))
+            coupon = next(row for row in (await rep.run("coupon_performance", company_id, today, today))["rows"] if row["code"] == "RPT50")
+            r["coupon"] = (coupon["uses"], Decimal(coupon["discount_given"]))
+            history = await rep.run("customer_history", company_id, today, today, cust_id)
+            r["history"] = (len(history["rows"]), history["totals"][0]["value"])
+            sales = await rep.run("salesperson", company_id, today, today)
+            r["salesperson"] = len(sales["rows"]) >= 1
+            r["customer_required"] = None
+            try:
+                await rep.run("customer_history", company_id, today, today)
+            except BusinessRulesError as e:
+                r["customer_required"] = e.code
+            xlsx = to_xlsx(await rep.run("daily_sales", company_id, today, today), "today")
+            pdf = to_pdf(await rep.run("best_products", company_id, today, today), "today", "Test Co")
+            r["files"] = (xlsx[:2] == b"PK", pdf[:4] == b"%PDF")
+            return r
+        finally:
+            await db.rollback()
+
+
+def test_retail_dashboard_and_reports():
+    r = asyncio.run(_reports_scenario())
+    # cash 4 x 500 - 50 coupon = 1950; credit 2 x 500 = 1000
+    assert r["sales"] == (Decimal("2950"), Decimal("1950"), Decimal("1000"), 2)
+    assert r["returns_net"] == (Decimal("500.00"), Decimal("2450.00"))   # returns kept apart from sales
+    assert r["money"] == (Decimal("1950"), Decimal("300"))               # collection is not a sale
+    assert r["discount"] == Decimal("50")
+    assert r["products"] == Decimal("5")                                  # 6 sold, 1 back
+    assert r["daily_matches"] and r["cvc_credit_outstanding"]
+    assert r["best"] == (Decimal("6"), Decimal("1"), Decimal("5"), Decimal("2450.00"))
+    assert r["coupon"] == (1, Decimal("50.00"))
+    assert r["history"] == (2, Decimal("2450.00"))
+    assert r["salesperson"] and r["customer_required"] == "CUSTOMER_REQUIRED"
+    assert r["files"] == (True, True)
