@@ -5,6 +5,7 @@ import { Plus, Pencil, Trash2, Check, X, Ruler, Boxes, Palette, Scale, Warehouse
 import api from "@/lib/api";
 import { SearchableSelect } from "@/components/shared/searchable-select";
 import { Can } from "@/lib/permissions";
+import { RAW_KINDS } from "@/lib/product-kinds";
 
 const INDIGO = "#0049A7";
 
@@ -33,9 +34,19 @@ interface EntityConfig {
 const ENTITIES: (EntityConfig & { icon: typeof Ruler })[] = [
   {
     key: "categories", endpoint: "/master/categories", title: "Categories",
-    description: "Top-level product groupings (e.g. Fabric, Trims, Finished Garments).",
+    description: "Sub-categories inside each kind of material, e.g. Button and Elastic under Trims. Products only offer the categories of their own kind.",
     addLabel: "Category", icon: Boxes,
-    fields: [{ key: "name", label: "Name", type: "text", placeholder: "e.g. Knitwear" }],
+    fields: [
+      { key: "name", label: "Name", type: "text", placeholder: "e.g. Button" },
+      {
+        key: "product_type", label: "Kind", type: "text", width: "w-44",
+        options: [
+          { value: "", label: "Any kind" },
+          ...RAW_KINDS.map((k) => ({ value: k.value, label: `Raw · ${k.label}` })),
+          { value: "finished_good", label: "Finished Good" },
+        ],
+      },
+    ],
   },
   {
     key: "brands", endpoint: "/master/brands", title: "Brands",
@@ -262,7 +273,7 @@ function MasterEntitySection({ config }: { config: EntityConfig }) {
     const body: Record<string, unknown> = {};
     for (const field of config.fields) {
       const v = form[field.key];
-      body[field.key] = field.type === "number" ? (v === "" ? null : Number(v)) : v;
+      body[field.key] = field.type === "number" || field.options ? (v === "" ? null : field.type === "number" ? Number(v) : v) : v;
     }
     return body;
   }

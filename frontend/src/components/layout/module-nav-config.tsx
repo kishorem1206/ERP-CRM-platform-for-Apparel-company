@@ -5,7 +5,7 @@ import {
   Layers, BarChart2, ArrowLeftRight,
   Warehouse, CreditCard, Calculator, FileMinus, FilePlus,
   TrendingUp, Ruler, PackageOpen, CheckSquare, Database, User,
-  Target, ListChecks, MessageCircle, Mail, Star, ListTodo, Tag, Zap, Flame,
+  Target, ListChecks, MessageCircle, Mail, Star, ListTodo, Tag, Zap, Flame, Droplets,
 } from "lucide-react";
 import type { ComponentType } from "react";
 
@@ -105,6 +105,7 @@ export const MODULE_NAV: ModuleNavEntry[] = [
       { label: "Material Lots", href: "/inventory/lots", icon: Layers },
       { label: "Stock Balance", href: "/inventory/balance", icon: BarChart2 },
       { label: "Stock Movement", href: "/inventory/stock-movement", icon: ArrowLeftRight },
+      { label: "Fabric Dyeing", href: "/inventory/dyeing", icon: Droplets },
       { label: "Products", href: "/inventory/products", icon: Package },
       { label: "Transaction Log", href: "/inventory/transactions", icon: Warehouse },
     ],

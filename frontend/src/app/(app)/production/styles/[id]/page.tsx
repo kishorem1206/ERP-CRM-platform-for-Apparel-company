@@ -5,21 +5,36 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { ArrowLeft, Copy, Pencil } from "lucide-react";
 import api from "@/lib/api";
 import { Can } from "@/lib/permissions";
+import { StyleImages } from "@/components/production/style-images";
 
 const INDIGO = "#0049A7";
 
 interface SizeOut { id: string; size_id: string; sort_order: number; quantity: string | null }
 interface ColourOut { id: string; colour_id: string; sort_order: number }
-interface YarnOut { id: string; yarn_name: string; lot_id: string | null; quantity: string | null; unit: string | null; notes: string | null }
-interface FabricOut { id: string; fabric_name: string; lot_id: string | null; consumption: string | null; unit: string | null; excess_pct: string | null; gsm: string | null; dyeing_rate: string | null; printing_rate: string | null; notes: string | null }
+interface YarnOut {
+  id: string; yarn_name: string; lot_id: string | null; quantity: string | null; unit: string | null; notes: string | null;
+  fabric_name: string | null; colour_name: string | null; counts: string | null; consumption_pct: string | null;
+}
+interface SizeQty { size_id: string; quantity: string | null }
+interface FabricOut {
+  id: string; fabric_name: string; lot_id: string | null; consumption: string | null; unit: string | null; excess_pct: string | null;
+  gsm: string | null; dyeing_rate: string | null; printing_rate: string | null; notes: string | null;
+  style_part_name: string | null; colour_id: string | null; source_type: string | null; knit_dia: string | null; finish_dia: string | null;
+  size_breakdown: SizeQty[];
+}
+interface PartColourOut { id: string; style_part_name: string | null; colour_id: string | null; sort_order: number; sizes: SizeQty[] }
 interface SubProcessOut { id: string; seq: number; name: string; notes: string | null }
 interface ProcessOut {
-  id: string; seq: number; process_name: string; process_master_id: string | null; is_enabled: boolean;
+  id: string; seq: number; process_name: string; process_master_id: string | null; is_enabled: boolean; style_part_name: string | null;
   tolerance_pct: string | null; input_unit: string | null; output_unit: string | null; conversion_rule: string | null;
   min_rate: string | null; max_rate: string | null; planned_rate: string | null; notes: string | null;
   sub_processes: SubProcessOut[];
 }
-interface TrimOut { id: string; trim_name: string; trim_type: string | null; process_seq: number | null; lot_id: string | null; quantity: string | null; unit: string | null; category: string | null; excess_pct: string | null; notes: string | null }
+interface TrimOut {
+  id: string; trim_name: string; trim_type: string | null; process_seq: number | null; lot_id: string | null; quantity: string | null;
+  unit: string | null; category: string | null; excess_pct: string | null; notes: string | null;
+  style_part_name: string | null; colour_name: string | null; size_breakdown: SizeQty[];
+}
 interface PackingOut { id: string; material_name: string; quantity: string | null; unit: string | null; excess_pct: string | null; consumption_stage: string | null; notes: string | null }
 interface AdditionalCostOut {
   id: string; cost_type: string; description: string; amount: string | null;
@@ -37,12 +52,17 @@ interface StyleDetail {
   id: string; name: string; code: string | null; description: string | null;
   garment_type: string | null; gender: string | null; season: string | null;
   final_output_unit: string | null; target_price: string | null; version: number; is_active: boolean;
+  pieces_per_box: number | null; fabric_source: string; brand_name: string | null;
   product_id: string | null; product_code: string | null; gst_rate: string | null;
-  sizes: SizeOut[]; colours: ColourOut[]; yarns: YarnOut[]; fabrics: FabricOut[];
+  sizes: SizeOut[]; colours: ColourOut[]; part_colours: PartColourOut[]; yarns: YarnOut[]; fabrics: FabricOut[];
   processes: ProcessOut[]; trims: TrimOut[]; packing_materials: PackingOut[];
   additional_costs: AdditionalCostOut[];
   target_price_check: TargetPriceCheck | null;
 }
+
+/** "a · b · c" from whatever parts are filled in. */
+const dot = (...parts: (string | null | undefined | false)[]) => parts.filter(Boolean).join(" · ");
+const num = (v: string | number | null | undefined) => (v == null || v === "" ? null : Number(v));
 
 function Card({ title, subtitle, children }: { title: string; subtitle?: string; children: React.ReactNode }) {
   return (
@@ -79,6 +99,11 @@ export default function StyleDetailPage() {
   const colours = useQuery({
     queryKey: ["master-colours"],
     queryFn: async () => (await api.get("/master/colours")).data.data as { id: string; name: string; hex_code: string | null }[],
+  });
+  const product = useQuery({
+    queryKey: ["product", style?.product_id],
+    queryFn: async () => (await api.get(`/products/${style!.product_id}`)).data.data as { variants: { id: string; sku: string; is_active: boolean }[] },
+    enabled: !!style?.product_id,
   });
   const vendors = useQuery({
     queryKey: ["vendors", "ref"],
@@ -128,13 +153,18 @@ export default function StyleDetailPage() {
             {style.description && <p className="text-sm text-muted-foreground mt-1">{style.description}</p>}
             <div className="flex gap-2 flex-wrap mt-3">
               {style.garment_type && <span className="text-xs px-2.5 py-1 rounded bg-muted">{style.garment_type}</span>}
+              {style.brand_name && <span className="text-xs px-2.5 py-1 rounded bg-muted">Brand: {style.brand_name}</span>}
               {style.gender && <span className="text-xs px-2.5 py-1 rounded bg-muted">{style.gender}</span>}
               {style.season && <span className="text-xs px-2.5 py-1 rounded bg-muted">{style.season}</span>}
               {style.final_output_unit && (
                 <span className="text-xs px-2.5 py-1 rounded" style={{ background: `${INDIGO}18`, color: INDIGO }}>
                   Final Output: {style.final_output_unit}
+                  {style.final_output_unit === "Boxes" && style.pieces_per_box ? ` · ${style.pieces_per_box} pcs/box` : ""}
                 </span>
               )}
+              <span className="text-xs px-2.5 py-1 rounded bg-muted">
+                Fabric: {style.fabric_source === "purchased" ? "purchased" : "knitted from yarn"}
+              </span>
               {style.target_price && (
                 <span className="text-xs px-2.5 py-1 rounded bg-muted">
                   Target Price: ₹{Number(style.target_price).toLocaleString("en-IN")}
@@ -164,6 +194,10 @@ export default function StyleDetailPage() {
           </div>
         </div>
       </div>
+
+      <Card title="Pictures" subtitle="Product photos and size chart">
+        <StyleImages styleId={id} readOnly />
+      </Card>
 
       <Card title="Sizes & Colours" subtitle="Applicable size chart and colour variants">
         {sortedSizes.length === 0 && sortedColours.length === 0 ? (
@@ -198,15 +232,49 @@ export default function StyleDetailPage() {
             </div>
           </div>
         )}
+        {style.part_colours.length > 0 && (
+          <div className="mt-5">
+            <p className="text-xs font-medium text-muted-foreground mb-2">Part colours</p>
+            <div className="space-y-1.5">
+              {[...style.part_colours].sort((a, b) => a.sort_order - b.sort_order).map((pc) => (
+                <div key={pc.id} className="flex flex-wrap items-center gap-2 text-xs">
+                  <span className="font-medium">{pc.style_part_name ?? "Part"}</span>
+                  <span className="text-muted-foreground">{pc.colour_id ? colourById.get(pc.colour_id)?.name ?? "—" : "—"}</span>
+                  {pc.sizes.filter((x) => num(x.quantity)).map((x) => (
+                    <span key={x.size_id} className="px-2 py-0.5 rounded bg-muted">{sizeById.get(x.size_id) ?? "—"}: {num(x.quantity)}</span>
+                  ))}
+                </div>
+              ))}
+            </div>
+          </div>
+        )}
+        {(product.data?.variants.length ?? 0) > 0 && (
+          <div className="mt-5">
+            <p className="text-xs font-medium text-muted-foreground mb-2">SKUs ({product.data!.variants.length})</p>
+            <div className="flex gap-1.5 flex-wrap">
+              {product.data!.variants.map((v) => (
+                <span key={v.id} className={`font-mono text-[11px] px-2 py-0.5 rounded border border-border ${v.is_active ? "" : "opacity-50"}`}>{v.sku}</span>
+              ))}
+            </div>
+          </div>
+        )}
       </Card>
 
       <Card title="Yarn Requirements">
         {style.yarns.length === 0 ? <Empty text="No yarn requirements configured." /> : (
           <div className="space-y-2">
             {style.yarns.map((y) => (
-              <div key={y.id} className="flex items-center justify-between px-4 py-2.5 rounded-xl border border-border text-sm">
-                <span className="font-medium">{y.yarn_name}</span>
-                <span className="text-muted-foreground">{y.quantity ? `${Number(y.quantity)} ${y.unit ?? ""}` : "—"}</span>
+              <div key={y.id} className="px-4 py-2.5 rounded-xl border border-border text-sm">
+                <div className="flex items-center justify-between gap-3">
+                  <span className="font-medium">{y.yarn_name}</span>
+                  <span className="text-muted-foreground text-right">
+                    {dot(y.counts && `${y.counts} count`, num(y.consumption_pct) != null && `${num(y.consumption_pct)}% of blend`,
+                      num(y.quantity) != null && `${num(y.quantity)} ${y.unit ?? ""}`) || "—"}
+                  </span>
+                </div>
+                {(y.fabric_name || y.colour_name || y.notes) && (
+                  <p className="text-xs text-muted-foreground mt-1">{dot(y.fabric_name && `For ${y.fabric_name}`, y.colour_name, y.notes)}</p>
+                )}
               </div>
             ))}
           </div>
@@ -217,15 +285,30 @@ export default function StyleDetailPage() {
         {style.fabrics.length === 0 ? <Empty text="No fabric requirements configured." /> : (
           <div className="space-y-2">
             {style.fabrics.map((f) => (
-              <div key={f.id} className="flex items-center justify-between px-4 py-2.5 rounded-xl border border-border text-sm">
+              <div key={f.id} className="px-4 py-2.5 rounded-xl border border-border text-sm">
+                <div className="flex items-center justify-between gap-3">
                 <span className="font-medium">{f.fabric_name}</span>
-                <span className="text-muted-foreground">
+                <span className="text-muted-foreground text-right">
                   {f.consumption ? `${Number(f.consumption)} ${f.unit ?? ""}` : "—"}
                   {f.excess_pct ? ` · +${Number(f.excess_pct)}% excess` : ""}
                   {f.gsm ? ` · ${Number(f.gsm)} GSM` : ""}
                   {f.dyeing_rate ? ` · Dyeing ₹${Number(f.dyeing_rate)}/kg` : ""}
                   {f.printing_rate ? ` · Printing ₹${Number(f.printing_rate)}/kg` : ""}
                 </span>
+                </div>
+                {(f.style_part_name || f.colour_id || f.source_type || f.knit_dia || f.finish_dia || f.notes) && (
+                  <p className="text-xs text-muted-foreground mt-1">
+                    {dot(f.style_part_name, f.colour_id && (colourById.get(f.colour_id)?.name ?? null), f.source_type,
+                      num(f.knit_dia) != null && `Knit dia ${num(f.knit_dia)}"`, num(f.finish_dia) != null && `Finish dia ${num(f.finish_dia)}"`, f.notes)}
+                  </p>
+                )}
+                {f.size_breakdown.length > 0 && (
+                  <div className="flex gap-1.5 flex-wrap mt-1.5">
+                    {f.size_breakdown.map((x) => (
+                      <span key={x.size_id} className="text-[11px] px-2 py-0.5 rounded bg-muted">{sizeById.get(x.size_id) ?? "—"}: {num(x.quantity)}</span>
+                    ))}
+                  </div>
+                )}
               </div>
             ))}
           </div>
@@ -300,7 +383,8 @@ export default function StyleDetailPage() {
                 <div className="flex items-center gap-3 px-4 py-2.5 bg-muted/30 border-b border-border">
                   <span className="text-xs font-mono text-muted-foreground">{idx + 1}</span>
                   <span className="text-sm font-semibold flex-1">{p.process_name}</span>
-                  {!p.is_enabled && <span className="text-[11px] text-muted-foreground">Disabled</span>}
+                  {p.style_part_name && <span className="text-[11px] px-2 py-0.5 rounded bg-muted">{p.style_part_name} only</span>}
+                  {!p.is_enabled && <span className="text-[11px] text-muted-foreground">Skipped in lots</span>}
                 </div>
                 <div className="px-4 py-3 grid grid-cols-4 gap-3 text-xs">
                   <div><p className="text-muted-foreground">Tolerance</p><p className="font-medium mt-0.5">{p.tolerance_pct ? `${Number(p.tolerance_pct)}%` : "—"}</p></div>
@@ -310,6 +394,7 @@ export default function StyleDetailPage() {
                   <div><p className="text-muted-foreground">Min Rate</p><p className="font-medium mt-0.5">{p.min_rate ? `₹${Number(p.min_rate).toFixed(2)}` : "—"}</p></div>
                   <div><p className="text-muted-foreground">Max Rate</p><p className="font-medium mt-0.5">{p.max_rate ? `₹${Number(p.max_rate).toFixed(2)}` : "—"}</p></div>
                   <div><p className="text-muted-foreground">Planned Rate</p><p className="font-medium mt-0.5">{p.planned_rate ? `₹${Number(p.planned_rate).toFixed(2)}` : "—"}</p></div>
+                  {p.notes && <div className="col-span-4"><p className="text-muted-foreground">Notes</p><p className="font-medium mt-0.5">{p.notes}</p></div>}
                 </div>
                 {p.sub_processes.length > 0 && (
                   <div className="px-4 pb-3 flex gap-1.5 flex-wrap">
@@ -338,13 +423,27 @@ export default function StyleDetailPage() {
                 <p className="text-[11px] font-semibold uppercase tracking-wide text-muted-foreground mb-1.5">{g.title}</p>
                 <div className="space-y-2">
                   {g.trims.map((t) => (
-                    <div key={t.id} className="flex items-center justify-between px-4 py-2.5 rounded-xl border border-border text-sm">
-                      <span className="font-medium">{t.trim_name}</span>
-                      <div className="flex items-center gap-2 text-muted-foreground">
-                        {t.trim_type && <span className="text-[11px] px-2 py-0.5 rounded" style={{ background: "#0049A714", color: "#0049A7" }}>{t.trim_type}</span>}
-                        {t.category && <span className="text-[11px] px-2 py-0.5 rounded bg-muted">{t.category}</span>}
-                        <span>{t.quantity ? `${Number(t.quantity)} ${t.unit ?? ""}/pc` : "—"}</span>
+                    <div key={t.id} className="px-4 py-2.5 rounded-xl border border-border text-sm">
+                      <div className="flex items-center justify-between gap-3">
+                        <span className="font-medium">{t.trim_name}</span>
+                        <div className="flex items-center gap-2 text-muted-foreground">
+                          {t.trim_type && <span className="text-[11px] px-2 py-0.5 rounded" style={{ background: "#0049A714", color: "#0049A7" }}>{t.trim_type}</span>}
+                          {t.category && <span className="text-[11px] px-2 py-0.5 rounded bg-muted">{t.category}</span>}
+                          <span>{t.quantity ? `${Number(t.quantity)} ${t.unit ?? ""}/pc` : "—"}</span>
+                        </div>
                       </div>
+                      {(t.style_part_name || t.colour_name || num(t.excess_pct) || t.notes) && (
+                        <p className="text-xs text-muted-foreground mt-1">
+                          {dot(t.style_part_name, t.colour_name, num(t.excess_pct) ? `+${num(t.excess_pct)}% wastage` : null, t.notes)}
+                        </p>
+                      )}
+                      {t.size_breakdown.length > 0 && (
+                        <div className="flex gap-1.5 flex-wrap mt-1.5">
+                          {t.size_breakdown.map((x) => (
+                            <span key={x.size_id} className="text-[11px] px-2 py-0.5 rounded bg-muted">{sizeById.get(x.size_id) ?? "—"}: {num(x.quantity)}</span>
+                          ))}
+                        </div>
+                      )}
                     </div>
                   ))}
                 </div>
@@ -358,12 +457,13 @@ export default function StyleDetailPage() {
         {style.packing_materials.length === 0 ? <Empty text="No packing materials configured." /> : (
           <div className="space-y-2">
             {style.packing_materials.map((p) => (
-              <div key={p.id} className="flex items-center justify-between px-4 py-2.5 rounded-xl border border-border text-sm">
+              <div key={p.id} className="flex flex-wrap items-center justify-between px-4 py-2.5 rounded-xl border border-border text-sm">
                 <span className="font-medium">{p.material_name}</span>
                 <div className="flex items-center gap-2 text-muted-foreground">
                   {p.consumption_stage && <span className="text-[11px] px-2 py-0.5 rounded bg-muted">{p.consumption_stage}</span>}
-                  <span>{p.quantity ? `${Number(p.quantity)} ${p.unit ?? ""}` : "—"}</span>
+                  <span>{p.quantity ? `${Number(p.quantity)} ${p.unit ?? ""}` : "—"}{num(p.excess_pct) ? ` · +${num(p.excess_pct)}%` : ""}</span>
                 </div>
+                {p.notes && <p className="basis-full text-xs text-muted-foreground mt-1">{p.notes}</p>}
               </div>
             ))}
           </div>
@@ -374,7 +474,7 @@ export default function StyleDetailPage() {
         {style.additional_costs.length === 0 ? <Empty text="No additional costs configured." /> : (
           <div className="space-y-2">
             {style.additional_costs.map((a) => (
-              <div key={a.id} className="flex items-center justify-between px-4 py-2.5 rounded-xl border border-border text-sm">
+              <div key={a.id} className="flex flex-wrap items-center justify-between px-4 py-2.5 rounded-xl border border-border text-sm">
                 <div className="flex items-center gap-2">
                   <span className="text-[11px] px-2 py-0.5 rounded bg-muted">
                     {a.cost_type === "agent_commission" ? "Agent Commission" : "Additional"}
@@ -388,6 +488,7 @@ export default function StyleDetailPage() {
                   {a.amount != null ? (a.basis === "lumpsum" || !a.basis ? `₹${Number(a.amount).toLocaleString("en-IN")} lump sum` : basisText(a.basis, a.amount)) : "—"}
                   {Number(a.tds_pct) > 0 && ` · TDS ${Number(a.tds_pct)}%`}
                 </span>
+                {a.notes && <p className="basis-full text-xs text-muted-foreground mt-1">{a.notes}</p>}
               </div>
             ))}
           </div>

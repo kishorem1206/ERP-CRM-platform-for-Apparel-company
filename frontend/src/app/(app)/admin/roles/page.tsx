@@ -149,7 +149,7 @@ export default function RolesPage() {
 
       {showCreate && (
         <ModalPortal>
-        <div className="fixed inset-0 z-50 flex items-center justify-center p-6 overflow-y-auto bg-black/40 backdrop-blur-[2px]">
+        <div className="fixed inset-0 z-50 flex items-start justify-center p-6 overflow-y-auto [&>*]:my-auto bg-black/40 backdrop-blur-[2px]">
           <div className="bg-card border border-border rounded-2xl shadow-xl w-full max-w-sm mx-auto p-6 space-y-4">
             <div className="flex items-center justify-between">
               <h2 className="font-semibold text-lg">New Role</h2>

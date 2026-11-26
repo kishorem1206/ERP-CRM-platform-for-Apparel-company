@@ -8,6 +8,8 @@ import { Field, Input, Textarea, SegControl } from "@/components/create/ModalShe
 import { SearchableSelect } from "@/components/shared/searchable-select";
 import { CostBasisPicker, asBasis, basisPreview, rateLabel } from "@/components/production/cost-basis";
 import { useCreateMaster } from "@/lib/use-create-master";
+import { usePermissions } from "@/lib/permissions";
+import { PendingImage, StyleImages, styleImagesKey, uploadPendingImages } from "@/components/production/style-images";
 import { parseApiError } from "@/lib/api-error";
 import { TRIM_TYPES, guessTrimType } from "@/lib/trim-types";
 
@@ -137,7 +139,9 @@ export function StyleForm({ styleId }: { styleId?: string }) {
   const isEdit = !!styleId;
   const router = useRouter();
   const qc = useQueryClient();
+  const { can } = usePermissions();
   const hydrated = useRef(false);
+  const [pendingImages, setPendingImages] = useState<PendingImage[]>([]);
 
   // ── Section 1: Basic Information ──────────────────────────────────────────
   const [name, setName] = useState("");
@@ -227,6 +231,14 @@ export function StyleForm({ styleId }: { styleId?: string }) {
   const trimLots = useQuery({
     queryKey: ["material-lots", "trim", "ref"],
     queryFn: async () => (await api.get("/materials/lots", { params: { material_type: "trim", page_size: 200 } })).data.data as { id: string; lot_number: string; trim_type: string | null; colour: string | null }[],
+  });
+  const trimProducts = useQuery({
+    queryKey: ["products", "trim", "ref"],
+    queryFn: async () => (await api.get("/products", { params: { product_type: "trim", page_size: 200 } })).data.data as { id: string; name: string; code: string; category_id: string | null; category_name: string | null }[],
+  });
+  const categories = useQuery({
+    queryKey: ["master-categories"],
+    queryFn: async () => (await api.get("/master/categories")).data.data as { id: string; name: string; product_type: string | null }[],
   });
   const vendors = useQuery({
     queryKey: ["vendors", "ref"],
@@ -492,26 +504,30 @@ export function StyleForm({ styleId }: { styleId?: string }) {
     }
   }
 
+  // Same shape the server gives each SKU: name-size-colour, or name-size
+  // when the style is packed in boxes (IC-298-XL-White / IC-332-45).
   const skuPreview = useMemo(() => {
     if (!sizeIds.length) return [];
-    const base = code.trim() || name.trim() || "STYLE";
+    const slug = (v: string) => v.trim().replace(/\s+/g, "-");
+    const base = slug(name) || "STYLE";
+    const boxed = finalOutputUnit === "Boxes";
     const rows: { sku: string; size: string; colour: string }[] = [];
-    if (!colourIds.length) {
+    if (boxed || !colourIds.length) {
       for (const sId of sizeIds) {
         const sizeName = sizeById.get(sId) ?? "";
-        rows.push({ sku: `${base}-${sizeName}`, size: sizeName, colour: "" });
+        rows.push({ sku: `${base}-${slug(sizeName)}`, size: sizeName, colour: "" });
       }
     } else {
       for (const cId of colourIds) {
         for (const sId of sizeIds) {
-          const colourName = (colourById.get(cId) ?? "").toUpperCase().replace(/\s+/g, "-");
           const sizeName = sizeById.get(sId) ?? "";
-          rows.push({ sku: `${base}-${sizeName}-${colourName}`, size: sizeName, colour: colourById.get(cId) ?? "" });
+          const colourName = colourById.get(cId) ?? "";
+          rows.push({ sku: `${base}-${slug(sizeName)}-${slug(colourName)}`, size: sizeName, colour: colourName });
         }
       }
     }
     return rows;
-  }, [sizeIds, colourIds, sizeById, colourById, code, name]);
+  }, [sizeIds, colourIds, sizeById, colourById, name, finalOutputUnit]);
 
   // ── Yarn rows ────────────────────────────────────────────────────────────
   function addYarn() {
@@ -623,6 +639,32 @@ export function StyleForm({ styleId }: { styleId?: string }) {
       };
     }));
   }
+  /** One dropdown names the process: a saved process ("m:<id>") fills the
+   *  blank fields below from its defaults; "c:<name>" is a name kept on
+   *  this style only (older styles). */
+  function pickProcess(key: string, v: string) {
+    if (!v) { updateProcess(key, { process_master_id: "", process_name: "" }); return; }
+    if (v.startsWith("c:")) { updateProcess(key, { process_master_id: "", process_name: v.slice(2) }); return; }
+    const id = v.slice(2);
+    const master = (processMasters.data ?? []).find((m) => m.id === id);
+    if (!master) { updateProcess(key, { process_master_id: id }); return; }
+    updateProcess(key, { process_name: master.name });
+    selectProcessMaster(key, id);
+  }
+  /** A process typed in the dropdown is saved to the Process master so the
+   *  next style can pick it too; without that permission it stays on this style. */
+  async function createProcess(key: string, name: string): Promise<string> {
+    const clean = name.trim();
+    if (!can("master_data.create")) {
+      updateProcess(key, { process_master_id: "", process_name: clean });
+      return `c:${clean}`;
+    }
+    const res = await api.post("/master/processes", { name: clean });
+    await qc.invalidateQueries({ queryKey: ["master-processes"] });
+    const id = res.data.data.id as string;
+    updateProcess(key, { process_master_id: id, process_name: clean });
+    return `m:${id}`;
+  }
   function removeProcess(key: string) {
     setProcesses((r) => r.filter((row) => row.key !== key));
     setTrims((r) => r.map((t) => (t.process_key === key ? { ...t, process_key: "" } : t)));
@@ -656,6 +698,56 @@ export function StyleForm({ styleId }: { styleId?: string }) {
   // ── Trim rows ────────────────────────────────────────────────────────────
   function addTrim(processKey = "") {
     setTrims((r) => [...r, { key: newId(), process_key: processKey, trim_name: "", trim_type: "", lot_id: "", style_part_id: "", colour_id: "", quantity: "", unit: "Nos", category: "Sizable", excess_pct: "", notes: "", size_breakdown: {} }]);
+  }
+  // Trims come from the Trims master (Inventory > Products), grouped by type:
+  // the trim type is the trim's sub-category there.
+  const isGeneric = (name: string) => /^trims?$/i.test(name.trim());
+  const trimCategories = (categories.data ?? []).filter((c) => c.product_type === "trim" && !isGeneric(c.name));
+  const trimTypeOptions = Array.from(new Set<string>([...TRIM_TYPES, ...trimCategories.map((c) => c.name)]));
+  /** A trim's type: its sub-category, or a guess from its name when it only sits under a plain "Trim" one. */
+  const trimTypeOf = (p: { name: string; category_name: string | null }) =>
+    p.category_name && !isGeneric(p.category_name) ? p.category_name : guessTrimType(p.name);
+  function trimValue(t: TrimRow): string {
+    const match = (trimProducts.data ?? []).find((p) => p.name === t.trim_name);
+    return match ? `p:${match.id}` : t.trim_name ? `c:${t.trim_name}` : "";
+  }
+  function trimOptions(t: TrimRow) {
+    const all = trimProducts.data ?? [];
+    const ofType = t.trim_type ? all.filter((p) => trimTypeOf(p) === t.trim_type) : all;
+    const opts: { value: string; label: string; meta?: string }[] = ofType.map((p) => ({ value: `p:${p.id}`, label: p.name, meta: trimTypeOf(p) || undefined }));
+    if (t.trim_name && !all.some((p) => p.name === t.trim_name)) opts.push({ value: `c:${t.trim_name}`, label: t.trim_name, meta: "not in the Trims master" });
+    return opts;
+  }
+  function pickTrim(key: string, v: string) {
+    if (v.startsWith("c:")) { updateTrim(key, { trim_name: v.slice(2) }); return; }
+    const product = (trimProducts.data ?? []).find((p) => `p:${p.id}` === v);
+    if (!product) return;   // just created: createTrim already filled the row
+    setTrims((r) => r.map((row) => row.key !== key ? row : {
+      ...row, trim_name: product.name,
+      trim_type: row.trim_type || trimTypeOf(product),
+    }));
+  }
+  /** A trim typed in the dropdown is added to the Trims master (under its
+   *  type) so it can be stocked and picked again; without that permission
+   *  the name stays on this style only. */
+  async function createTrim(t: TrimRow, name: string): Promise<string> {
+    const clean = name.trim();
+    const type = t.trim_type || guessTrimType(clean);
+    if (!can("master_data.create")) {
+      updateTrim(t.key, { trim_name: clean, trim_type: type });
+      return `c:${clean}`;
+    }
+    const base = "TRM-" + (clean.toUpperCase().replace(/[^A-Z0-9]+/g, "-").replace(/^-|-$/g, "").slice(0, 30) || "TRIM");
+    const category = trimCategories.find((c) => c.name === type);
+    let res;
+    try {
+      res = await api.post("/products", { code: base, name: clean, product_type: "trim", category_id: category?.id });
+    } catch {
+      res = await api.post("/products", { code: `${base}-${Math.floor(100 + Math.random() * 900)}`, name: clean, product_type: "trim", category_id: category?.id });
+    }
+    await qc.invalidateQueries({ queryKey: ["products", "trim", "ref"] });
+    updateTrim(t.key, { trim_name: clean, trim_type: type });
+    return `p:${res.data.data.id}`;
   }
   function updateTrim(key: string, patch: Partial<TrimRow>) {
     setTrims((r) => r.map((row) => (row.key === key ? { ...row, ...patch } : row)));
@@ -813,10 +905,19 @@ export function StyleForm({ styleId }: { styleId?: string }) {
         ? api.patch(`/production/styles/${styleId}`, payload)
         : api.post("/production/styles", payload);
     },
-    onSuccess: (res) => {
+    onSuccess: async (res) => {
+      const saved = res.data.data;
+      // Show the saved style straight away on its page (no stale copy).
+      qc.setQueryData(["style-detail", saved.id], saved);
       qc.invalidateQueries({ queryKey: ["styles-list"] });
-      if (isEdit) qc.invalidateQueries({ queryKey: ["style-detail", styleId] });
-      router.push(`/production/styles/${res.data.data.id}`);
+      qc.invalidateQueries({ queryKey: ["style-detail", saved.id] });
+      qc.invalidateQueries({ queryKey: ["products"] });
+      if (pendingImages.length) {
+        const failed = await uploadPendingImages(saved.id, pendingImages);
+        qc.invalidateQueries({ queryKey: styleImagesKey(saved.id) });
+        if (failed.length) window.alert(`The style is saved, but these pictures didn't upload: ${failed.join(", ")}. Add them again from Edit Style.`);
+      }
+      router.push(`/production/styles/${saved.id}`);
     },
     onError: (e: unknown) => {
       const msg = (e as { response?: { data?: { error?: { message?: string }; detail?: string } } })
@@ -833,26 +934,25 @@ export function StyleForm({ styleId }: { styleId?: string }) {
   const renderTrim = (t: TrimRow) => (
     <div key={t.key} className="p-3 rounded-xl border border-border bg-card space-y-2">
       <div className="flex items-start gap-2">
-        <Input
-          value={t.trim_name}
-          onChange={(e) => {
-            const name = e.target.value;
-            // Suggest the type from the name until one is picked by hand.
-            const guessed = guessTrimType(name);
-            updateTrim(t.key, t.trim_type && t.trim_type !== guessTrimType(t.trim_name)
-              ? { trim_name: name }
-              : { trim_name: name, trim_type: guessed });
-          }}
-          placeholder="Trim name, e.g. Elastic-25mm-White"
-          className="flex-1"
-        />
         <div className="w-44 shrink-0">
           <SearchableSelect clearable
             value={t.trim_type}
             onChange={(v) => updateTrim(t.key, { trim_type: v })}
             placeholder="Trim type"
             accent={INDIGO}
-            options={TRIM_TYPES.map((tt) => ({ value: tt, label: tt }))}
+            options={trimTypeOptions.map((tt) => ({ value: tt, label: tt }))}
+          />
+        </div>
+        <div className="flex-1 min-w-0">
+          <SearchableSelect
+            value={trimValue(t)}
+            onChange={(v) => pickTrim(t.key, v)}
+            placeholder={t.trim_type ? `Choose a ${t.trim_type.toLowerCase()} trim, or type a new one` : "Choose a trim, or type a new one"}
+            accent={INDIGO}
+            clearable={false}
+            onCreate={(name) => createTrim(t, name)}
+            createNoun="trim"
+            options={trimOptions(t)}
           />
         </div>
         <RemoveRowButton onClick={() => removeTrim(t.key)} />
@@ -971,10 +1071,10 @@ export function StyleForm({ styleId }: { styleId?: string }) {
         {/* 1. Basic Information */}
         <Section n={1} title="Basic Information" subtitle="Style identity">
           <div className="grid grid-cols-2 gap-4">
-            <Field label="Style Name" required>
+            <Field label="Style Name" required hint="SKUs start with this name, e.g. IC-298-XL-White">
               <Input value={name} onChange={(e) => setName(e.target.value)} placeholder="e.g. SK-203-50" required />
             </Field>
-            <Field label="Style Code" hint="Used as the SKU prefix">
+            <Field label="Style Code" hint="The product code for this style">
               <Input value={code} onChange={(e) => setCode(e.target.value)} placeholder="e.g. SK-203-50" />
             </Field>
           </div>
@@ -1241,9 +1341,13 @@ export function StyleForm({ styleId }: { styleId?: string }) {
           )}
         </Section>
 
+        <Section n={3} title="Pictures" subtitle="Product photos and the size chart for this style — shown on the style page">
+          <StyleImages styleId={styleId} pending={pendingImages} onPendingChange={setPendingImages} />
+        </Section>
+
         {/* 4. Yarn */}
         {fabricSource === "yarn" && (
-        <Section n={3} title="Yarn Requirements" subtitle="References the Yarn Master — quantities and consumption for this style. Assign a yarn to a Fabric below to plan its blend composition (e.g. 65% Cotton + 35% Polyester).">
+        <Section n={4} title="Yarn Requirements" subtitle="References the Yarn Master — quantities and consumption for this style. Assign a yarn to a Fabric below to plan its blend composition (e.g. 65% Cotton + 35% Polyester).">
           <div className="space-y-3">
             {yarns.map((y) => {
               const total = y.fabricKey ? yarnCompositionByFabric.get(y.fabricKey) : undefined;
@@ -1331,7 +1435,7 @@ export function StyleForm({ styleId }: { styleId?: string }) {
         )}
 
         {/* 5. Fabric */}
-        <Section n={fabricSource === "yarn" ? 4 : 3} title="Fabric Requirements" subtitle={fabricSource === "yarn" ? "References the Fabric Master — consumption, unit, excess % per style" : "Fabric is purchased directly (no yarn process) — link the purchased fabric lot, consumption and excess % per style"}>
+        <Section n={fabricSource === "yarn" ? 5 : 4} title="Fabric Requirements" subtitle={fabricSource === "yarn" ? "References the Fabric Master — consumption, unit, excess % per style" : "Fabric is purchased directly (no yarn process) — link the purchased fabric lot, consumption and excess % per style"}>
           <div className="space-y-3">
             {fabrics.map((f) => {
               const lotOptions = fabricLotOptions(f);
@@ -1455,38 +1559,40 @@ export function StyleForm({ styleId }: { styleId?: string }) {
         </Section>
 
         {/* 6 & 7. Production Workflow / Process Configuration */}
-        <Section n={fabricSource === "yarn" ? 5 : 4} title="Production Workflow" subtitle="Configurable process list — add, remove, and reorder processes; each has its own tolerance %, units, conversion, and rate band">
+        <Section n={fabricSource === "yarn" ? 6 : 5} title="Production Workflow" subtitle="Configurable process list — add, remove, and reorder processes; each has its own tolerance %, units, conversion, and rate band">
           <div className="space-y-4">
             {processes.map((p, idx) => (
               <div key={p.key} className="rounded-xl border border-border bg-background overflow-hidden">
                 <div className="flex items-center gap-2 px-3 py-2 bg-muted/30 border-b border-border">
                   <GripVertical className="h-3.5 w-3.5 text-muted-foreground flex-shrink-0" />
                   <span className="text-xs font-mono text-muted-foreground w-5">{idx + 1}</span>
-                  <Input
-                    value={p.process_name}
-                    onChange={(e) => updateProcess(p.key, { process_name: e.target.value })}
-                    placeholder="Process name, e.g. Cutting"
-                    className="flex-1 !py-1.5"
-                  />
-                  <label className="flex items-center gap-1.5 text-xs text-muted-foreground px-2 whitespace-nowrap">
-                    <input type="checkbox" checked={p.is_enabled} onChange={(e) => updateProcess(p.key, { is_enabled: e.target.checked })} className="h-3.5 w-3.5 rounded border-border accent-primary" />
-                    Enabled
-                  </label>
+                  <div className="flex-1 min-w-0">
+                    <SearchableSelect
+                      value={p.process_master_id ? `m:${p.process_master_id}` : p.process_name ? `c:${p.process_name}` : ""}
+                      onChange={(v) => pickProcess(p.key, v)}
+                      placeholder="Choose a process, or type a new one"
+                      accent={INDIGO}
+                      clearable={false}
+                      onCreate={(name) => createProcess(p.key, name)}
+                      createNoun="process"
+                      options={[
+                        ...(processMasters.data ?? []).map((m) => ({ value: `m:${m.id}`, label: m.name })),
+                        ...(!p.process_master_id && p.process_name ? [{ value: `c:${p.process_name}`, label: p.process_name, meta: "this style only" }] : []),
+                      ]}
+                    />
+                  </div>
+                  {!p.is_enabled && (
+                    <span className="flex items-center gap-1.5 text-[11px] px-2 py-1 rounded-lg bg-muted text-muted-foreground whitespace-nowrap">
+                      Skipped in lots
+                      <button type="button" onClick={() => updateProcess(p.key, { is_enabled: true })} className="underline font-semibold">Turn on</button>
+                    </span>
+                  )}
                   <button type="button" onClick={() => moveProcess(p.key, -1)} disabled={idx === 0} className="p-1 rounded hover:bg-muted disabled:opacity-30 text-muted-foreground text-xs">↑</button>
                   <button type="button" onClick={() => moveProcess(p.key, 1)} disabled={idx === processes.length - 1} className="p-1 rounded hover:bg-muted disabled:opacity-30 text-muted-foreground text-xs">↓</button>
                   <RemoveRowButton onClick={() => removeProcess(p.key)} />
                 </div>
                 <div className="p-3 space-y-3">
                   <div className="grid grid-cols-2 gap-3">
-                    <Field label="Process (from master)" hint="Optional — select to auto-fill the name and blank fields below from a reusable default; your own entries are never overwritten">
-                      <SearchableSelect clearable
-                        value={p.process_master_id}
-                        onChange={(v) => selectProcessMaster(p.key, v)}
-                        placeholder="— Custom / no master —"
-                        accent={INDIGO}
-                        options={(processMasters.data ?? []).map((m) => ({ value: m.id, label: m.name }))}
-                      />
-                    </Field>
                     <Field label="Applies to Part (optional)" hint="Leave blank if this process applies to the whole style — e.g. a collar may skip a process the front goes through">
                       <SearchableSelect
                         value={p.style_part_id}
@@ -1564,7 +1670,7 @@ export function StyleForm({ styleId }: { styleId?: string }) {
         </Section>
 
         {trims.some((t) => !t.process_key) && (
-          <Section n={fabricSource === "yarn" ? 6 : 5} title="Trims without a process" subtitle="Trims are planned per process — pick the process each of these is used in so it shows on that stage of every lot">
+          <Section n={fabricSource === "yarn" ? 7 : 6} title="Trims without a process" subtitle="Trims are planned per process — pick the process each of these is used in so it shows on that stage of every lot">
             <div className="space-y-2">
               {trims.filter((t) => !t.process_key).map((t) => renderTrim(t))}
             </div>
@@ -1572,7 +1678,7 @@ export function StyleForm({ styleId }: { styleId?: string }) {
         )}
 
         {/* 9. Packing Material Planning */}
-        <Section n={fabricSource === "yarn" ? 7 : 6} title="Packing Material Planning" subtitle="Required packing materials and the per-piece quantity needed — the total required for a Production Lot is computed automatically from the Lot's planned quantity">
+        <Section n={fabricSource === "yarn" ? 8 : 7} title="Packing Material Planning" subtitle="Required packing materials and the per-piece quantity needed — the total required for a Production Lot is computed automatically from the Lot's planned quantity">
           <div className="space-y-3">
             {packingMaterials.map((p) => (
               <div key={p.key} className="p-3 rounded-xl border border-border bg-background space-y-2">
@@ -1604,7 +1710,7 @@ export function StyleForm({ styleId }: { styleId?: string }) {
         </Section>
 
         {/* 10. Additional Costs & Agent Commission */}
-        <Section n={fabricSource === "yarn" ? 8 : 7} title="Additional Costs & Agent Commission" subtitle="Named cost components outside Fabric/Cutting/Making/Trims — flows into every LOT created from this Style">
+        <Section n={fabricSource === "yarn" ? 9 : 8} title="Additional Costs & Agent Commission" subtitle="Named cost components outside Fabric/Cutting/Making/Trims — flows into every LOT created from this Style">
           <div className="space-y-3">
             {additionalCosts.map((a) => (
               <div key={a.key} className="p-3 rounded-xl border border-border bg-background space-y-2">

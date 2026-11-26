@@ -6,7 +6,7 @@ from app.models.master import (
 )
 from app.models.inventory import (
     InventoryLot, InventoryTransaction,
-    MaterialCompositionItem, FabricVariant, TrimVariant, FabricRun,
+    MaterialCompositionItem, FabricVariant, TrimVariant, FabricRun, FabricDyeing, FabricDyeingLine,
 )
 from app.models.purchase import (
     Vendor, VendorContact, VendorBankDetail,
@@ -20,7 +20,7 @@ from app.models.sales import (
     Delivery, DeliveryItem, Invoice,
 )
 from app.models.production import (
-    Style, SizeChart, SizeChartItem, StyleSize, StyleColour, StyleYarn, StyleFabric,
+    Style, StyleImage, SizeChart, SizeChartItem, StyleSize, StyleColour, StyleYarn, StyleFabric,
     ProcessMaster, StyleProcess, StyleSubProcess, StyleTrim, StyleTrimSize, StylePackingMaterial,
     StyleAdditionalCost,
     ProductionLot, ProductionLotSize,

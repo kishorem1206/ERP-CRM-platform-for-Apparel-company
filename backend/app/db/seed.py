@@ -11,6 +11,7 @@ from sqlalchemy import text
 
 from app.core.config import settings
 from app.core.security import hash_password
+from app.services.sku import format_sku
 
 engine = create_async_engine(settings.DATABASE_URL)
 AsyncSessionLocal = async_sessionmaker(engine, class_=AsyncSession, expire_on_commit=False)
@@ -344,25 +345,30 @@ async def _seed_phase0(db: AsyncSession, company_id: str) -> None:
 
     for style_code, size_list in [("SK-203-50", sk_sizes), ("SK-245-50", sk_sizes),
                                     ("IC-2", ic_sizes), ("IC-338", ic_sizes)]:
-        prod_result = await db.execute(
-            text("SELECT id FROM products WHERE company_id = :c AND code = :code"),
+        prod_row = (await db.execute(
+            text("SELECT id, name FROM products WHERE company_id = :c AND code = :code"),
             {"c": company_id, "code": style_code},
-        )
-        prod_id = prod_result.scalar()
-        if not prod_id:
+        )).first()
+        if not prod_row:
             continue
+        prod_id, prod_name = prod_row
         for sz in size_list:
             sz_id = size_ids.get(sz)
             if not sz_id:
                 continue
+            # Runs on every start: only add a size variant the product doesn't
+            # have yet (a plain INSERT here used to pile up a copy per boot).
             await db.execute(
                 text("""
                     INSERT INTO product_variants (id, product_id, sku, size_id, is_active)
-                    VALUES (:id, :prod, :sku, :sz, true)
-                    ON CONFLICT DO NOTHING
+                    SELECT CAST(:id AS uuid), CAST(:prod AS uuid), CAST(:sku AS varchar), CAST(:sz AS uuid), true
+                    WHERE NOT EXISTS (
+                        SELECT 1 FROM product_variants
+                        WHERE product_id = CAST(:prod AS uuid) AND size_id = CAST(:sz AS uuid)
+                          AND colour_id IS NULL AND style_part_id IS NULL AND dia IS NULL)
                 """),
                 {"id": str(uuid.uuid4()), "prod": str(prod_id),
-                 "sku": f"{style_code}-{sz}", "sz": sz_id},
+                 "sku": format_sku(prod_name, size=sz), "sz": sz_id},
             )
 
 

@@ -130,6 +130,46 @@ class FabricRun(Base):
     created_by: Mapped[Optional[uuid.UUID]] = mapped_column(UUID(as_uuid=True), ForeignKey("users.id"))
 
 
+class FabricDyeing(Base):
+    """Grey fabric sent for dyeing and received back in colours. Receiving
+    moves the stock: kg leave the grey SKU (e.g. 30s-VL-S/J-34dia) and arrive
+    in each dyed SKU (30s-VL-S/J-34dia-Grey), valued at the grey fabric's
+    cost plus the dyeing charge, spread over the kg received."""
+    __tablename__ = "fabric_dyeings"
+
+    id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
+    company_id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), ForeignKey("companies.id"), nullable=False)
+    dyeing_number: Mapped[str] = mapped_column(String(30), nullable=False)
+    dyeing_date: Mapped[date] = mapped_column(Date, nullable=False)
+    product_id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), ForeignKey("products.id"), nullable=False)
+    from_variant_id: Mapped[Optional[uuid.UUID]] = mapped_column(UUID(as_uuid=True), ForeignKey("product_variants.id"))
+    warehouse_id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), ForeignKey("warehouses.id"), nullable=False)
+    vendor_id: Mapped[Optional[uuid.UUID]] = mapped_column(UUID(as_uuid=True), ForeignKey("vendors.id"))
+    input_qty: Mapped[Decimal] = mapped_column(Numeric(15, 3), nullable=False)
+    output_qty: Mapped[Decimal] = mapped_column(Numeric(15, 3), nullable=False)
+    grey_cost: Mapped[Decimal] = mapped_column(Numeric(15, 2), nullable=False, default=0)
+    rate_per_kg: Mapped[Optional[Decimal]] = mapped_column(Numeric(15, 2))
+    dyeing_charge: Mapped[Decimal] = mapped_column(Numeric(15, 2), nullable=False, default=0)
+    notes: Mapped[Optional[str]] = mapped_column(Text)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now(), nullable=False)
+    created_by: Mapped[Optional[uuid.UUID]] = mapped_column(UUID(as_uuid=True), ForeignKey("users.id"))
+
+    lines: Mapped[list["FabricDyeingLine"]] = relationship(back_populates="dyeing", cascade="all, delete-orphan", lazy="selectin")
+
+
+class FabricDyeingLine(Base):
+    __tablename__ = "fabric_dyeing_lines"
+
+    id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
+    dyeing_id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), ForeignKey("fabric_dyeings.id", ondelete="CASCADE"), nullable=False)
+    colour_id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), ForeignKey("colours.id"), nullable=False)
+    variant_id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), ForeignKey("product_variants.id"), nullable=False)
+    quantity: Mapped[Decimal] = mapped_column(Numeric(15, 3), nullable=False)
+    unit_cost: Mapped[Decimal] = mapped_column(Numeric(15, 4), nullable=False, default=0)
+
+    dyeing: Mapped["FabricDyeing"] = relationship(back_populates="lines")
+
+
 class InventoryTransaction(Base):
     __tablename__ = "inventory_transactions"
 

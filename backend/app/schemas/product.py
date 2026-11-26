@@ -18,6 +18,8 @@ class ProductVariantOut(BaseModel):
     colour_name: Optional[str] = None
     size_id: Optional[UUID] = None
     size_name: Optional[str] = None
+    style_part_id: Optional[UUID] = None
+    dia: Optional[Decimal] = None
     mrp: Optional[Decimal] = None
     cost_price: Optional[Decimal] = None
     wholesale_price: Optional[Decimal] = None
@@ -105,6 +107,8 @@ class ProductCreate(BaseModel):
 
 class ProductUpdate(BaseModel):
     name: Optional[str] = Field(None, min_length=1, max_length=300)
+    # Raw materials may move between kinds; finished goods stay finished goods.
+    product_type: Optional[str] = Field(None, pattern="^(yarn|fabric|trim|packing|raw_material)$")
     category_id: Optional[UUID] = None
     sub_category_id: Optional[UUID] = None
     brand_id: Optional[UUID] = None
@@ -128,6 +132,7 @@ class ProductUpdate(BaseModel):
 class ProductVariantCreate(BaseModel):
     colour_id: Optional[UUID] = None
     size_id: Optional[UUID] = None
+    dia: Optional[Decimal] = Field(None, gt=0, le=999)
     barcode: Optional[str] = None
     mrp: Optional[Decimal] = Field(None, ge=0, decimal_places=2)
     cost_price: Optional[Decimal] = Field(None, ge=0, decimal_places=2)
@@ -137,6 +142,7 @@ class ProductVariantCreate(BaseModel):
 class CategoryOut(BaseModel):
     id: UUID
     name: str
+    product_type: Optional[str] = None
     model_config = {"from_attributes": True}
 
 

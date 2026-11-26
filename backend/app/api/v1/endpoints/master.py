@@ -4,7 +4,7 @@ from decimal import Decimal
 from uuid import UUID
 
 from fastapi import APIRouter, HTTPException
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 from sqlalchemy import func, select
 from sqlalchemy.exc import IntegrityError
 
@@ -193,12 +193,17 @@ async def update_style_part(part_id: UUID, body: StylePartUpdate, db: DBSession,
 
 # ── Categories ──────────────────────────────────────────────────────────────
 
+_KIND = "^(yarn|fabric|trim|packing|raw_material|finished_good)$"
+
+
 class CategoryCreate(BaseModel):
     name: str
+    product_type: str | None = Field(None, pattern=_KIND)
 
 
 class CategoryUpdate(BaseModel):
     name: str | None = None
+    product_type: str | None = Field(None, pattern=_KIND)
 
 
 @router.get("/categories")
@@ -219,7 +224,7 @@ async def create_category(body: CategoryCreate, db: DBSession, user: AuthUser):
         raise HTTPException(400, "Category name is required")
     if await _existing_by_name(db, Category, user.company_id, name):
         raise HTTPException(409, f"A category called “{name}” already exists")
-    cat = Category(company_id=user.company_id, name=name)
+    cat = Category(company_id=user.company_id, name=name, product_type=body.product_type)
     db.add(cat)
     try:
         await db.commit()
@@ -244,6 +249,8 @@ async def update_category(category_id: UUID, body: CategoryUpdate, db: DBSession
         if not name:
             raise HTTPException(400, "Category name is required")
         cat.name = name
+    if "product_type" in body.model_fields_set:
+        cat.product_type = body.product_type
     try:
         await db.commit()
     except IntegrityError as exc:
@@ -688,7 +695,7 @@ async def update_warehouse(warehouse_id: UUID, body: WarehouseUpdate, db: DBSess
         wh.address = body.address or None
     if body.is_active is not None:
         wh.is_active = body.is_active
-    if body.material_type is not None:
+    if "material_type" in body.model_fields_set:
         wh.material_type = body.material_type or None
     try:
         await db.commit()
@@ -723,7 +730,7 @@ async def search_hsn(db: DBSession, user: AuthUser, q: str = ""):
     stmt = select(HsnCode).order_by(HsnCode.hsn)
     if q:
         stmt = stmt.where(HsnCode.hsn.ilike(f"%{q}%") | HsnCode.description.ilike(f"%{q}%"))
-    stmt = stmt.limit(50)
+    stmt = stmt.limit(50 if q else 5000)   # unfiltered: the whole list, for pickers that search in the browser
     result = await db.execute(stmt)
     codes = result.scalars().all()
     return ApiResponse(success=True, data=[HsnOut.model_validate(c) for c in codes])

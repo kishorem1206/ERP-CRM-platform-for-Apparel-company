@@ -115,7 +115,7 @@ function AssignRolesModal({
 
   return (
     <ModalPortal>
-      <div className="fixed inset-0 z-50 flex items-center justify-center p-6 overflow-y-auto bg-black/40 backdrop-blur-[2px]">
+      <div className="fixed inset-0 z-50 flex items-start justify-center p-6 overflow-y-auto [&>*]:my-auto bg-black/40 backdrop-blur-[2px]">
         <div className="bg-card border border-border rounded-2xl shadow-xl w-full max-w-sm mx-auto">
           <div className="flex items-center justify-between px-5 py-4 border-b border-border">
             <div>
@@ -299,7 +299,7 @@ export default function UsersPage() {
       {/* Create modal */}
       {showCreate && (
         <ModalPortal>
-        <div className="fixed inset-0 z-50 flex items-center justify-center p-6 overflow-y-auto bg-black/40 backdrop-blur-[2px]">
+        <div className="fixed inset-0 z-50 flex items-start justify-center p-6 overflow-y-auto [&>*]:my-auto bg-black/40 backdrop-blur-[2px]">
           <div className="bg-card border border-border rounded-2xl shadow-xl w-full max-w-md mx-auto">
             <div className="flex items-center justify-between px-5 py-4 border-b border-border">
               <h2 className="font-semibold text-base">Invite User</h2>

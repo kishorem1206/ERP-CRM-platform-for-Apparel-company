@@ -276,6 +276,9 @@ export function SearchableSelect({
           style={{
             top: coords.top, bottom: coords.bottom, left: coords.left, width: coords.width,
             minWidth: "200px", maxHeight: coords.maxHeight,
+            // While a new entry is being added, step aside: some adds open a
+            // fuller form, which this list would otherwise cover.
+            visibility: creating ? "hidden" : undefined,
           }}
         >
           <div className="max-h-60 min-h-0 overflow-y-auto py-1.5">

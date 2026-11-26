@@ -58,3 +58,5 @@ locust==2.31.8
 # Code quality
 ruff==0.6.8
 openpyxl==3.1.5  # Excel export for retail reports
+Pillow==11.3.0  # style images: shrink and convert uploads to web formats
+pillow-heif==1.1.0  # style images: read iPhone HEIC/HEIF photos

@@ -27,6 +27,9 @@ class Category(Base):
     id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
     company_id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), ForeignKey("companies.id"), nullable=False)
     name: Mapped[str] = mapped_column(String(100), nullable=False)
+    # Which kind of material this category groups (yarn / fabric / trim /
+    # packing / raw_material / finished_good); NULL = usable for any kind.
+    product_type: Mapped[Optional[str]] = mapped_column(String(30))
 
     sub_categories: Mapped[list["SubCategory"]] = relationship(back_populates="category")
 
@@ -144,6 +147,7 @@ class ProductVariant(Base):
     colour_id: Mapped[Optional[uuid.UUID]] = mapped_column(UUID(as_uuid=True), ForeignKey("colours.id"))
     size_id: Mapped[Optional[uuid.UUID]] = mapped_column(UUID(as_uuid=True), ForeignKey("sizes.id"))
     style_part_id: Mapped[Optional[uuid.UUID]] = mapped_column(UUID(as_uuid=True), ForeignKey("style_parts.id", ondelete="SET NULL"))
+    dia: Mapped[Optional[Decimal]] = mapped_column(Numeric(8, 2))   # fabric: knit/finish diameter in inches
     barcode: Mapped[Optional[str]] = mapped_column(String(50))
     mrp: Mapped[Optional[Decimal]] = mapped_column(Numeric(15, 2))
     cost_price: Mapped[Optional[Decimal]] = mapped_column(Numeric(15, 2))

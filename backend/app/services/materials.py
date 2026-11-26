@@ -15,6 +15,7 @@ from app.models.sales import DeliveryItem
 from app.schemas.inventory import ReceiveParams
 from app.schemas.materials import FabricCreate, FabricRunCreate, TrimCreate, YarnCreate
 from app.services.inventory import InventoryService
+from app.services.sku import colour_id_for, ensure_variant
 
 
 class MaterialsService:
@@ -173,11 +174,26 @@ class MaterialsService:
                 notes=fv.notes,
             ))
 
+        # A lot of one dia / colour is stocked under its own SKU
+        # (30s-VL-S/J-34dia, or ...-34dia-Grey when it arrives dyed).
+        variant_id = None
+        if body.product_id and not body.split_by_colour and not body.split_by_dia and (body.diameter_inches or body.colour):
+            product = (await self.db.execute(
+                select(Product).where(Product.id == body.product_id, Product.company_id == company_id)
+            )).scalar_one_or_none()
+            if product is not None:
+                variant = await ensure_variant(
+                    self.db, product, dia=body.diameter_inches,
+                    colour_id=await colour_id_for(self.db, company_id, body.colour),
+                )
+                variant_id = lot.variant_id = variant.id
+
         if body.warehouse_id and body.product_id and body.unit_id and body.quantity:
             await self.inv.receive(
                 ReceiveParams(
                     company_id=company_id,
                     product_id=body.product_id,
+                    variant_id=variant_id,
                     warehouse_id=body.warehouse_id,
                     lot_id=lot.id,
                     quantity=body.quantity,

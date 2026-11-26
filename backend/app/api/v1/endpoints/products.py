@@ -3,6 +3,7 @@ from uuid import UUID
 
 from fastapi import APIRouter, HTTPException
 from sqlalchemy import select, func
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import selectinload
 
 from app.api.v1.deps import AuthUser, DBSession
@@ -15,7 +16,7 @@ from app.schemas.product import (
     ProductMergeRequest, ProductMergeLogOut,
 )
 from app.services.product_merge import MergeService, ProductMergeError
-from app.services.sku import build_variant_sku
+from app.services.sku import build_variant_sku, refresh_product_skus
 
 router = APIRouter(prefix="/products", tags=["products"])
 
@@ -57,12 +58,14 @@ def _to_product_out(p: Product) -> ProductOut:
                 colour_name=v.colour.name if v.colour else None,
                 size_id=v.size_id,
                 size_name=v.size.name if v.size else None,
+                style_part_id=v.style_part_id,
+                dia=v.dia,
                 mrp=v.mrp,
                 cost_price=v.cost_price,
                 wholesale_price=v.wholesale_price,
                 is_active=v.is_active,
             )
-            for v in p.variants
+            for v in sorted(p.variants, key=lambda v: v.sku)
         ],
     )
 
@@ -72,6 +75,7 @@ async def list_products(
     db: DBSession,
     user: AuthUser,
     product_type: str | None = None,
+    group: str | None = None,   # raw = every raw-material kind, finished = finished goods
     category_id: UUID | None = None,
     active_only: bool = True,
     search: str | None = None,
@@ -95,6 +99,10 @@ async def list_products(
 
     if product_type:
         q = q.where(Product.product_type == product_type)
+    if group == "raw":
+        q = q.where(Product.product_type != "finished_good")
+    elif group == "finished":
+        q = q.where(Product.product_type == "finished_good")
     if category_id:
         q = q.where(Product.category_id == category_id)
     if active_only:
@@ -125,6 +133,8 @@ async def create_product(
     user: AuthUser,
 ):
     user.require("master_data.create")
+    if body.product_type == "finished_good":
+        raise HTTPException(400, "Finished goods come from production: create a Style (Production > Styles) and its product is made for you.")
 
     # Check code uniqueness within company
     existing = await db.execute(
@@ -252,10 +262,17 @@ async def update_product(product_id: UUID, body: ProductUpdate, db: DBSession, u
     if not p:
         raise HTTPException(404, "Product not found")
 
-    for field, value in body.model_dump(exclude_unset=True).items():
+    updates = body.model_dump(exclude_unset=True)
+    if "product_type" in updates and p.product_type == "finished_good" and updates["product_type"] != "finished_good":
+        raise HTTPException(400, "A finished good can't be turned into a raw material")
+    renamed = "name" in updates and updates["name"] != p.name
+    for field, value in updates.items():
         setattr(p, field, value)
 
     await db.flush()
+    if renamed:
+        await refresh_product_skus(db, p)
+        await db.flush()
 
     # Re-fetch with relationships so _to_product_out can access category/unit/hsn/variants
     result = await db.execute(
@@ -300,7 +317,17 @@ async def add_variant(product_id: UUID, body: ProductVariantCreate, db: DBSessio
     if not product:
         raise HTTPException(404, "Product not found")
 
-    sku = await build_variant_sku(db, product.code, body.size_id, body.colour_id)
+    dup = await db.execute(select(ProductVariant.id).where(
+        ProductVariant.product_id == product_id,
+        ProductVariant.size_id.is_(None) if body.size_id is None else ProductVariant.size_id == body.size_id,
+        ProductVariant.colour_id.is_(None) if body.colour_id is None else ProductVariant.colour_id == body.colour_id,
+        ProductVariant.dia.is_(None) if body.dia is None else ProductVariant.dia == body.dia,
+        ProductVariant.style_part_id.is_(None),
+    ))
+    if dup.first():
+        raise HTTPException(409, "This product already has that SKU")
+
+    sku = await build_variant_sku(db, product.name, body.size_id, body.colour_id, dia=body.dia)
 
     variant = ProductVariant(
         product_id=product_id,
@@ -309,5 +336,28 @@ async def add_variant(product_id: UUID, body: ProductVariantCreate, db: DBSessio
     )
     db.add(variant)
     await db.flush()
-    await db.refresh(variant)
-    return ApiResponse(success=True, data=ProductVariantOut.model_validate(variant))
+    await db.refresh(variant, ["colour", "size"])
+    out = ProductVariantOut.model_validate(variant)
+    out.colour_name = variant.colour.name if variant.colour else None
+    out.size_name = variant.size.name if variant.size else None
+    return ApiResponse(success=True, data=out)
+
+
+@router.delete("/{product_id}/variants/{variant_id}", status_code=204)
+async def delete_variant(product_id: UUID, variant_id: UUID, db: DBSession, user: AuthUser):
+    """Removes a SKU nobody has used yet. One with stock, orders or any other
+    history is kept (switch it off instead)."""
+    user.require("master_data.delete")
+    variant = (await db.execute(
+        select(ProductVariant).join(Product, Product.id == ProductVariant.product_id)
+        .where(ProductVariant.id == variant_id, ProductVariant.product_id == product_id,
+               Product.company_id == user.company_id)
+    )).scalar_one_or_none()
+    if not variant:
+        raise HTTPException(404, "SKU not found")
+    try:
+        async with db.begin_nested():
+            await db.delete(variant)
+            await db.flush()
+    except IntegrityError:
+        raise HTTPException(409, "This SKU is already used (stock, orders or production), so it can't be deleted")

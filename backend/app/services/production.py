@@ -35,7 +35,7 @@ from app.schemas.production import (
     TargetPriceCheckOut, TargetPriceSuggestion, normalize_cost_basis,
 )
 from app.services.inventory import InventoryService
-from app.services.sku import build_variant_sku
+from app.services.sku import build_variant_sku, refresh_product_skus
 
 
 # Everything the API's _stage_out() reads off a ProductionStage. Any query
@@ -657,13 +657,16 @@ class ProductionService:
             select(StyleColour.colour_id).where(StyleColour.style_id == style.id)
         )).scalars().all()
         sizes = size_ids or [None]
-        colours = colour_ids or [None]
+        # Styles packed in boxes are stocked by size alone (IC-332-45);
+        # packed separately, each size and colour is its own SKU (IC-298-XL-White).
+        colours = [None] if style.final_output_unit == "Boxes" else (colour_ids or [None])
         if sizes == [None] and colours == [None]:
             return
 
         existing = await self.db.execute(
             select(ProductVariant.size_id, ProductVariant.colour_id)
-            .where(ProductVariant.product_id == style.product_id)
+            .where(ProductVariant.product_id == style.product_id, ProductVariant.style_part_id.is_(None),
+                   ProductVariant.dia.is_(None))
         )
         existing_pairs = {(row.size_id, row.colour_id) for row in existing}
 
@@ -672,7 +675,7 @@ class ProductionService:
             for colour_id in colours:
                 if (size_id, colour_id) in existing_pairs:
                     continue
-                sku = await build_variant_sku(self.db, product.code, size_id, colour_id)
+                sku = await build_variant_sku(self.db, product.name, size_id, colour_id)
                 self.db.add(ProductVariant(product_id=style.product_id, sku=sku, size_id=size_id, colour_id=colour_id))
                 existing_pairs.add((size_id, colour_id))
         await self.db.flush()
@@ -708,7 +711,7 @@ class ProductionService:
                 key = (pc.style_part_id, size_id, pc.colour_id)
                 if key in existing_triples:
                     continue
-                sku = await build_variant_sku(self.db, product.code, size_id, pc.colour_id, pc.style_part_id)
+                sku = await build_variant_sku(self.db, product.name, size_id, pc.colour_id, pc.style_part_id)
                 self.db.add(ProductVariant(
                     product_id=style.product_id, sku=sku, size_id=size_id,
                     colour_id=pc.colour_id, style_part_id=pc.style_part_id,
@@ -1000,6 +1003,7 @@ class ProductionService:
             return None
 
         now = datetime.now(timezone.utc)
+        old_name = s.name
         s.name = body.name
         s.code = body.code
         s.description = body.description
@@ -1013,6 +1017,14 @@ class ProductionService:
         s.product_id = await self._resolve_style_product(body, company_id, user_id, existing_product_id=s.product_id)
         s.brand_id = body.brand_id
         s.updated_at = now
+        # A product made for this style follows the style's name, and so do
+        # its SKUs (they start with the product name).
+        if s.product_id and body.name != old_name:
+            product = (await self.db.execute(select(Product).where(Product.id == s.product_id))).scalar_one()
+            if product.product_type == "finished_good" and product.name == old_name:
+                product.name = body.name
+                await self.db.flush()
+                await refresh_product_skus(self.db, product)
 
         # Sizes and colours have nothing pointing at them, so they are simply
         # replaced. Every other section is referenced by the lots made from
