@@ -2,7 +2,7 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { Plus, Trash2, GripVertical } from "lucide-react";
+import { Plus, Trash2, GripVertical, X } from "lucide-react";
 import api from "@/lib/api";
 import { Field, Input, Textarea, SegControl } from "@/components/create/ModalShell";
 import { SearchableSelect } from "@/components/shared/searchable-select";
@@ -210,7 +210,11 @@ export function StyleForm({ styleId }: { styleId?: string }) {
   });
   const yarnLots = useQuery({
     queryKey: ["material-lots", "yarn", "ref"],
-    queryFn: async () => (await api.get("/materials/lots", { params: { material_type: "yarn", page_size: 200 } })).data.data as { id: string; lot_number: string; yarn_count: string | null }[],
+    queryFn: async () => (await api.get("/materials/lots", { params: { material_type: "yarn", page_size: 200 } })).data.data as { id: string; lot_number: string; yarn_count: string | null; product_name: string | null }[],
+  });
+  const yarnProducts = useQuery({
+    queryKey: ["products", "yarn", "ref"],
+    queryFn: async () => (await api.get("/products", { params: { product_type: "yarn", page_size: 200 } })).data.data as { id: string; name: string }[],
   });
   const fabricLots = useQuery({
     queryKey: ["material-lots", "fabric", "ref"],
@@ -518,6 +522,36 @@ export function StyleForm({ styleId }: { styleId?: string }) {
   }
   function updateYarn(key: string, patch: Partial<YarnRow>) {
     setYarns((r) => r.map((row) => (row.key === key ? { ...row, ...patch } : row)));
+  }
+  function linkedYarnLots(yarnName: string) {
+    return (yarnLots.data ?? []).filter((l) => l.product_name === yarnName);
+  }
+  // Batches to offer for a yarn: its own, or — when none are linked to it —
+  // batches not linked to any yarn yet (older batches have no link).
+  function yarnBatchOptions(y: YarnRow) {
+    const own = linkedYarnLots(y.yarn_name);
+    const pool = own.length ? own : (yarnLots.data ?? []).filter((l) => !l.product_name);
+    const lots = pool.some((l) => l.id === y.lot_id) || !y.lot_id
+      ? pool
+      : [...pool, ...(yarnLots.data ?? []).filter((l) => l.id === y.lot_id)];
+    return lots;
+  }
+  /** One linked batch is chosen for you; the picker shows only when there's a choice to make. */
+  function showYarnBatchPicker(y: YarnRow) {
+    if (!y.yarn_name) return false;
+    const own = linkedYarnLots(y.yarn_name);
+    if (own.length === 1 && (!y.lot_id || y.lot_id === own[0].id)) return false;
+    return yarnBatchOptions(y).length > 0;
+  }
+  // Choosing a yarn links its batch when it has just one, and takes the
+  // yarn count from it; with several batches a batch picker appears.
+  function selectYarn(key: string, yarnName: string) {
+    const linked = linkedYarnLots(yarnName);
+    setYarns((r) => r.map((row) => {
+      if (row.key !== key) return row;
+      const lot = linked.length === 1 ? linked[0] : null;
+      return { ...row, yarn_name: yarnName, lot_id: lot ? lot.id : "", counts: row.counts || lot?.yarn_count || "" };
+    }));
   }
   function removeYarn(key: string) {
     setYarns((r) => r.filter((row) => row.key !== key));
@@ -1031,21 +1065,32 @@ export function StyleForm({ styleId }: { styleId?: string }) {
           </Field>
           <Field label="Applicable Sizes">
             <div className="flex gap-1.5 flex-wrap">
-              {(sizes.data ?? []).map((s) => (
-                <button
-                  key={s.id}
-                  type="button"
-                  onClick={() => toggleSize(s.id)}
-                  className={`px-3 py-1.5 rounded-lg text-xs font-medium border transition-colors ${
-                    sizeIds.includes(s.id)
-                      ? "bg-primary/10 text-primary border-primary/40"
-                      : "bg-background border-border text-muted-foreground hover:border-foreground/30"
-                  }`}
-                >
-                  {s.name}
-                </button>
-              ))}
+              {(sizes.data ?? []).map((s) => {
+                const on = sizeIds.includes(s.id);
+                return (
+                  <button
+                    key={s.id}
+                    type="button"
+                    onClick={() => toggleSize(s.id)}
+                    title={on ? `Remove ${s.name} from this style` : `Add ${s.name}`}
+                    className={`inline-flex items-center gap-1 px-3 py-1.5 rounded-lg text-xs font-medium border transition-colors ${
+                      on
+                        ? "bg-primary/10 text-primary border-primary/40"
+                        : "bg-background border-border text-muted-foreground hover:border-foreground/30"
+                    }`}
+                  >
+                    {s.name}
+                    {on && <X className="h-3 w-3 opacity-70" aria-label="remove" />}
+                  </button>
+                );
+              })}
             </div>
+            {sizeIds.length > 0 && (
+              <p className="mt-1.5 text-[11px] text-muted-foreground">
+                {sizeIds.length} size{sizeIds.length === 1 ? "" : "s"} picked — click a size again to remove it, or{" "}
+                <button type="button" onClick={() => setSizeIds([])} className="font-semibold underline hover:text-foreground">clear sizes</button>.
+              </p>
+            )}
             <div className="flex items-center gap-2 mt-2.5 p-2.5 rounded-lg border border-dashed border-border">
               <span className="text-[11px] text-muted-foreground whitespace-nowrap">Add size(s):</span>
               <Input
@@ -1206,14 +1251,39 @@ export function StyleForm({ styleId }: { styleId?: string }) {
               <div key={y.key} className="p-3 rounded-xl border border-border bg-background space-y-2">
                 <div className="flex items-start gap-2">
                   <div className="grid grid-cols-4 gap-2 flex-1">
-                    <Input value={y.yarn_name} onChange={(e) => updateYarn(y.key, { yarn_name: e.target.value })} placeholder="Yarn name, e.g. 30s VL" className="col-span-2" />
-                    <SearchableSelect clearable
-                      value={y.lot_id}
-                      onChange={(v) => updateYarn(y.key, { lot_id: v })}
-                      placeholder="Link yarn lot (optional)"
-                      accent={INDIGO}
-                      options={(yarnLots.data ?? []).map((l) => ({ value: l.id, label: l.lot_number, meta: l.yarn_count ?? undefined }))}
-                    />
+                    <div className={showYarnBatchPicker(y) ? "col-span-2" : "col-span-3"}>
+                      <SearchableSelect
+                        value={y.yarn_name}
+                        onChange={(v) => selectYarn(y.key, v)}
+                        placeholder="Search and choose a yarn"
+                        accent={INDIGO}
+                        disabled={yarnLots.isLoading}
+                        options={[
+                          ...(y.yarn_name && !(yarnProducts.data ?? []).some((p) => p.name === y.yarn_name)
+                            ? [{ value: y.yarn_name, label: y.yarn_name }]
+                            : []),
+                          ...(yarnProducts.data ?? []).map((p) => {
+                            const lots = linkedYarnLots(p.name);
+                            return { value: p.name, label: p.name, meta: lots.length ? `${lots.length} batch${lots.length === 1 ? "" : "es"}` : "no batch linked" };
+                          }),
+                        ]}
+                      />
+                      {y.lot_id && linkedYarnLots(y.yarn_name).length === 1 && (
+                        <p className="mt-1 text-[11px] text-muted-foreground">Batch {linkedYarnLots(y.yarn_name)[0].lot_number} linked</p>
+                      )}
+                    </div>
+                    {showYarnBatchPicker(y) && (
+                      <SearchableSelect clearable
+                        value={y.lot_id}
+                        onChange={(v) => {
+                          const lot = (yarnLots.data ?? []).find((l) => l.id === v);
+                          updateYarn(y.key, { lot_id: v, counts: y.counts || lot?.yarn_count || "" });
+                        }}
+                        placeholder="Which batch? (optional)"
+                        accent={INDIGO}
+                        options={yarnBatchOptions(y).map((l) => ({ value: l.id, label: l.lot_number, meta: l.yarn_count ?? undefined }))}
+                      />
+                    )}
                     <div className="flex gap-2">
                       <Input type="number" step="0.0001" value={y.quantity} onChange={(e) => updateYarn(y.key, { quantity: e.target.value })} placeholder="Qty" />
                       {unitOptionsInput(y.unit, (v) => updateYarn(y.key, { unit: v }), "Unit")}
