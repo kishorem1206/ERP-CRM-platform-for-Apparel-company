@@ -1198,6 +1198,8 @@ class MISItemCreate(BaseModel):
     issued_qty: Decimal
     unit_id: UUID
     unit_cost: Decimal = Decimal("0")
+    lot_id: UUID | None = None          # issue from this batch only (else the lot's reservations, then FIFO)
+    allocation_id: UUID | None = None   # the reservation this issue fulfils
 
 
 class MISItemOut(BaseModel):

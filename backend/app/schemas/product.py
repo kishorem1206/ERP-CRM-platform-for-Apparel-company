@@ -174,6 +174,7 @@ class ProcessMasterCreate(BaseModel):
     default_max_rate: Optional[Decimal] = None
     default_planned_rate: Optional[Decimal] = None
     sort_order: int = 0
+    used_for: str = Field("garment", pattern="^(garment|fabric|both)$")
 
 
 class ProcessMasterUpdate(BaseModel):
@@ -185,6 +186,7 @@ class ProcessMasterUpdate(BaseModel):
     default_planned_rate: Optional[Decimal] = None
     sort_order: Optional[int] = None
     is_active: Optional[bool] = None
+    used_for: Optional[str] = Field(None, pattern="^(garment|fabric|both)$")
 
 
 class ProcessMasterOut(BaseModel):
@@ -197,6 +199,7 @@ class ProcessMasterOut(BaseModel):
     default_planned_rate: Optional[Decimal] = None
     sort_order: int
     is_active: bool
+    used_for: str = "garment"
     model_config = {"from_attributes": True}
 
 

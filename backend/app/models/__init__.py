@@ -7,6 +7,7 @@ from app.models.master import (
 from app.models.inventory import (
     InventoryLot, InventoryTransaction,
     MaterialCompositionItem, FabricVariant, TrimVariant, FabricRun, FabricDyeing, FabricDyeingLine,
+    FabricProduction, FabricProductionInput, FabricProductionProcess, FabricProductionYarnPlan, LotMaterialAllocation,
 )
 from app.models.purchase import (
     Vendor, VendorContact, VendorBankDetail,

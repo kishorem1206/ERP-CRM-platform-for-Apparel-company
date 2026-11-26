@@ -218,7 +218,7 @@ def test_create_lot_response_does_not_crash_on_sizes_or_operations():
 
 async def _run_gram_fabric_scenario():
     """A Style's consumption can be in grams per piece, but a lot must carry it
-    as kg: yarn requirements are a share of that number and are themselves kg."""
+    as kg. The style's yarn is not copied onto the lot: fabric is the lot's material."""
     async with AsyncSessionLocal() as db:
         try:
             user_id, company_id = (await db.execute(select(User.id, User.company_id).limit(1))).one()
@@ -250,7 +250,7 @@ def test_gram_fabric_consumption_becomes_kg_on_the_lot():
     fabrics, yarns = asyncio.run(_run_gram_fabric_scenario())
     # 200 g x 100 pcs x 1.10 excess = 22 kg, not 22,000.
     assert fabrics["Gram Fabric"] == (22.0, "kg")
-    assert yarns["Gram Fabric Yarn"] == (22.0, "kg")
+    assert yarns == {}   # garment lots don't plan yarn; it's used in Yarn to Fabric Production
     # Other units pass through unchanged.
     assert fabrics["Kg Fabric"] == (50.0, "kg")
     assert fabrics["Metre Fabric"] == (150.0, "m")

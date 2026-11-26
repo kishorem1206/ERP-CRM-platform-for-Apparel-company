@@ -618,16 +618,17 @@ class RetailService(RetailCreditMixin, RetailEngagementMixin):
                         f"Only {Decimal(unsized).normalize():f} of {line['description']} in stock (without a size).",
                         available=Decimal(unsized), shortage=line["quantity"] - Decimal(unsized),
                     )
-            cost = await self.inv.get_weighted_avg_cost(company_id, line["product_id"], settings.warehouse_id, line["variant_id"])
             unit_id = line.pop("unit_id")
             if not unit_id:
                 raise BusinessRulesError("NO_UNIT", f"{line['description']} has no unit set in the product master")
-            txn = await self.inv.issue(IssueParams(
+            # Oldest stock first (FIFO); the line keeps what it cost per unit.
+            txns, cost = await self.inv.issue_costed(IssueParams(
                 company_id=company_id, product_id=line["product_id"], variant_id=line["variant_id"],
                 warehouse_id=settings.warehouse_id, quantity=line["quantity"], unit_id=unit_id,
-                unit_cost=cost, material_type="finished_good", transaction_date=today,
+                unit_cost=Decimal("0"), material_type="finished_good", transaction_date=today,
                 reference_type="retail_invoice", reference_id=invoice.id, notes=f"Retail bill {number}",
-            ), user_id=user_id)
+            ), user_id=user_id, exact_variant=True)   # an unsized line takes unsized stock only
+            txn = txns[0]
             self.db.add(RetailInvoiceItem(
                 invoice_id=invoice.id, unit_id=unit_id, unit_cost=cost, inv_transaction_id=txn.id, **line,
             ))

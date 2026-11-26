@@ -37,7 +37,7 @@ class InventoryLot(Base):
     supplier_id: Mapped[Optional[uuid.UUID]] = mapped_column(UUID(as_uuid=True), ForeignKey("vendors.id"))
     invoice_number: Mapped[Optional[str]] = mapped_column(String(100))
     invoice_date: Mapped[Optional[date]] = mapped_column(Date)
-    unit_cost: Mapped[Optional[Decimal]] = mapped_column(Numeric(15, 2))
+    unit_cost: Mapped[Optional[Decimal]] = mapped_column(Numeric(15, 4))
     # Yarn-specific quantity fields
     bags: Mapped[Optional[Decimal]] = mapped_column(Numeric(10, 2))
     kg_per_bag: Mapped[Optional[Decimal]] = mapped_column(Numeric(10, 3))
@@ -51,6 +51,16 @@ class InventoryLot(Base):
     notes: Mapped[Optional[str]] = mapped_column(Text)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now(), nullable=False)
     created_by: Mapped[Optional[uuid.UUID]] = mapped_column(UUID(as_uuid=True), ForeignKey("users.id"))
+    # Batch identity: where it came from and its own place in FIFO order.
+    source_type: Mapped[Optional[str]] = mapped_column(String(30))   # purchase / production / dyeing / adjustment / manual
+    source_id: Mapped[Optional[uuid.UUID]] = mapped_column(UUID(as_uuid=True))
+    supplier_batch_no: Mapped[Optional[str]] = mapped_column(String(100))
+    received_date: Mapped[Optional[date]] = mapped_column(Date)
+    manufactured_date: Mapped[Optional[date]] = mapped_column(Date)
+    warehouse_id: Mapped[Optional[uuid.UUID]] = mapped_column(UUID(as_uuid=True), ForeignKey("warehouses.id"))
+    location_id: Mapped[Optional[uuid.UUID]] = mapped_column(UUID(as_uuid=True), ForeignKey("warehouse_locations.id"))
+    quality_status: Mapped[str] = mapped_column(String(20), nullable=False, default="passed")   # pending / passed / hold / failed
+    rejected_qty: Mapped[Decimal] = mapped_column(Numeric(15, 3), nullable=False, default=Decimal("0"))
 
     # Relationships
     compositions: Mapped[list["MaterialCompositionItem"]] = relationship(
@@ -170,6 +180,130 @@ class FabricDyeingLine(Base):
     dyeing: Mapped["FabricDyeing"] = relationship(back_populates="lines")
 
 
+class FabricProduction(Base):
+    """Yarn to fabric: yarn is issued (FIFO), goes through the processes this
+    fabric needs (knitting, dyeing, compacting...), and the usable output
+    becomes a fabric batch costed at everything that went in."""
+    __tablename__ = "fabric_productions"
+
+    id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
+    company_id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), ForeignKey("companies.id"), nullable=False)
+    production_number: Mapped[str] = mapped_column(String(30), nullable=False)
+    product_id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), ForeignKey("products.id"), nullable=False)
+    variant_id: Mapped[Optional[uuid.UUID]] = mapped_column(UUID(as_uuid=True), ForeignKey("product_variants.id"))
+    output_warehouse_id: Mapped[Optional[uuid.UUID]] = mapped_column(UUID(as_uuid=True), ForeignKey("warehouses.id"))
+    planned_output_qty: Mapped[Optional[Decimal]] = mapped_column(Numeric(15, 3))
+    status: Mapped[str] = mapped_column(String(20), nullable=False, default="draft")   # draft / in_process / completed / cancelled
+    start_date: Mapped[Optional[date]] = mapped_column(Date)
+    completed_date: Mapped[Optional[date]] = mapped_column(Date)
+    output_qty: Mapped[Optional[Decimal]] = mapped_column(Numeric(15, 3))
+    rejected_qty: Mapped[Optional[Decimal]] = mapped_column(Numeric(15, 3))
+    yarn_cost: Mapped[Decimal] = mapped_column(Numeric(15, 2), nullable=False, default=Decimal("0"))
+    process_cost: Mapped[Decimal] = mapped_column(Numeric(15, 2), nullable=False, default=Decimal("0"))
+    other_cost: Mapped[Decimal] = mapped_column(Numeric(15, 2), nullable=False, default=Decimal("0"))
+    total_cost: Mapped[Optional[Decimal]] = mapped_column(Numeric(15, 2))
+    cost_per_unit: Mapped[Optional[Decimal]] = mapped_column(Numeric(15, 4))
+    output_lot_id: Mapped[Optional[uuid.UUID]] = mapped_column(UUID(as_uuid=True), ForeignKey("inventory_lots.id"))
+    production_lot_id: Mapped[Optional[uuid.UUID]] = mapped_column(UUID(as_uuid=True), ForeignKey("production_lots.id", ondelete="SET NULL"))
+    gsm: Mapped[Optional[Decimal]] = mapped_column(Numeric(8, 2))
+    dia: Mapped[Optional[Decimal]] = mapped_column(Numeric(8, 2))
+    colour: Mapped[Optional[str]] = mapped_column(String(100))
+    knit_type: Mapped[Optional[str]] = mapped_column(String(100))
+    quality_status: Mapped[Optional[str]] = mapped_column(String(20))
+    notes: Mapped[Optional[str]] = mapped_column(Text)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    updated_at: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True))
+    created_by: Mapped[Optional[uuid.UUID]] = mapped_column(UUID(as_uuid=True), ForeignKey("users.id"))
+
+    inputs: Mapped[list["FabricProductionInput"]] = relationship(back_populates="production", cascade="all, delete-orphan", lazy="selectin")
+    processes: Mapped[list["FabricProductionProcess"]] = relationship(
+        back_populates="production", cascade="all, delete-orphan", lazy="selectin", order_by="FabricProductionProcess.seq")
+    yarn_plans: Mapped[list["FabricProductionYarnPlan"]] = relationship(cascade="all, delete-orphan", lazy="selectin")
+
+
+class FabricProductionYarnPlan(Base):
+    """The yarn a fabric production is expected to need: the style's yarn
+    blend scaled to the fabric wanted (e.g. 65% cotton of 200 kg = 130 kg)."""
+    __tablename__ = "fabric_production_yarn_plans"
+
+    id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
+    production_id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), ForeignKey("fabric_productions.id", ondelete="CASCADE"), nullable=False)
+    product_id: Mapped[Optional[uuid.UUID]] = mapped_column(UUID(as_uuid=True), ForeignKey("products.id"))
+    yarn_name: Mapped[str] = mapped_column(String(200), nullable=False)
+    consumption_pct: Mapped[Optional[Decimal]] = mapped_column(Numeric(5, 2))
+    planned_qty: Mapped[Optional[Decimal]] = mapped_column(Numeric(15, 3))
+
+
+class FabricProductionInput(Base):
+    """One FIFO layer of yarn issued to a fabric production: the yarn batch,
+    how much was taken from it and at that batch's own cost."""
+    __tablename__ = "fabric_production_inputs"
+
+    id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
+    production_id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), ForeignKey("fabric_productions.id", ondelete="CASCADE"), nullable=False)
+    product_id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), ForeignKey("products.id"), nullable=False)
+    variant_id: Mapped[Optional[uuid.UUID]] = mapped_column(UUID(as_uuid=True), ForeignKey("product_variants.id"))
+    inventory_lot_id: Mapped[Optional[uuid.UUID]] = mapped_column(UUID(as_uuid=True), ForeignKey("inventory_lots.id"))
+    warehouse_id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), ForeignKey("warehouses.id"), nullable=False)
+    quantity: Mapped[Decimal] = mapped_column(Numeric(15, 3), nullable=False)
+    returned_qty: Mapped[Decimal] = mapped_column(Numeric(15, 3), nullable=False, default=Decimal("0"))
+    unit_id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), ForeignKey("units.id"), nullable=False)
+    unit_cost: Mapped[Decimal] = mapped_column(Numeric(15, 4), nullable=False)
+    total_cost: Mapped[Decimal] = mapped_column(Numeric(15, 2), nullable=False)
+    inv_transaction_id: Mapped[Optional[uuid.UUID]] = mapped_column(UUID(as_uuid=True), ForeignKey("inventory_transactions.id"))
+    issue_date: Mapped[date] = mapped_column(Date, nullable=False)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+
+    production: Mapped["FabricProduction"] = relationship(back_populates="inputs")
+
+
+class FabricProductionProcess(Base):
+    __tablename__ = "fabric_production_processes"
+
+    id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
+    production_id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), ForeignKey("fabric_productions.id", ondelete="CASCADE"), nullable=False)
+    seq: Mapped[int] = mapped_column(SmallInteger, nullable=False)
+    process_name: Mapped[str] = mapped_column(String(100), nullable=False)
+    process_master_id: Mapped[Optional[uuid.UUID]] = mapped_column(UUID(as_uuid=True), ForeignKey("process_masters.id", ondelete="SET NULL"))
+    mode: Mapped[str] = mapped_column(String(20), nullable=False, default="internal")   # internal / external
+    vendor_id: Mapped[Optional[uuid.UUID]] = mapped_column(UUID(as_uuid=True), ForeignKey("vendors.id"))
+    input_qty: Mapped[Optional[Decimal]] = mapped_column(Numeric(15, 3))
+    input_unit: Mapped[Optional[str]] = mapped_column(String(20))
+    output_qty: Mapped[Optional[Decimal]] = mapped_column(Numeric(15, 3))
+    output_unit: Mapped[Optional[str]] = mapped_column(String(20))
+    wastage_qty: Mapped[Optional[Decimal]] = mapped_column(Numeric(15, 3))
+    rejected_qty: Mapped[Optional[Decimal]] = mapped_column(Numeric(15, 3))
+    tolerance_pct: Mapped[Optional[Decimal]] = mapped_column(Numeric(6, 2))
+    rate: Mapped[Optional[Decimal]] = mapped_column(Numeric(15, 4))
+    cost: Mapped[Optional[Decimal]] = mapped_column(Numeric(15, 2))
+    start_date: Mapped[Optional[date]] = mapped_column(Date)
+    completed_date: Mapped[Optional[date]] = mapped_column(Date)
+    status: Mapped[str] = mapped_column(String(20), nullable=False, default="pending")   # pending / in_process / completed / skipped
+    remarks: Mapped[Optional[str]] = mapped_column(Text)
+
+    production: Mapped["FabricProduction"] = relationship(back_populates="processes")
+
+
+class LotMaterialAllocation(Base):
+    """A fabric batch reserved for a garment lot. Reserved stock is kept out of
+    everyone else's FIFO picks until it's issued to the lot or released."""
+    __tablename__ = "lot_material_allocations"
+
+    id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
+    company_id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), ForeignKey("companies.id"), nullable=False)
+    production_lot_id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), ForeignKey("production_lots.id", ondelete="CASCADE"), nullable=False)
+    lot_material_id: Mapped[Optional[uuid.UUID]] = mapped_column(UUID(as_uuid=True), ForeignKey("lot_materials.id", ondelete="SET NULL"))
+    product_id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), ForeignKey("products.id"), nullable=False)
+    variant_id: Mapped[Optional[uuid.UUID]] = mapped_column(UUID(as_uuid=True), ForeignKey("product_variants.id"))
+    inventory_lot_id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), ForeignKey("inventory_lots.id"), nullable=False)
+    warehouse_id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), ForeignKey("warehouses.id"), nullable=False)
+    quantity: Mapped[Decimal] = mapped_column(Numeric(15, 3), nullable=False)
+    issued_qty: Mapped[Decimal] = mapped_column(Numeric(15, 3), nullable=False, default=Decimal("0"))
+    status: Mapped[str] = mapped_column(String(20), nullable=False, default="reserved")   # reserved / issued / released
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    created_by: Mapped[Optional[uuid.UUID]] = mapped_column(UUID(as_uuid=True), ForeignKey("users.id"))
+
+
 class InventoryTransaction(Base):
     __tablename__ = "inventory_transactions"
 
@@ -186,7 +320,7 @@ class InventoryTransaction(Base):
     lot_id: Mapped[uuid.UUID | None] = mapped_column(UUID(as_uuid=True), ForeignKey("inventory_lots.id"))
     quantity: Mapped[Decimal] = mapped_column(Numeric(15, 4), nullable=False)
     unit_id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), ForeignKey("units.id"), nullable=False)
-    unit_cost: Mapped[Decimal] = mapped_column(Numeric(15, 2), nullable=False, default=Decimal("0"))
+    unit_cost: Mapped[Decimal] = mapped_column(Numeric(15, 4), nullable=False, default=Decimal("0"))
     total_cost: Mapped[Decimal] = mapped_column(Numeric(15, 2), nullable=False, default=Decimal("0"))
     direction: Mapped[int] = mapped_column(SmallInteger, nullable=False)
     transaction_date: Mapped[date] = mapped_column(Date, nullable=False)

@@ -196,6 +196,8 @@ class GRNItemCreate(BaseModel):
     accepted_qty: Decimal
     rejected_qty: Decimal = Decimal("0")
     unit_price: Decimal
+    additional_cost: Decimal = Decimal("0")   # freight / loading etc. for this line, into the batch cost (not GST)
+    supplier_batch_no: str | None = None
     quality_status: str = "accepted"
     notes: str | None = None
 
@@ -219,6 +221,9 @@ class GRNItemOut(BaseModel):
     rejected_qty: Decimal
     unit_price: Decimal
     total_amount: Decimal
+    additional_cost: Decimal = Decimal("0")
+    supplier_batch_no: str | None = None
+    lot_id: UUID | None = None
     quality_status: str
     notes: str | None
     inv_transaction_id: UUID | None
@@ -243,6 +248,7 @@ class GRNItemUpdate(BaseModel):
     received_qty: Decimal
     rejected_qty: Decimal = Decimal("0")
     unit_price: Decimal
+    additional_cost: Decimal | None = None
 
 
 class PurchaseEntryUpdate(BaseModel):

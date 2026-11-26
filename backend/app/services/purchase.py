@@ -4,12 +4,13 @@ from datetime import date, datetime, timezone
 from decimal import Decimal
 from uuid import UUID
 
-from sqlalchemy import delete, func, select
+from sqlalchemy import delete, func, select, text
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
 from app.domain.business_rules import BusinessRulesError
 from app.models.inventory import InventoryTransaction
+from app.models.master import Product, ProductVariant
 from app.models.purchase import (
     BUILTIN_VENDOR_TYPES, PurchaseEntry, PurchaseEntryItem, PurchaseOrder, PurchaseOrderItem, Vendor,
     VendorBankDetail, VendorContact, VendorType,
@@ -535,16 +536,24 @@ class PurchaseService:
             item_total = (item_data.accepted_qty * item_data.unit_price).quantize(Decimal("0.01"))
 
             inv_txn = None
+            batch_id = None
             if item_data.accepted_qty > 0:
+                # The accepted quantity becomes its own batch (FIFO layer) at
+                # its landed cost: rate + this line's extra charges per unit.
+                unit_cost = item_data.unit_price
+                if item_data.additional_cost:
+                    unit_cost = (item_data.unit_price + item_data.additional_cost / item_data.accepted_qty).quantize(Decimal("0.0001"))
+                batch_id = await self._grn_batch(entry, body, item_data, unit_cost, company_id, user_id)
                 inv_txn = await self.inv.receive(
                     ReceiveParams(
                         company_id=company_id,
                         product_id=item_data.product_id,
                         variant_id=item_data.variant_id,
                         warehouse_id=body.warehouse_id,
+                        lot_id=batch_id,
                         quantity=item_data.accepted_qty,
                         unit_id=item_data.unit_id,
-                        unit_cost=item_data.unit_price,
+                        unit_cost=unit_cost,
                         material_type="raw_material",
                         transaction_date=body.entry_date,
                         reference_type="purchase_entry",
@@ -583,6 +592,9 @@ class PurchaseService:
                 rejected_qty=item_data.rejected_qty,
                 unit_price=item_data.unit_price,
                 total_amount=item_total,
+                additional_cost=item_data.additional_cost or Decimal("0"),
+                supplier_batch_no=item_data.supplier_batch_no,
+                lot_id=batch_id,
                 quality_status=item_data.quality_status,
                 notes=item_data.notes,
                 inv_transaction_id=inv_txn.id if inv_txn else None,
@@ -615,6 +627,33 @@ class PurchaseService:
             .options(selectinload(PurchaseEntry.vendor), selectinload(PurchaseEntry.items))
         )
         return result.scalar_one()
+
+    async def _grn_batch(self, entry, body, item, unit_cost: Decimal, company_id: UUID, user_id: UUID) -> UUID | None:
+        """Opens the batch a GRN line's accepted quantity is stocked into, with
+        the supplier, invoice and fabric details it arrived with."""
+        product = (await self.db.execute(select(Product).where(Product.id == item.product_id))).scalar_one_or_none()
+        if product is None or product.product_type == "finished_good":
+            return None
+        variant = None
+        if item.variant_id:
+            variant = (await self.db.execute(
+                select(ProductVariant).where(ProductVariant.id == item.variant_id).options(selectinload(ProductVariant.colour))
+            )).scalar_one_or_none()
+        lot = await self.inv.create_batch(
+            company_id=company_id, product_id=product.id, variant_id=item.variant_id, material_type=product.product_type,
+            unit_cost=unit_cost, source_type="purchase", source_id=entry.id, received_date=body.entry_date,
+            warehouse_id=body.warehouse_id, user_id=user_id,
+            supplier_id=body.vendor_id, invoice_number=body.invoice_number, invoice_date=body.invoice_date,
+            supplier_batch_no=item.supplier_batch_no,
+            quality_status={"accepted": "passed", "partial": "passed", "pending": "pending", "rejected": "failed"}.get(item.quality_status, "passed"),
+            rejected_qty=item.rejected_qty or Decimal("0"),
+            gsm=product.gsm, construction=product.construction or product.fabric_type,
+            blend_composition=product.fabric_composition,
+            diameter_inches=variant.dia if variant else None,
+            colour=variant.colour.name if variant and variant.colour else None,
+            notes=f"GRN {entry.entry_number}",
+        )
+        return lot.id
 
     async def update_purchase_entry(
         self, entry_id: UUID, body: PurchaseEntryUpdate, company_id: UUID, user_id: UUID,
@@ -671,17 +710,39 @@ class PurchaseService:
                 txn = (await self.db.execute(
                     select(InventoryTransaction).where(InventoryTransaction.id == item.inv_transaction_id)
                 )).scalar_one_or_none()
+            extra = upd.additional_cost if upd.additional_cost is not None else (item.additional_cost or Decimal("0"))
+            landed = (upd.unit_price + extra / new_accepted).quantize(Decimal("0.0001")) if new_accepted > 0 and extra else upd.unit_price
+            if txn is not None and txn.lot_id is not None:
+                # A batch that has already been issued keeps its cost: those
+                # issues were valued at it. Its quantity can only drop to
+                # what's still left of it.
+                batch_left = Decimal((await self.db.execute(text(
+                    "SELECT COALESCE(SUM(quantity * direction), 0) FROM inventory_transactions WHERE lot_id = :l"
+                ), {"l": str(txn.lot_id)})).scalar() or 0)
+                used = txn.quantity - batch_left
+                if used > 0 and landed != txn.unit_cost:
+                    raise BusinessRulesError(
+                        "BATCH_ALREADY_USED",
+                        f"{used.normalize():f} of this batch has already been issued at ₹{txn.unit_cost.normalize():f}, so its rate can't be changed now.")
+                if new_accepted < used:
+                    raise BusinessRulesError(
+                        "STOCK_ALREADY_USED",
+                        f"{used.normalize():f} of this batch has already been issued, so accepted can't go below that.")
             if new_accepted > 0 and txn is not None:
                 txn.quantity = new_accepted
-                txn.unit_cost = upd.unit_price
-                txn.total_cost = new_accepted * upd.unit_price
+                txn.unit_cost = landed
+                txn.total_cost = (new_accepted * landed).quantize(Decimal("0.01"))
                 txn.transaction_date = entry.entry_date
+                if txn.lot_id is not None:
+                    await self.db.execute(text(
+                        "UPDATE inventory_lots SET unit_cost = :c, rejected_qty = :r, received_date = :d WHERE id = :l"
+                    ), {"c": landed, "r": upd.rejected_qty, "d": entry.entry_date, "l": str(txn.lot_id)})
             elif new_accepted > 0:
                 txn = await self.inv.receive(
                     ReceiveParams(
                         company_id=company_id, product_id=item.product_id, variant_id=item.variant_id,
                         warehouse_id=entry.warehouse_id, quantity=new_accepted, unit_id=item.unit_id,
-                        unit_cost=upd.unit_price, material_type="raw_material",
+                        unit_cost=landed, material_type="raw_material",
                         transaction_date=entry.entry_date, reference_type="purchase_entry",
                         reference_id=entry.id, notes=f"GRN {entry.entry_number}",
                     ),
@@ -710,6 +771,8 @@ class PurchaseService:
             item.rejected_qty = upd.rejected_qty
             item.accepted_qty = new_accepted
             item.unit_price = upd.unit_price
+            if upd.additional_cost is not None:
+                item.additional_cost = upd.additional_cost
             item.total_amount = (new_accepted * upd.unit_price).quantize(Decimal("0.01"))
             item.quality_status = (
                 "accepted" if upd.rejected_qty == 0 else ("rejected" if new_accepted == 0 else "partial")

@@ -15,6 +15,7 @@ from app.schemas.inventory import AdjustParams, IssueParams, ReceiveParams, Tran
 class InventoryService:
     def __init__(self, db: AsyncSession):
         self.db = db
+        self.layer_variant: dict = {}   # batch -> its SKU, from the last fifo_layers() call
 
     async def get_balance(
         self,
@@ -121,7 +122,27 @@ class InventoryService:
         )
         return Decimal(result.scalar() or 0)
 
+    _SOURCE_BY_REFERENCE = {
+        "purchase_entry": "purchase", "lot": "purchase", "fabric_dyeing": "dyeing",
+        "fabric_production": "production", "mis_return": "return", "manual": "manual",
+        "production_output": "production", "sales_return": "return", "retail_return": "return",
+        "retail_invoice_cancel": "return", "delivery_cancel": "return",
+    }
+
     async def receive(self, params: ReceiveParams, user_id: UUID) -> InventoryTransaction:
+        # Every receipt is its own batch, so it keeps its own cost and place
+        # in FIFO order (raw materials and finished goods alike).
+        if params.lot_id is None and params.quantity > 0:
+            kind = (await self.db.execute(select(Product.product_type).where(Product.id == params.product_id))).scalar_one_or_none()
+            if kind:
+                lot = await self.create_batch(
+                    company_id=params.company_id, product_id=params.product_id, variant_id=params.variant_id,
+                    material_type=kind, unit_cost=params.unit_cost,
+                    source_type=self._SOURCE_BY_REFERENCE.get(params.reference_type or "manual", params.reference_type or "manual"),
+                    source_id=params.reference_id, received_date=params.transaction_date,
+                    warehouse_id=params.warehouse_id, user_id=user_id, notes=params.notes,
+                )
+                params = params.model_copy(update={"lot_id": lot.id})
         tx = InventoryTransaction(
             company_id=params.company_id,
             transaction_type="stock_in",
@@ -151,140 +172,217 @@ class InventoryService:
         user_id: UUID,
         negative_stock_allowed: bool = False,
     ) -> InventoryTransaction:
-        available = await self.get_balance(
-            params.company_id, params.product_id, params.warehouse_id, params.variant_id
-        )
-        result = business_rules.validate_stock_issue(available, params.quantity, negative_stock_allowed)
-        if not result.valid:
-            raise BusinessRulesError(
-                "INSUFFICIENT_STOCK", result.reason,
-                available=available, shortage=max(params.quantity - available, Decimal("0")),
-            )
+        """Single-row stock-out kept for older callers: it now goes FIFO and
+        returns the first row (see issue_fifo for all of them)."""
+        txs = await self.issue_fifo(params, user_id, negative_stock_allowed, from_lot_id=params.lot_id)
+        return txs[0]
 
-        tx = InventoryTransaction(
-            company_id=params.company_id,
-            transaction_type="stock_out",
-            reference_type=params.reference_type,
-            reference_id=params.reference_id,
-            material_type=params.material_type,
-            product_id=params.product_id,
-            variant_id=params.variant_id,
-            warehouse_id=params.warehouse_id,
-            lot_id=params.lot_id,
-            quantity=params.quantity,
-            unit_id=params.unit_id,
-            unit_cost=params.unit_cost,
-            total_cost=params.quantity * params.unit_cost,
-            direction=-1,
-            transaction_date=params.transaction_date,
-            notes=params.notes,
-            created_by=user_id,
-        )
-        self.db.add(tx)
-        await self.db.flush()
-        return tx
+    async def issue_costed(
+        self, params: IssueParams, user_id: UUID, negative_stock_allowed: bool = False, exact_variant: bool = False,
+    ) -> tuple[list[InventoryTransaction], Decimal]:
+        """FIFO stock-out plus the cost per unit it came to (value / quantity),
+        for documents that keep one cost per line (delivery, retail bill)."""
+        txs = await self.issue_fifo(params, user_id, negative_stock_allowed, from_lot_id=params.lot_id, exact_variant=exact_variant)
+        qty = sum((t.quantity for t in txs), Decimal("0"))
+        value = sum((t.total_cost for t in txs), Decimal("0"))
+        return txs, (value / qty).quantize(Decimal("0.0001")) if qty else Decimal("0")
 
-    async def _get_fifo_layers(
-        self,
-        company_id: UUID,
-        product_id: UUID,
-        warehouse_id: UUID,
-        variant_id: UUID | None,
-    ) -> list[tuple[UUID, Decimal, Decimal]]:
-        """InventoryLot batches for this product with stock still remaining in
-        this warehouse, oldest first — the cost layers item #10 (FIFO issue
-        costing) draws from. Returns (lot_id, unit_cost, remaining_qty)."""
-        result = await self.db.execute(
-            text("""
-                SELECT l.id AS lot_id, l.unit_cost,
-                       COALESCE((
-                           SELECT SUM(t.quantity * t.direction) FROM inventory_transactions t
-                           WHERE t.lot_id = l.id AND t.warehouse_id = :warehouse_id
-                       ), 0) AS remaining_qty
-                FROM inventory_lots l
-                WHERE l.company_id = :company_id
-                  AND l.product_id = :product_id
-                  AND l.unit_cost IS NOT NULL
-                  AND (CAST(:variant_id AS UUID) IS NULL OR l.variant_id = CAST(:variant_id AS UUID))
-                ORDER BY COALESCE(l.invoice_date, l.created_at::date) ASC, l.created_at ASC
-            """),
-            {
-                "company_id": str(company_id),
-                "product_id": str(product_id),
-                "warehouse_id": str(warehouse_id),
-                "variant_id": str(variant_id) if variant_id else None,
-            },
+    # ── FIFO core ────────────────────────────────────────────────────────────
+    # A batch (InventoryLot) is a FIFO layer: its remaining quantity in a
+    # warehouse is the sum of the stock rows that carry its lot_id, and every
+    # stock_out row that names a lot_id is the FIFO ledger entry for that
+    # layer, at that layer's own unit_cost. Stock booked before batches
+    # existed for every receipt (lot_id NULL) is treated as the oldest layer
+    # and valued at the average of those untracked receipts.
+
+    async def lock_stock(self, company_id: UUID, product_id: UUID, warehouse_id: UUID) -> None:
+        """Serialises stock-outs of one product in one warehouse until the
+        transaction ends, so two requests can't both take the same layer."""
+        await self.db.execute(
+            text("SELECT pg_advisory_xact_lock(hashtextextended(:k, 0))"),
+            {"k": f"stock:{company_id}:{product_id}:{warehouse_id}"},
         )
-        return [
-            (row.lot_id, Decimal(row.unit_cost), Decimal(row.remaining_qty))
-            for row in result.fetchall()
-            if Decimal(row.remaining_qty) > 0
-        ]
+
+    async def reserved_by_batch(
+        self, company_id: UUID, product_id: UUID, warehouse_id: UUID, exclude_allocation_id: UUID | None = None,
+    ) -> dict[UUID, Decimal]:
+        """Open reservations (reserved, not yet issued) per batch."""
+        rows = await self.db.execute(text("""
+            SELECT inventory_lot_id, SUM(quantity - issued_qty) AS open_qty
+            FROM lot_material_allocations
+            WHERE company_id = :c AND product_id = :p AND warehouse_id = :w AND status = 'reserved'
+              AND (CAST(:x AS uuid) IS NULL OR id <> CAST(:x AS uuid))
+            GROUP BY inventory_lot_id
+        """), {"c": str(company_id), "p": str(product_id), "w": str(warehouse_id),
+               "x": str(exclude_allocation_id) if exclude_allocation_id else None})
+        return {r.inventory_lot_id: Decimal(r.open_qty) for r in rows if Decimal(r.open_qty) > 0}
+
+    async def fifo_layers(
+        self, company_id: UUID, product_id: UUID, warehouse_id: UUID, variant_id: UUID | None = None,
+        *, skip_reserved: bool = True, exclude_allocation_id: UUID | None = None, exact_variant: bool = False,
+    ) -> list[tuple[UUID | None, Decimal, Decimal]]:
+        """(batch id or None for untracked stock, unit cost, quantity free to
+        issue), oldest first. With no variant, any of the product's batches
+        qualify (fabric issued by product) unless exact_variant asks for stock
+        that has no variant at all."""
+        params = {"c": str(company_id), "p": str(product_id), "w": str(warehouse_id),
+                  "v": str(variant_id) if variant_id else None}
+        variant_sql = "l.variant_id IS NULL" if exact_variant and variant_id is None else \
+            "(CAST(:v AS uuid) IS NULL OR l.variant_id = CAST(:v AS uuid))"
+        rows = (await self.db.execute(text(f"""
+            SELECT l.id AS lot_id, l.unit_cost, l.variant_id,
+                   COALESCE((SELECT SUM(t.quantity * t.direction) FROM inventory_transactions t
+                             WHERE t.lot_id = l.id AND t.warehouse_id = :w), 0) AS remaining
+            FROM inventory_lots l
+            WHERE l.company_id = :c AND l.product_id = :p AND {variant_sql}
+            ORDER BY COALESCE(l.received_date, l.invoice_date, l.created_at::date), l.created_at, l.id
+        """), params)).fetchall()
+        self.layer_variant = {r.lot_id: r.variant_id for r in rows}
+        tracked = [(r.lot_id, r.unit_cost, Decimal(r.remaining)) for r in rows if Decimal(r.remaining) > 0]
+
+        if exact_variant and variant_id is None:
+            balance = Decimal((await self.db.execute(text(
+                "SELECT COALESCE(SUM(quantity * direction), 0) FROM inventory_transactions "
+                "WHERE company_id = :c AND product_id = :p AND warehouse_id = :w AND variant_id IS NULL"), params)).scalar() or 0)
+        else:
+            balance = await self.get_balance(company_id, product_id, warehouse_id, variant_id)
+        untracked = balance - sum((q for _, _, q in tracked), Decimal("0"))
+        avg = None
+        layers: list[tuple[UUID | None, Decimal, Decimal]] = []
+        if untracked > 0:
+            row = (await self.db.execute(text("""
+                SELECT SUM(quantity * unit_cost) / NULLIF(SUM(quantity), 0) FROM inventory_transactions
+                WHERE company_id = :c AND product_id = :p AND warehouse_id = :w AND lot_id IS NULL
+                  AND (CAST(:v AS uuid) IS NULL OR variant_id = CAST(:v AS uuid))
+                  AND direction = 1 AND unit_cost > 0
+            """), params)).scalar()
+            avg = Decimal(row) if row is not None else await self.get_weighted_avg_cost(company_id, product_id, warehouse_id, variant_id)
+            layers.append((None, avg.quantize(Decimal("0.0001")), untracked))
+        for lot_id, cost, qty in tracked:
+            if cost is None:
+                avg = avg if avg is not None else await self.get_weighted_avg_cost(company_id, product_id, warehouse_id, variant_id)
+                cost = avg
+            layers.append((lot_id, Decimal(cost), qty))
+
+        if skip_reserved:
+            reserved = await self.reserved_by_batch(company_id, product_id, warehouse_id, exclude_allocation_id)
+            if reserved:
+                layers = [(lid, c, q - reserved.get(lid, Decimal("0"))) for lid, c, q in layers]
+                layers = [l for l in layers if l[2] > 0]
+        return layers
+
+    async def _get_fifo_layers(self, company_id, product_id, warehouse_id, variant_id):
+        """Back-compat name for the batches with stock left, oldest first."""
+        return [(lid, c, q) for lid, c, q in await self.fifo_layers(company_id, product_id, warehouse_id, variant_id) if lid]
 
     async def issue_fifo(
         self,
         params: IssueParams,
         user_id: UUID,
         negative_stock_allowed: bool = False,
+        *,
+        from_lot_id: UUID | None = None,
+        exclude_allocation_id: UUID | None = None,
+        transaction_type: str = "stock_out",
+        exact_variant: bool = False,
     ) -> list[InventoryTransaction]:
-        """Like `issue`, but values the stock leaving at FIFO cost instead of
-        a single flat `params.unit_cost` — see 16-item request #10: "rates
-        determined based on FIFO... 10 of 100rs, 10 of 200rs, issue 15 ->
-        100rs for 10, 200rs for 5". Returns one transaction per cost layer
-        consumed (plus one more, at the weighted-average cost, for any
-        quantity that isn't tracked by a specific lot — e.g. stock received
-        through a GRN rather than the Add Yarn/Fabric/Trims flow).
-        """
-        available = await self.get_balance(
-            params.company_id, params.product_id, params.warehouse_id, params.variant_id
+        """Takes stock out oldest batch first, one row per batch consumed, each
+        at that batch's own cost (10 @ ₹100 + 5 @ ₹200 for 15, not a blend).
+        Stock reserved for production lots is skipped. With from_lot_id, takes
+        only from that batch (a reserved batch being issued to its lot)."""
+        await self.lock_stock(params.company_id, params.product_id, params.warehouse_id)
+        layers = await self.fifo_layers(
+            params.company_id, params.product_id, params.warehouse_id, params.variant_id,
+            exclude_allocation_id=exclude_allocation_id, exact_variant=exact_variant,
         )
-        result = business_rules.validate_stock_issue(available, params.quantity, negative_stock_allowed)
-        if not result.valid:
+        if from_lot_id:
+            layers = [l for l in layers if l[0] == from_lot_id]
+        available = sum((q for _, _, q in layers), Decimal("0"))
+        if params.quantity > available and not negative_stock_allowed:
+            on_hand = await self.get_balance(params.company_id, params.product_id, params.warehouse_id, params.variant_id)
+            reason = (f"Only {available.normalize():f} available from this batch" if from_lot_id
+                      else f"Only {available.normalize():f} available"
+                      + (f" ({(on_hand - available).normalize():f} more is reserved for production lots)" if on_hand > available else ""))
             raise BusinessRulesError(
-                "INSUFFICIENT_STOCK", result.reason,
+                "INSUFFICIENT_STOCK", reason,
                 available=available, shortage=max(params.quantity - available, Decimal("0")),
             )
 
-        layers = await self._get_fifo_layers(
-            params.company_id, params.product_id, params.warehouse_id, params.variant_id
-        )
         remaining = params.quantity
         transactions: list[InventoryTransaction] = []
+
+        def row(lot_id, qty, cost):
+            return InventoryTransaction(
+                company_id=params.company_id, transaction_type=transaction_type,
+                reference_type=params.reference_type, reference_id=params.reference_id,
+                material_type=params.material_type, product_id=params.product_id,
+                # A stock-out names the batch's own SKU, so per-SKU balances
+                # stay right when stock is issued by product.
+                variant_id=params.variant_id or self.layer_variant.get(lot_id), warehouse_id=params.warehouse_id,
+                lot_id=lot_id, quantity=qty, unit_id=params.unit_id,
+                unit_cost=cost, total_cost=(qty * cost).quantize(Decimal("0.01")), direction=-1,
+                transaction_date=params.transaction_date, notes=params.notes, created_by=user_id,
+            )
+
         for lot_id, unit_cost, layer_qty in layers:
             if remaining <= 0:
                 break
             take = min(layer_qty, remaining)
-            tx = InventoryTransaction(
-                company_id=params.company_id, transaction_type="stock_out",
-                reference_type=params.reference_type, reference_id=params.reference_id,
-                material_type=params.material_type, product_id=params.product_id,
-                variant_id=params.variant_id, warehouse_id=params.warehouse_id,
-                lot_id=lot_id, quantity=take, unit_id=params.unit_id,
-                unit_cost=unit_cost, total_cost=take * unit_cost, direction=-1,
-                transaction_date=params.transaction_date, notes=params.notes, created_by=user_id,
-            )
+            tx = row(lot_id, take, unit_cost)
             self.db.add(tx)
             transactions.append(tx)
             remaining -= take
 
-        if remaining > 0:
-            fallback_cost = await self.get_weighted_avg_cost(
-                params.company_id, params.product_id, params.warehouse_id, params.variant_id
-            )
-            tx = InventoryTransaction(
-                company_id=params.company_id, transaction_type="stock_out",
-                reference_type=params.reference_type, reference_id=params.reference_id,
-                material_type=params.material_type, product_id=params.product_id,
-                variant_id=params.variant_id, warehouse_id=params.warehouse_id,
-                lot_id=params.lot_id, quantity=remaining, unit_id=params.unit_id,
-                unit_cost=fallback_cost, total_cost=remaining * fallback_cost, direction=-1,
-                transaction_date=params.transaction_date, notes=params.notes, created_by=user_id,
-            )
+        if remaining > 0:   # only when negative stock is explicitly allowed
+            cost = await self.get_weighted_avg_cost(
+                params.company_id, params.product_id, params.warehouse_id, params.variant_id)
+            tx = row(from_lot_id, remaining, cost)
             self.db.add(tx)
             transactions.append(tx)
 
         await self.db.flush()
         return transactions
+
+    _BATCH_PREFIX = {"packing": "PKG", "raw_material": "RM", "finished_good": "FG"}
+
+    async def _batch_number(self, company_id: UUID, material_type: str) -> str:
+        """Next batch number: the yarn / fabric / trim sequences, else a
+        prefix per kind; never one already used."""
+        from app.models.inventory import InventoryLot
+        from app.services.materials import MaterialsService
+        exists = lambda n: self.db.execute(select(InventoryLot.id).where(
+            InventoryLot.company_id == company_id, InventoryLot.lot_number == n).limit(1))
+        if material_type in ("yarn", "fabric", "trim"):
+            number = await MaterialsService(self.db)._next_number(company_id, material_type)
+            if (await exists(number)).first() is None:
+                return number
+        prefix = self._BATCH_PREFIX.get(material_type, material_type[:3].upper())
+        count = (await self.db.execute(select(func.count()).select_from(InventoryLot).where(
+            InventoryLot.company_id == company_id, InventoryLot.lot_number.like(f"{prefix}-%")))).scalar() or 0
+        while True:
+            count += 1
+            number = f"{prefix}-{count:05d}"
+            if (await exists(number)).first() is None:
+                return number
+
+    async def create_batch(
+        self, *, company_id: UUID, product_id: UUID, variant_id: UUID | None, material_type: str,
+        unit_cost: Decimal, source_type: str, source_id: UUID | None, received_date: date,
+        warehouse_id: UUID | None, user_id: UUID | None, **attrs,
+    ):
+        """Opens a batch (FIFO layer) for a receipt. Stock is booked to it by
+        passing its id as lot_id on the receipt."""
+        from app.models.inventory import InventoryLot
+        number = await self._batch_number(company_id, material_type)
+        lot = InventoryLot(
+            company_id=company_id, lot_number=number, material_type=material_type,
+            product_id=product_id, variant_id=variant_id, unit_cost=unit_cost,
+            source_type=source_type, source_id=source_id, received_date=received_date,
+            warehouse_id=warehouse_id, created_by=user_id, **attrs,
+        )
+        self.db.add(lot)
+        await self.db.flush()
+        return lot
 
     async def transfer(
         self,
@@ -292,66 +390,56 @@ class InventoryService:
         user_id: UUID,
         negative_stock_allowed: bool = False,
     ) -> tuple[InventoryTransaction, InventoryTransaction]:
-        available = await self.get_balance(
-            params.company_id, params.product_id, params.from_warehouse_id, params.variant_id
-        )
-        result = business_rules.validate_stock_transfer(
-            params.from_warehouse_id,
-            params.to_warehouse_id,
-            available,
-            params.quantity,
-            negative_stock_allowed,
-        )
-        if not result.valid:
-            raise BusinessRulesError("TRANSFER_INVALID", result.reason)
+        """Moves stock batch by batch, oldest first: each batch leaves one
+        warehouse and arrives in the other with its own lot and cost, so FIFO
+        order and valuation carry over. Returns the first out/in pair."""
+        await self.lock_stock(params.company_id, params.product_id, params.from_warehouse_id)
+        if params.from_warehouse_id == params.to_warehouse_id:
+            raise BusinessRulesError("TRANSFER_INVALID", "Source and destination warehouse must differ")
+        pairs = await self._transfer_layers(params, user_id)
+        return pairs[0]
 
-        # Shared group id - both sides of one transfer stay correlated by a
-        # hard value, not by matching quantity/date/notes after the fact.
+    async def is_raw_material(self, product_id: UUID) -> bool:
+        kind = (await self.db.execute(select(Product.product_type).where(Product.id == product_id))).scalar_one_or_none()
+        return kind is not None and kind != "finished_good"
+
+    async def _transfer_layers(self, params: TransferParams, user_id: UUID) -> list[tuple[InventoryTransaction, InventoryTransaction]]:
+        """A raw-material transfer moves batches, oldest first: each batch
+        leaves one warehouse and arrives in the other with its own lot and
+        cost, so FIFO order and valuation carry over."""
+        layers = await self.fifo_layers(params.company_id, params.product_id, params.from_warehouse_id, params.variant_id)
+        available = sum((q for _, _, q in layers), Decimal("0"))
+        if params.quantity > available:
+            raise BusinessRulesError(
+                "TRANSFER_INVALID", f"Only {available.normalize():f} can be moved (the rest is short or reserved)")
         group_id = uuid4()
-
-        out_tx = InventoryTransaction(
-            company_id=params.company_id,
-            transaction_type="transfer_out",
-            material_type=params.material_type,
-            product_id=params.product_id,
-            variant_id=params.variant_id,
-            warehouse_id=params.from_warehouse_id,
-            quantity=params.quantity,
-            unit_id=params.unit_id,
-            unit_cost=params.unit_cost,
-            total_cost=params.quantity * params.unit_cost,
-            direction=-1,
-            transaction_date=params.transaction_date,
-            notes=params.notes,
-            transfer_group_id=group_id,
-            created_by=user_id,
-        )
-        in_tx = InventoryTransaction(
-            company_id=params.company_id,
-            transaction_type="transfer_in",
-            material_type=params.material_type,
-            product_id=params.product_id,
-            variant_id=params.variant_id,
-            warehouse_id=params.to_warehouse_id,
-            quantity=params.quantity,
-            unit_id=params.unit_id,
-            unit_cost=params.unit_cost,
-            total_cost=params.quantity * params.unit_cost,
-            direction=1,
-            transaction_date=params.transaction_date,
-            notes=params.notes,
-            transfer_group_id=group_id,
-            created_by=user_id,
-        )
-        self.db.add(out_tx)
-        self.db.add(in_tx)
+        remaining = params.quantity
+        pairs = []
+        for lot_id, cost, qty in layers:
+            if remaining <= 0:
+                break
+            take = min(qty, remaining)
+            remaining -= take
+            common = dict(
+                company_id=params.company_id, material_type=params.material_type, product_id=params.product_id,
+                variant_id=params.variant_id or self.layer_variant.get(lot_id), lot_id=lot_id, quantity=take, unit_id=params.unit_id,
+                unit_cost=cost, total_cost=(take * cost).quantize(Decimal("0.01")),
+                transaction_date=params.transaction_date, notes=params.notes,
+                transfer_group_id=group_id, created_by=user_id,
+            )
+            out_tx = InventoryTransaction(transaction_type="transfer_out", warehouse_id=params.from_warehouse_id, direction=-1, **common)
+            in_tx = InventoryTransaction(transaction_type="transfer_in", warehouse_id=params.to_warehouse_id, direction=1, **common)
+            self.db.add(out_tx)
+            self.db.add(in_tx)
+            pairs.append((out_tx, in_tx))
         await self.db.flush()
-        return out_tx, in_tx
+        return pairs
 
     async def adjust(self, params: AdjustParams, user_id: UUID) -> InventoryTransaction | None:
         """Unified Add/Reduce/Replace (ERP Upgrade §8) - one workflow, one
         endpoint. `quantity` means the amount to add/reduce, or the target
-        balance itself for `replace`."""
+        balance itself for `replace`. Both directions keep FIFO intact."""
+        await self.lock_stock(params.company_id, params.product_id, params.warehouse_id)
         current = await self.get_balance(
             params.company_id, params.product_id, params.warehouse_id, params.variant_id
         )
@@ -369,29 +457,44 @@ class InventoryService:
         delta = new_balance - current
         if delta == Decimal("0"):
             return None
-        direction = 1 if delta > 0 else -1
-        tx = InventoryTransaction(
-            company_id=params.company_id,
-            transaction_type="adjustment",
-            material_type=params.material_type,
-            product_id=params.product_id,
-            variant_id=params.variant_id,
-            warehouse_id=params.warehouse_id,
-            quantity=abs(delta),
-            unit_id=params.unit_id,
-            unit_cost=params.unit_cost,
-            total_cost=abs(delta) * params.unit_cost,
-            direction=direction,
-            transaction_date=params.transaction_date,
-            notes=params.reason,
-            previous_balance=current,
-            new_balance=new_balance,
-            adjustment_type=params.adjustment_type,
-            created_by=user_id,
+        return await self._adjust_layers(params, user_id, current, new_balance, delta)
+
+    async def _adjust_layers(self, params: AdjustParams, user_id: UUID, current: Decimal, new_balance: Decimal, delta: Decimal):
+        """Adjustments keep FIFO intact: a reduction takes the
+        oldest batches at their own cost; an addition opens a new batch (at
+        the cost given, else the current average) so it has its own layer."""
+        material = (await self.db.execute(select(Product.product_type).where(Product.id == params.product_id))).scalar_one()
+        common = dict(
+            company_id=params.company_id, transaction_type="adjustment", material_type=params.material_type,
+            product_id=params.product_id, variant_id=params.variant_id, warehouse_id=params.warehouse_id,
+            unit_id=params.unit_id, transaction_date=params.transaction_date, notes=params.reason,
+            adjustment_type=params.adjustment_type, created_by=user_id,
         )
-        self.db.add(tx)
+        if delta > 0:
+            cost = params.unit_cost or await self.get_weighted_avg_cost(
+                params.company_id, params.product_id, params.warehouse_id, params.variant_id)
+            lot = await self.create_batch(
+                company_id=params.company_id, product_id=params.product_id, variant_id=params.variant_id,
+                material_type=material, unit_cost=cost, source_type="adjustment", source_id=None,
+                received_date=params.transaction_date, warehouse_id=params.warehouse_id, user_id=user_id,
+                notes=params.reason,
+            )
+            tx = InventoryTransaction(lot_id=lot.id, quantity=delta, unit_cost=cost, total_cost=(delta * cost).quantize(Decimal("0.01")),
+                                      direction=1, previous_balance=current, new_balance=new_balance, **common)
+            self.db.add(tx)
+            await self.db.flush()
+            return tx
+        txs = await self.issue_fifo(IssueParams(
+            company_id=params.company_id, product_id=params.product_id, variant_id=params.variant_id,
+            warehouse_id=params.warehouse_id, quantity=-delta, unit_id=params.unit_id, unit_cost=Decimal("0"),
+            material_type=params.material_type, transaction_date=params.transaction_date,
+            reference_type="adjustment", notes=params.reason,
+        ), user_id, transaction_type="adjustment")
+        for t in txs:
+            t.adjustment_type = params.adjustment_type
+        txs[0].previous_balance, txs[-1].new_balance = current, new_balance
         await self.db.flush()
-        return tx
+        return txs[0]
 
     async def list_transactions(
         self,

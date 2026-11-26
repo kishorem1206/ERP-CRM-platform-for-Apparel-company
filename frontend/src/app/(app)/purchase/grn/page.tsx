@@ -45,6 +45,8 @@ interface GRNItem {
   received_qty: string;
   rejected_qty: string;
   unit_price: string;
+  supplier_batch_no?: string;
+  additional_cost?: string;
   ordered_qty?: number;
   received_so_far?: number;
   tolerance_pct?: string | null;
@@ -188,6 +190,8 @@ function AddGRNModal({ onClose }: { onClose: () => void }) {
           accepted_qty: acceptedOf(it),
           rejected_qty: parseFloat(it.rejected_qty) || 0,
           unit_price: parseFloat(it.unit_price),
+          supplier_batch_no: it.supplier_batch_no?.trim() || null,
+          additional_cost: parseFloat(it.additional_cost ?? "") || 0,
           quality_status: (parseFloat(it.rejected_qty) || 0) === 0 ? "accepted" : acceptedOf(it) === 0 ? "rejected" : "partial",
         })),
       }),
@@ -440,6 +444,21 @@ function AddGRNModal({ onClose }: { onClose: () => void }) {
                             <Trash2 className="h-3 w-3" />
                           </button>
                         )}
+                      </td>
+                    </tr>
+                    <tr>
+                      <td colSpan={6} className="px-2 pb-1.5">
+                        <div className="flex flex-wrap items-center gap-2 text-[11px] text-muted-foreground">
+                          <input value={it.supplier_batch_no ?? ""} onChange={(e) => updateItem(i, "supplier_batch_no", e.target.value)}
+                            placeholder="Supplier batch / lot no."
+                            className="w-44 rounded border border-input bg-background px-1.5 py-1 text-xs focus:outline-none focus:ring-1 focus:ring-ring" />
+                          <input type="number" min="0" step="0.01" value={it.additional_cost ?? ""} onChange={(e) => updateItem(i, "additional_cost", e.target.value)}
+                            placeholder="Other charges ₹ (freight…)"
+                            className="w-44 rounded border border-input bg-background px-1.5 py-1 text-xs text-right focus:outline-none focus:ring-1 focus:ring-ring" />
+                          {(parseFloat(it.additional_cost ?? "") || 0) > 0 && acceptedOf(it) > 0 && (
+                            <span>Batch cost {(parseFloat(it.unit_price || "0") + (parseFloat(it.additional_cost ?? "") || 0) / acceptedOf(it)).toFixed(2)} / unit (rate + charges; GST not included)</span>
+                          )}
+                        </div>
                       </td>
                     </tr>
                     {(it.ordered_qty != null || it.rate_note || (parseFloat(it.rejected_qty) || 0) > 0) && (

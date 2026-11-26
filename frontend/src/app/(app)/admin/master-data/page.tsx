@@ -97,7 +97,7 @@ const ENTITIES: (EntityConfig & { icon: typeof Ruler })[] = [
   },
   {
     key: "processes", endpoint: "/master/processes", title: "Processes",
-    description: "Reusable process definitions (Knitting, Cutting, Making, ...) with default rate/unit/tolerance, selectable from Style Creation.",
+    description: "Reusable process definitions with default rate/unit/tolerance. Garment processes (Cutting, Making…) are picked in Styles; fabric processes (Knitting, Dyeing, Compacting…) in Yarn to Fabric.",
     addLabel: "Process", icon: Cog,
     fields: [
       { key: "name", label: "Name", type: "text", placeholder: "e.g. Embroidery" },
@@ -107,6 +107,14 @@ const ENTITIES: (EntityConfig & { icon: typeof Ruler })[] = [
       { key: "default_max_rate", label: "Max Rate", type: "number", width: "w-24", step: "0.01" },
       { key: "default_planned_rate", label: "Planned Rate", type: "number", width: "w-28", step: "0.01" },
       { key: "sort_order", label: "Sort Order", type: "number", width: "w-24" },
+      {
+        key: "used_for", label: "Used for", type: "text", width: "w-36",
+        options: [
+          { value: "garment", label: "Garment (styles)" },
+          { value: "fabric", label: "Fabric (yarn to fabric)" },
+          { value: "both", label: "Both" },
+        ],
+      },
     ],
   },
   {
@@ -160,7 +168,7 @@ type Row = Record<string, unknown> & { id: string };
 
 function emptyForm(fields: FieldConfig[]): Record<string, string> {
   const f: Record<string, string> = {};
-  for (const field of fields) f[field.key] = field.key === "unit_type" ? "piece" : "";
+  for (const field of fields) f[field.key] = field.key === "unit_type" ? "piece" : field.key === "used_for" ? "garment" : "";
   return f;
 }
 

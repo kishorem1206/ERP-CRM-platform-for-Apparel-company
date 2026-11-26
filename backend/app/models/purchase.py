@@ -194,6 +194,8 @@ class PurchaseEntryItem(Base):
     rejected_qty: Mapped[Decimal] = mapped_column(Numeric(15, 3), default=Decimal("0"))
     unit_price: Mapped[Decimal] = mapped_column(Numeric(15, 4), nullable=False)
     total_amount: Mapped[Decimal] = mapped_column(Numeric(15, 2), default=Decimal("0"))
+    additional_cost: Mapped[Decimal] = mapped_column(Numeric(15, 2), nullable=False, default=Decimal("0"))   # freight etc., into batch cost
+    supplier_batch_no: Mapped[Optional[str]] = mapped_column(String(100))
     quality_status: Mapped[str] = mapped_column(String(20), default="pending")
     notes: Mapped[Optional[str]] = mapped_column(Text)
     inv_transaction_id: Mapped[Optional[uuid.UUID]] = mapped_column(UUID(as_uuid=True), ForeignKey("inventory_transactions.id"))

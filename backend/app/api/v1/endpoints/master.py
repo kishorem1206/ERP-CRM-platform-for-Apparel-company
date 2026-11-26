@@ -447,12 +447,14 @@ async def delete_colour(colour_id: UUID, db: DBSession, user: AuthUser):
 # ── Process Master ──────────────────────────────────────────────────────────
 
 @router.get("/processes")
-async def list_processes(db: DBSession, user: AuthUser):
+async def list_processes(db: DBSession, user: AuthUser, used_for: str | None = None):
+    """Process master; used_for=garment or fabric narrows to that list (plus
+    processes used for both)."""
     user.require("master_data.view")
-    result = await db.execute(
-        select(ProcessMaster).where(ProcessMaster.company_id == user.company_id, ProcessMaster.is_active.is_(True))
-        .order_by(ProcessMaster.sort_order, ProcessMaster.name)
-    )
+    q = select(ProcessMaster).where(ProcessMaster.company_id == user.company_id, ProcessMaster.is_active.is_(True))
+    if used_for in ("garment", "fabric"):
+        q = q.where(ProcessMaster.used_for.in_((used_for, "both")))
+    result = await db.execute(q.order_by(ProcessMaster.sort_order, ProcessMaster.name))
     processes = result.scalars().all()
     return ApiResponse(success=True, data=[ProcessMasterOut.model_validate(p) for p in processes])
 
@@ -467,7 +469,7 @@ async def create_process(body: ProcessMasterCreate, db: DBSession, user: AuthUse
         company_id=user.company_id, name=name, default_unit=body.default_unit,
         default_tolerance_pct=body.default_tolerance_pct, default_min_rate=body.default_min_rate,
         default_max_rate=body.default_max_rate, default_planned_rate=body.default_planned_rate,
-        sort_order=body.sort_order, created_at=datetime.now(timezone.utc),
+        sort_order=body.sort_order, used_for=body.used_for, created_at=datetime.now(timezone.utc),
     )
     db.add(process)
     try:
@@ -493,6 +495,8 @@ async def update_process(process_id: UUID, body: ProcessMasterUpdate, db: DBSess
         if not name:
             raise HTTPException(400, "Process name is required")
         process.name = name
+    if body.used_for is not None:
+        process.used_for = body.used_for
     if body.default_unit is not None:
         process.default_unit = body.default_unit
     if body.default_tolerance_pct is not None:

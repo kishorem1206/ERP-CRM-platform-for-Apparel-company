@@ -7,6 +7,7 @@ import {
   Flame, Printer, Shirt, CircleDot, Sparkles, Droplets, CheckCircle2, Wind, Package, MoreHorizontal, Scissors, Flag,
 } from "lucide-react";
 import api from "@/lib/api";
+import { LotFabricAllocation } from "@/components/production/lot-fabric-allocation";
 import { ModalShell } from "@/components/shared/modal-shell";
 import { SearchableSelect } from "@/components/shared/searchable-select";
 import { useCreateMaster } from "@/lib/use-create-master";
@@ -1778,10 +1779,10 @@ function LotMaterialModal({ lotId, lotPieces, material, existingProductIds, onCl
                 const unit = (products.data ?? []).find((p) => p.id === v)?.unit_id;
                 if (unit) setUnitId(unit);
               }}
-              placeholder="Search fabric, yarn, trims, packing…"
+              placeholder="Search fabric, trims, packing…"
               accent={INDIGO}
               options={(products.data ?? [])
-                .filter((p) => p.product_type !== "finished_good" && !existingProductIds.includes(p.id))
+                .filter((p) => p.product_type !== "finished_good" && p.product_type !== "yarn" && !existingProductIds.includes(p.id))
                 .map((p) => ({ value: p.id, label: p.name, meta: `${p.product_type} · ${p.code}` }))}
             />
           </div>
@@ -1865,7 +1866,7 @@ function LotMaterialsCard({ lot }: { lot: LotDetail }) {
         <Can perm="production.edit">
           <div className="flex items-center gap-3">
             <button onClick={() => fill.mutate()} disabled={fill.isPending}
-              title="Adds the style's fabric, yarn, trims and packing, and anything already issued to this lot"
+              title="Adds the style's fabric, trims and packing, and anything already issued to this lot"
               className="text-xs font-semibold text-muted-foreground hover:text-foreground disabled:opacity-50">
               {fill.isPending ? "Filling…" : "Auto-fill"}
             </button>
@@ -1880,7 +1881,7 @@ function LotMaterialsCard({ lot }: { lot: LotDetail }) {
       {materials.isLoading ? (
         <Empty text="Loading…" />
       ) : rows.length === 0 ? (
-        <Empty text="No materials planned yet. Auto-fill brings in the style's fabric, yarn, trims and packing plus anything already issued to this lot, or add them one by one." />
+        <Empty text="No materials planned yet. Auto-fill brings in the style's fabric, trims and packing plus anything already issued to this lot, or add them one by one." />
       ) : (
         <div className="overflow-x-auto">
           <table className="w-full text-xs">
@@ -1990,7 +1991,7 @@ function IssueMaterialModal({ lotId, onClose }: { lotId: string; onClose: () => 
   const materialByProduct = new Map((materials.data ?? []).map((m) => [m.product_id, m]));
   const selectedWarehouse = (warehouses.data ?? []).find((w) => w.id === warehouseId);
   const availableProducts = (products.data ?? []).filter((p) =>
-    materialByProduct.has(p.id) && (!selectedWarehouse?.material_type || p.product_type === selectedWarehouse.material_type));
+    materialByProduct.has(p.id) && p.product_type !== "yarn" && (!selectedWarehouse?.material_type || p.product_type === selectedWarehouse.material_type));
 
   function addItem() {
     setItems((r) => [...r, { key: newMisRowId(), productId: "", quantity: "", unitId: "", pieces: "" }]);
@@ -3566,6 +3567,7 @@ export default function LotDetailPage() {
       )}
 
       <LotMaterialsCard lot={lot} />
+      <LotFabricAllocation lotId={lot.id} closed={["completed", "cancelled"].includes(lot.status)} />
 
       <Card
         title="Material Issues"
@@ -3837,7 +3839,7 @@ export default function LotDetailPage() {
 
       <Card
         title="Bill of Materials"
-        subtitle="Consolidated Yarn / Fabric / Trims / Packing requirements for this lot, with available stock where a specific batch is linked"
+        subtitle="Consolidated Fabric / Trims / Packing requirements for this lot, with available stock where a specific batch is linked"
         action={
           bomQuery.data && bomQuery.data.shortage_lines > 0 && (
             <span className="text-xs px-2.5 py-1 rounded font-semibold" style={{ background: "#1D0DB018", color: "#1D0DB0" }}>
@@ -3851,7 +3853,6 @@ export default function LotDetailPage() {
         ) : (
           <div className="space-y-5">
             {([
-              ["Yarn Required", bomQuery.data.yarn],
               ["Fabric Required", bomQuery.data.fabric],
               ["Trims & Accessories Required", bomQuery.data.trims],
               ["Packing Materials Required", bomQuery.data.packing_materials],

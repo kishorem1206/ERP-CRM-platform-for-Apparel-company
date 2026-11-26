@@ -253,8 +253,8 @@ export function StyleForm({ styleId }: { styleId?: string }) {
     queryFn: async () => (await api.get("/products", { params: { page_size: 200, product_type: "packing" } })).data.data as { id: string; name: string; code: string }[],
   });
   const processMasters = useQuery({
-    queryKey: ["master-processes"],
-    queryFn: async () => (await api.get("/master/processes")).data.data as {
+    queryKey: ["master-processes", "garment"],
+    queryFn: async () => (await api.get("/master/processes", { params: { used_for: "garment" } })).data.data as {
       id: string; name: string; default_unit: string | null; default_tolerance_pct: number | null;
       default_min_rate: number | null; default_max_rate: number | null; default_planned_rate: number | null;
     }[],
@@ -659,7 +659,7 @@ export function StyleForm({ styleId }: { styleId?: string }) {
       updateProcess(key, { process_master_id: "", process_name: clean });
       return `c:${clean}`;
     }
-    const res = await api.post("/master/processes", { name: clean });
+    const res = await api.post("/master/processes", { name: clean, used_for: "garment" });
     await qc.invalidateQueries({ queryKey: ["master-processes"] });
     const id = res.data.data.id as string;
     updateProcess(key, { process_master_id: id, process_name: clean });
@@ -1347,7 +1347,7 @@ export function StyleForm({ styleId }: { styleId?: string }) {
 
         {/* 4. Yarn */}
         {fabricSource === "yarn" && (
-        <Section n={4} title="Yarn Requirements" subtitle="References the Yarn Master — quantities and consumption for this style. Assign a yarn to a Fabric below to plan its blend composition (e.g. 65% Cotton + 35% Polyester).">
+        <Section n={4} title="Yarn Requirements" subtitle="The yarn blend that makes this style&apos;s fabric (e.g. 65% Cotton + 35% Polyester). When a lot is short of that fabric, Make from yarn plans the yarn by these percentages. Garment lots themselves use fabric, not yarn.">
           <div className="space-y-3">
             {yarns.map((y) => {
               const total = y.fabricKey ? yarnCompositionByFabric.get(y.fabricKey) : undefined;

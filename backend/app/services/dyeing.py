@@ -19,6 +19,7 @@ from app.models.inventory import FabricDyeing, FabricDyeingLine, InventoryTransa
 from app.models.master import Colour, Product, ProductVariant, Unit
 from app.schemas.inventory import IssueParams, ReceiveParams
 from app.services.inventory import InventoryService
+from app.services.fabric_production import today_ist
 from app.services.sku import ensure_variant
 
 Q3 = Decimal("0.001")
@@ -105,7 +106,7 @@ class DyeingService:
             Decimal(body.rate_per_kg or 0) * output_qty)
         charge = charge.quantize(P2, ROUND_HALF_UP)
         unit_id = await self._unit_id(product, company_id)
-        when = body.dyeing_date or date.today()
+        when = body.dyeing_date or today_ist()
 
         dyeing = FabricDyeing(
             company_id=company_id, dyeing_number=await self._next_number(company_id), dyeing_date=when,

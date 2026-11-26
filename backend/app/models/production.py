@@ -288,6 +288,7 @@ class ProcessMaster(Base):
     default_max_rate: Mapped[Optional[Decimal]] = mapped_column(Numeric(15, 2))
     default_planned_rate: Mapped[Optional[Decimal]] = mapped_column(Numeric(15, 2))
     sort_order: Mapped[int] = mapped_column(SmallInteger, nullable=False, default=0)
+    used_for: Mapped[str] = mapped_column(String(20), nullable=False, default="garment")   # garment / fabric / both
     is_active: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
 
@@ -977,7 +978,7 @@ class MaterialIssueItem(Base):
     planned_qty: Mapped[Optional[Decimal]] = mapped_column(Numeric(15, 4))
     issued_qty: Mapped[Decimal] = mapped_column(Numeric(15, 4), nullable=False)
     unit_id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), ForeignKey("units.id"), nullable=False)
-    unit_cost: Mapped[Decimal] = mapped_column(Numeric(15, 2), default=Decimal("0"))
+    unit_cost: Mapped[Decimal] = mapped_column(Numeric(15, 4), default=Decimal("0"))
     total_cost: Mapped[Decimal] = mapped_column(Numeric(15, 2), default=Decimal("0"))
     inv_transaction_id: Mapped[Optional[uuid.UUID]] = mapped_column(UUID(as_uuid=True), ForeignKey("inventory_transactions.id"))
     # Return Remainder tracking (spec §18/§19): recorded once the stage's

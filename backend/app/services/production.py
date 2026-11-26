@@ -1198,7 +1198,6 @@ class ProductionService:
         """
         style_fabric_lot_id = {f.id: f.lot_id for f in (lot.style.fabrics if lot.style else [])}
         style_trim_lot_id = {t.id: t.lot_id for t in (lot.style.trims if lot.style else [])}
-        style_yarn_lot_id = {y.id: y.lot_id for y in (lot.style.yarns if lot.style else [])}
 
         async def _line(name, unit, required, lot_ref_id, extra):
             available = None
@@ -1212,13 +1211,8 @@ class ProductionService:
                 "available_qty": available, "shortage_qty": shortage, **extra,
             }
 
-        effective_source = {}
-        for fb in lot.lot_fabrics:
-            effective_source[fb.id] = fb.source_type or (lot.style.fabric_source if lot.style else "yarn")
-
         fabric_lines = []
         for fb in lot.lot_fabrics:
-            is_from_yarn = effective_source.get(fb.id) == "yarn"
             fabric_lines.append(await _line(
                 fb.fabric_name, fb.unit, fb.planned_qty,
                 style_fabric_lot_id.get(fb.style_fabric_id),
@@ -1226,22 +1220,11 @@ class ProductionService:
                     "id": fb.id, "category": "fabric",
                     "style_part_name": fb.style_part.name if fb.style_part else None,
                     "colour_name": fb.colour.name if fb.colour else None,
-                    "is_informational": is_from_yarn,
-                    "notes": "Produced from yarn — no separate planning needed" if is_from_yarn else None,
-                },
-            ))
-
-        yarn_lines = []
-        for yn in lot.lot_yarns:
-            yarn_lines.append(await _line(
-                yn.yarn_name, yn.unit, yn.planned_qty,
-                style_yarn_lot_id.get(yn.style_yarn_id),
-                {
-                    "id": yn.id, "category": "yarn",
-                    "colour_name": yn.colour.name if yn.colour else None,
                     "is_informational": False, "notes": None,
                 },
             ))
+        # Garment lots don't plan yarn (it's consumed in Yarn to Fabric Production).
+        yarn_lines: list = []
 
         trim_lines = []
         for tr in lot.trims:
@@ -1791,19 +1774,8 @@ class ProductionService:
             await self.db.flush()
             lot_fabric_by_style_fabric[fb.id] = lf
 
-        for yn in style.yarns:
-            if yn.id in skip:
-                continue
-            lot_fabric = lot_fabric_by_style_fabric.get(yn.style_fabric_id) if yn.style_fabric_id else None
-            planned_qty = None
-            if lot_fabric is not None and lot_fabric.planned_qty is not None and yn.consumption_pct is not None:
-                planned_qty = (lot_fabric.planned_qty * yn.consumption_pct / 100).quantize(Decimal("0.0001"))
-            self.db.add(LotYarn(
-                production_lot_id=lot_id, lot_fabric_id=lot_fabric.id if lot_fabric else None,
-                style_yarn_id=yn.id, yarn_name=yn.yarn_name, colour_id=yn.colour_id,
-                counts=yn.counts, consumption_pct=yn.consumption_pct, unit=yn.unit,
-                planned_qty=planned_qty, created_at=now,
-            ))
+        # Yarn isn't planned on a garment lot: a lot is made from fabric, and
+        # fabric is made from yarn in Yarn to Fabric Production.
         return trims_by_process_seq
 
     async def _sync_product_pricing(
@@ -2860,7 +2832,7 @@ class ProductionService:
             *(f.style_fabric_id for f in fabrics), *(y.style_yarn_id for y in yarns),
             *(t.style_trim_id for t in trims), *(p.style_packing_material_id for p in packing),
         } - {None}
-        style_rows = [*style.trims, *style.packing_materials, *style.fabrics, *style.yarns]
+        style_rows = [*style.trims, *style.packing_materials, *style.fabrics]
         if all(row.id in skip for row in style_rows):
             return False
         sizes = {
@@ -2963,19 +2935,10 @@ class ProductionService:
             else:
                 needed[product_id] = [qty, unit]
 
-        default_source = style.fabric_source if style else "yarn"
-        # Yarn lines name their fabric; ones that don't are taken to cover
-        # every yarn-made fabric (a single-fabric style rarely links them).
-        fabrics_with_yarn = {yn.lot_fabric_id for yn in yarns if yn.lot_fabric_id}
-        unlinked_yarn = any(yn.lot_fabric_id is None for yn in yarns)
+        # A garment lot is made from fabric, whether the fabric was bought or
+        # made from yarn (that happens in Yarn to Fabric Production).
         for fb in fabrics:
-            # Made from yarn: the yarn is what's issued — unless no yarn was
-            # given for it, in which case the fabric itself is the material.
-            if (fb.source_type or default_source) == "yarn" and (fb.id in fabrics_with_yarn or unlinked_yarn):
-                continue
             need(resolve("fabric", fb.fabric_name, fb.style_fabric_id), fb.planned_qty, fb.unit, fb.fabric_name)
-        for yn in yarns:
-            need(resolve("yarn", yn.yarn_name, yn.style_yarn_id), yn.planned_qty, yn.unit, yn.yarn_name)
         for tr in trims:
             need(resolve("trim", tr.trim_name, tr.style_trim_id), tr.planned_qty, tr.unit, tr.trim_name)
         for pm in packing:
@@ -3075,17 +3038,24 @@ class ProductionService:
         await self.db.flush()
 
         for item_data in body.items:
+            kind = (await self.db.execute(select(Product.product_type).where(Product.id == item_data.product_id))).scalar_one_or_none()
+            if kind == "yarn":
+                raise BusinessRulesError(
+                    "YARN_NOT_FOR_LOTS",
+                    "Yarn isn't issued to garment lots: it's used in Yarn to Fabric Production, and the fabric made is issued here.")
             # FIFO costing (item #10): the client sends only quantity, not a
             # rate — each cost layer consumed becomes its own line so, e.g.,
             # issuing 15 when 10 were bought at ₹100 and 10 more at ₹200
             # produces two lines: 10 @ ₹100 and 5 @ ₹200, not one blended rate.
-            inv_txns = await self.inv.issue_fifo(
-                IssueParams(
+            # Batches reserved for this lot are used first, then FIFO.
+            inv_txns = []
+            for alloc, qty in await self._mis_plan(body, item_data):
+                params = IssueParams(
                     company_id=company_id,
                     product_id=item_data.product_id,
                     variant_id=item_data.variant_id,
                     warehouse_id=body.warehouse_id,
-                    quantity=item_data.issued_qty,
+                    quantity=qty,
                     unit_id=item_data.unit_id,
                     unit_cost=Decimal("0"),
                     material_type="raw_material",
@@ -3093,9 +3063,17 @@ class ProductionService:
                     reference_type="material_issue",
                     reference_id=mis.id,
                     notes=f"MIS {issue_number}",
-                ),
-                user_id=user_id,
-            )
+                )
+                txns = await self.inv.issue_fifo(
+                    params, user_id=user_id,
+                    from_lot_id=alloc.inventory_lot_id if alloc else item_data.lot_id,
+                    exclude_allocation_id=alloc.id if alloc else None,
+                )
+                if alloc is not None:
+                    alloc.issued_qty = alloc.issued_qty + qty
+                    if alloc.issued_qty >= alloc.quantity:
+                        alloc.status = "issued"
+                inv_txns.extend(txns)
             await self.db.flush()
 
             for i, inv_txn in enumerate(inv_txns):
@@ -3127,6 +3105,41 @@ class ProductionService:
             .options(selectinload(MaterialIssue.production_lot), selectinload(MaterialIssue.items))
         )
         return result.scalar_one()
+
+    async def _mis_plan(self, body: MaterialIssueCreate, item) -> list[tuple["LotMaterialAllocation | None", Decimal]]:
+        """How an MIS line is drawn: its named reservation, or this lot's open
+        reservations of that material in this warehouse (oldest first), then
+        anything left by FIFO."""
+        from app.models.inventory import LotMaterialAllocation
+        q = select(LotMaterialAllocation).where(
+            LotMaterialAllocation.production_lot_id == body.production_lot_id,
+            LotMaterialAllocation.product_id == item.product_id,
+            LotMaterialAllocation.warehouse_id == body.warehouse_id,
+            LotMaterialAllocation.status == "reserved",
+        ).order_by(LotMaterialAllocation.created_at).with_for_update()
+        if item.allocation_id:
+            q = q.where(LotMaterialAllocation.id == item.allocation_id)
+        elif item.lot_id:
+            q = q.where(LotMaterialAllocation.inventory_lot_id == item.lot_id)
+        if item.variant_id:
+            q = q.where(LotMaterialAllocation.variant_id == item.variant_id)
+        allocations = (await self.db.execute(q)).scalars().all()
+        if item.allocation_id and not allocations:
+            raise BusinessRulesError("ALLOCATION_CLOSED", "That reservation is already issued or released")
+        plan: list = []
+        left = item.issued_qty
+        for a in allocations:
+            if left <= 0:
+                break
+            take = min(a.quantity - a.issued_qty, left)
+            if take > 0:
+                plan.append((a, take))
+                left -= take
+        if left > 0:
+            if item.allocation_id:
+                raise BusinessRulesError("OVER_RESERVATION", "That's more than is reserved; reserve more or issue the rest separately")
+            plan.append((None, left))
+        return plan
 
     async def record_mis_item_return(
         self, item_id: UUID, body: MISItemReturnUpdate, company_id: UUID, user_id: UUID,
@@ -3167,6 +3180,7 @@ class ProductionService:
                     product_id=item.product_id,
                     variant_id=item.variant_id,
                     warehouse_id=mis.warehouse_id,
+                    lot_id=item.lot_id,   # back into the batch it came from, at its cost
                     quantity=delta,
                     unit_id=item.unit_id,
                     unit_cost=item.unit_cost,

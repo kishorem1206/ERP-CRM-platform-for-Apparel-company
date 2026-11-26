@@ -483,24 +483,22 @@ class SalesService:
         await self.db.flush()
 
         for item_data in body.items:
-            # Value the stock leaving at its real production cost, not the
-            # customer's selling price (item_data.unit_price is kept separately
-            # on DeliveryItem.unit_price below for revenue/invoicing).
-            cost = await self.inv.get_weighted_avg_cost(
-                company_id, item_data.product_id, body.warehouse_id, item_data.variant_id,
-            )
-            inv_txn = await self.inv.issue(
+            # Value the stock leaving at its real cost, oldest batch first
+            # (FIFO), never at the customer's selling price (item_data.unit_price
+            # is kept separately on DeliveryItem.unit_price for invoicing).
+            inv_txns, _cost = await self.inv.issue_costed(
                 IssueParams(
                     company_id=company_id, product_id=item_data.product_id,
                     variant_id=item_data.variant_id, warehouse_id=body.warehouse_id,
                     lot_id=item_data.lot_id,
                     quantity=item_data.quantity, unit_id=item_data.unit_id,
-                    unit_cost=cost, material_type="finished_good",
+                    unit_cost=Decimal("0"), material_type="finished_good",
                     transaction_date=body.delivery_date, reference_type="delivery",
                     reference_id=d.id, notes=f"DC {number}",
                 ),
                 user_id=user_id,
             )
+            inv_txn = inv_txns[0]
             await self.db.flush()
 
             self.db.add(DeliveryItem(
@@ -572,6 +570,18 @@ class SalesService:
         )
         return result.scalar_one_or_none()
 
+    async def _delivered_cost(self, delivery_item_id) -> Decimal | None:
+        """Cost per unit a delivery line actually left stock at (its FIFO rows)."""
+        item = (await self.db.execute(select(DeliveryItem).where(DeliveryItem.id == delivery_item_id))).scalar_one_or_none()
+        if item is None:
+            return None
+        row = (await self.db.execute(text("""
+            SELECT SUM(total_cost) / NULLIF(SUM(quantity), 0) FROM inventory_transactions
+            WHERE reference_type = 'delivery' AND reference_id = :d AND product_id = :p AND direction = -1
+              AND (CAST(:v AS uuid) IS NULL OR variant_id = CAST(:v AS uuid))
+        """), {"d": str(item.delivery_id), "p": str(item.product_id), "v": str(item.variant_id) if item.variant_id else None})).scalar()
+        return Decimal(row).quantize(Decimal("0.0001")) if row is not None else None
+
     async def create_sales_return(
         self, body: SalesReturnCreate, company_id: UUID, user_id: UUID,
     ) -> SalesReturn:
@@ -622,9 +632,13 @@ class SalesService:
                 )
 
             if restocks:
-                unit_cost = await self.inv.get_weighted_avg_cost(
-                    company_id, item_data.product_id, warehouse_id, item_data.variant_id,
-                )
+                # Back at the cost it left at (the delivery's FIFO cost), else
+                # the current average for returns not tied to a delivery.
+                unit_cost = await self._delivered_cost(item_data.delivery_item_id) if item_data.delivery_item_id else None
+                if unit_cost is None:
+                    unit_cost = await self.inv.get_weighted_avg_cost(
+                        company_id, item_data.product_id, warehouse_id, item_data.variant_id,
+                    )
             else:
                 # Scrap/wastage carries no inventory value - tracked for
                 # record-keeping only, never inflates sellable stock value.
