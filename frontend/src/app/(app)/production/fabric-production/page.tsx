@@ -10,7 +10,7 @@ import { ModalShell } from "@/components/shared/modal-shell";
 import { SearchableSelect } from "@/components/shared/searchable-select";
 import { useWarehouseOptions } from "@/components/reports/filter-sources";
 import { useCreateMaster } from "@/lib/use-create-master";
-import { FP_ACCENT, FabricProduction, STATUS_LABEL, StatusPill, fabricProcessesQuery, fpInr, fpQty } from "@/components/inventory/fabric-production";
+import { FP_ACCENT, FabricProduction, STATUS_LABEL, StatusPill, fabricProcessesQuery, fpInr, fpQty } from "@/components/production/fabric-production";
 import { usePermissions } from "@/lib/permissions";
 
 const inputCls = "w-full border rounded-xl px-3 py-2 text-sm bg-background outline-none focus:ring-2 focus:ring-primary/30";
@@ -22,22 +22,22 @@ export default function FabricProductionList() {
   const [open, setOpen] = useState(false);
   const { data, isLoading } = useQuery({
     queryKey: ["fabric-productions", status],
-    queryFn: async () => (await api.get("/inventory/fabric-productions", { params: { status: status || undefined } })).data.data as FabricProduction[],
+    queryFn: async () => (await api.get("/production/fabric-productions", { params: { status: status || undefined } })).data.data as FabricProduction[],
   });
 
   return (
     <div className="p-8 space-y-6">
-      {open && <NewProduction onClose={() => setOpen(false)} onCreated={(id) => router.push(`/inventory/fabric-production/${id}`)} />}
+      {open && <NewProduction onClose={() => setOpen(false)} onCreated={(id) => router.push(`/production/fabric-production/${id}`)} />}
       <div className="flex items-start justify-between gap-4 flex-wrap">
         <div>
-          <p className="text-[11px] font-semibold uppercase tracking-widest text-muted-foreground mb-1">INVENTORY / YARN TO FABRIC</p>
+          <p className="text-[11px] font-semibold uppercase tracking-widest text-muted-foreground mb-1">PRODUCTION / YARN TO FABRIC</p>
           <h1 className="text-2xl font-bold tracking-tight">Yarn to Fabric Production</h1>
           <p className="text-sm text-muted-foreground mt-1 max-w-3xl">
             Yarn issue → knitting → dyeing → compacting / finishing → quality check → fabric stock. Only the steps a fabric needs.
             Yarn is taken oldest batch first, and the fabric batch is costed at yarn + processing over the usable output.
           </p>
         </div>
-        <Can perm="inventory.create">
+        <Can perm="production.create">
           <button onClick={() => setOpen(true)} className="flex items-center gap-2 px-4 py-2 rounded-xl text-sm font-semibold text-white hover:opacity-90" style={{ background: FP_ACCENT }}>
             <Plus className="h-4 w-4" /> New Fabric Production
           </button>
@@ -61,7 +61,7 @@ export default function FabricProductionList() {
             </tr></thead>
             <tbody className="divide-y divide-border">
               {data.map((p) => (
-                <tr key={p.id} className="hover:bg-muted/30 cursor-pointer" onClick={() => router.push(`/inventory/fabric-production/${p.id}`)}>
+                <tr key={p.id} className="hover:bg-muted/30 cursor-pointer" onClick={() => router.push(`/production/fabric-production/${p.id}`)}>
                   <td className="px-4 py-3 font-medium">{p.production_number}</td>
                   <td className="px-4 py-3"><p>{p.product_name}</p><p className="font-mono text-[11px] text-muted-foreground">{p.sku ?? ""}</p></td>
                   <td className="px-4 py-3 text-xs text-muted-foreground">
@@ -130,7 +130,7 @@ function NewProduction({ onClose, onCreated }: { onClose: () => void; onCreated:
     queryFn: async () => (await api.get("/master/colours")).data.data as { id: string; name: string }[],
   });
   const create = useMutation({
-    mutationFn: async () => (await api.post("/inventory/fabric-productions", {
+    mutationFn: async () => (await api.post("/production/fabric-productions", {
       product_id: productId, dia: dia ? Number(dia) : null, colour_id: colourId || null, gsm: gsm ? Number(gsm) : null,
       knit_type: knit || null, planned_output_qty: planned ? Number(planned) : null, output_warehouse_id: warehouseId || null,
       notes: notes || null, processes: steps.map((id) => ({ process_master_id: id })),

@@ -11,6 +11,13 @@ const nextConfig = {
       },
     ];
   },
+  async redirects() {
+    // Yarn to Fabric moved from Inventory to Production.
+    return [
+      { source: "/inventory/fabric-production", destination: "/production/fabric-production", permanent: true },
+      { source: "/inventory/fabric-production/:id", destination: "/production/fabric-production/:id", permanent: true },
+    ];
+  },
   async headers() {
     // This is an authenticated admin dashboard — every page shows live
     // business data, so navigations must never be served stale from a

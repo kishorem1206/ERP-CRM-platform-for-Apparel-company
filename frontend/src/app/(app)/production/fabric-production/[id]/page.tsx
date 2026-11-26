@@ -11,7 +11,7 @@ import { SearchableSelect } from "@/components/shared/searchable-select";
 import { DatePicker } from "@/components/shared/date-picker";
 import { useVendorOptions, useWarehouseOptions } from "@/components/reports/filter-sources";
 import { useCreateMaster } from "@/lib/use-create-master";
-import { FP_ACCENT, FPProcess, FabricProduction, StatusPill, fabricProcessesQuery, fpInr, fpQty } from "@/components/inventory/fabric-production";
+import { FP_ACCENT, FPProcess, FabricProduction, StatusPill, fabricProcessesQuery, fpInr, fpQty } from "@/components/production/fabric-production";
 
 const inputCls = "w-full border rounded-lg px-2.5 py-1.5 text-sm bg-background outline-none focus:ring-2 focus:ring-primary/30";
 const num = (v: string) => (v === "" ? null : Number(v));
@@ -56,12 +56,12 @@ export default function FabricProductionDetail() {
   const router = useRouter();
   const qc = useQueryClient();
   const { can } = usePermissions();
-  const editable = can("inventory.create");
+  const editable = can("production.create");
   const [msg, setMsg] = useState("");
   const [error, setError] = useState("");
   const { data: p, isLoading } = useQuery({
     queryKey: ["fabric-production", id],
-    queryFn: async () => (await api.get(`/inventory/fabric-productions/${id}`)).data.data as FabricProduction,
+    queryFn: async () => (await api.get(`/production/fabric-productions/${id}`)).data.data as FabricProduction,
   });
   const apply = (res: { data: { data: FabricProduction; message?: string } }) => {
     qc.setQueryData(["fabric-production", id], res.data.data);
@@ -72,7 +72,7 @@ export default function FabricProductionDetail() {
     setError("");
   };
   const fail = (e: unknown) => { setError(parseApiError(e, "That didn't work")); setMsg(""); };
-  const cancel = useMutation({ mutationFn: () => api.post(`/inventory/fabric-productions/${id}/cancel`), onSuccess: apply, onError: fail });
+  const cancel = useMutation({ mutationFn: () => api.post(`/production/fabric-productions/${id}/cancel`), onSuccess: apply, onError: fail });
 
   if (isLoading || !p) return <div className="p-8 text-sm text-muted-foreground">Loading…</div>;
   const open = editable && p.status !== "completed" && p.status !== "cancelled";
@@ -81,10 +81,10 @@ export default function FabricProductionDetail() {
   return (
     <div className="p-8 space-y-6 max-w-6xl">
       <div className="flex items-start gap-4">
-        <button onClick={() => router.push("/inventory/fabric-production")} className="mt-1 p-2 rounded-lg hover:bg-muted text-muted-foreground"><ArrowLeft className="h-4 w-4" /></button>
+        <button onClick={() => router.push("/production/fabric-production")} className="mt-1 p-2 rounded-lg hover:bg-muted text-muted-foreground"><ArrowLeft className="h-4 w-4" /></button>
         <div className="flex-1 flex items-start justify-between gap-4 flex-wrap">
           <div>
-            <p className="text-[11px] font-semibold uppercase tracking-widest text-muted-foreground mb-1">INVENTORY / YARN TO FABRIC</p>
+            <p className="text-[11px] font-semibold uppercase tracking-widest text-muted-foreground mb-1">PRODUCTION / YARN TO FABRIC</p>
             <div className="flex items-center gap-3 flex-wrap">
               <h1 className="text-2xl font-bold tracking-tight">{p.production_number}</h1>
               <StatusPill status={p.status} />
@@ -148,14 +148,14 @@ function YarnSection({ p, open, onDone, onFail }: { p: FabricProduction; open: b
     return { take, short: left > 0 ? left : 0, value: take.reduce((v, t) => v + t.qty * t.cost, 0) };
   }, [sources.data, qty, batch]);
   const issue = useMutation({
-    mutationFn: () => api.post(`/inventory/fabric-productions/${p.id}/issue-yarn`, {
+    mutationFn: () => api.post(`/production/fabric-productions/${p.id}/issue-yarn`, {
       warehouse_id: warehouseId, lines: [{ product_id: yarnId, inventory_lot_id: batch || null, quantity: Number(qty) }],
     }),
     onSuccess: (res) => { setQty(""); setBatch(""); onDone(res); },
     onError: onFail,
   });
   const ret = useMutation({
-    mutationFn: (r: { id: string; qty: string }) => api.post(`/inventory/fabric-productions/inputs/${r.id}/return`, { quantity: Number(r.qty) }),
+    mutationFn: (r: { id: string; qty: string }) => api.post(`/production/fabric-productions/inputs/${r.id}/return`, { quantity: Number(r.qty) }),
     onSuccess: (res) => { setReturning(null); onDone(res); },
     onError: onFail,
   });
@@ -263,7 +263,7 @@ function ProcessSection({ p, open, onDone, onFail }: { p: FabricProduction; open
   const masters = useQuery(fabricProcessesQuery);
   const [stepId, setStepId] = useState("");
   const add = useMutation({
-    mutationFn: (masterId: string) => api.post(`/inventory/fabric-productions/${p.id}/processes`, { process_master_id: masterId }),
+    mutationFn: (masterId: string) => api.post(`/production/fabric-productions/${p.id}/processes`, { process_master_id: masterId }),
     onSuccess: (res) => { setStepId(""); onDone(res); },
     onError: onFail,
   });
@@ -306,7 +306,7 @@ function ProcessRow({ proc, open, onDone, onFail }: { proc: FPProcess; open: boo
   useEffect(() => { setF(init()); setDirty(false); }, [proc]); // eslint-disable-line react-hooks/exhaustive-deps
   const set = (k: keyof ReturnType<typeof init>, v: string) => { setF((x) => ({ ...x, [k]: v })); setDirty(true); };
   const save = useMutation({
-    mutationFn: (extra: Record<string, unknown> = {}) => api.patch(`/inventory/fabric-productions/processes/${proc.id}`, {
+    mutationFn: (extra: Record<string, unknown> = {}) => api.patch(`/production/fabric-productions/processes/${proc.id}`, {
       mode: f.mode, vendor_id: f.mode === "external" ? f.vendor_id || null : null,
       input_qty: num(f.input_qty), input_unit: "kg", output_qty: num(f.output_qty), output_unit: "kg",
       ...(f.wastage_qty !== s(proc.wastage_qty) ? { wastage_qty: num(f.wastage_qty) } : {}),
@@ -370,7 +370,7 @@ function RemoveStep({ id, onFail }: { id: string; onFail: Fail }) {
   const qc = useQueryClient();
   const params = useParams() as { id: string };
   const del = useMutation({
-    mutationFn: () => api.delete(`/inventory/fabric-productions/processes/${id}`),
+    mutationFn: () => api.delete(`/production/fabric-productions/processes/${id}`),
     onSuccess: () => qc.invalidateQueries({ queryKey: ["fabric-production", params.id] }),
     onError: onFail,
   });
@@ -398,7 +398,7 @@ function CloseSection({ p, open, onDone, onFail }: { p: FabricProduction; open: 
   const perKg = Number(output) > 0 ? total / Number(output) : null;
   const wastage = Number(p.yarn_issued_qty) - (Number(output) || 0) - (Number(rejected) || 0);
   const complete = useMutation({
-    mutationFn: () => api.post(`/inventory/fabric-productions/${p.id}/complete`, {
+    mutationFn: () => api.post(`/production/fabric-productions/${p.id}/complete`, {
       output_qty: Number(output), rejected_qty: num(rejected), other_cost: num(other), output_warehouse_id: warehouseId || null,
       quality_status: quality, colour_id: colourId || null, completed_date: date || null, close_open_processes: true,
     }),

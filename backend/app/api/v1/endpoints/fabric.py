@@ -20,6 +20,8 @@ from app.services.fabric_production import FabricProductionService
 from app.services.inventory import InventoryService
 
 router = APIRouter(prefix="/inventory", tags=["inventory"])
+# Yarn to Fabric Production sits in the Production module.
+production_router = APIRouter(prefix="/production", tags=["production"])
 
 
 def _fail(e: BusinessRulesError):
@@ -188,9 +190,9 @@ async def _one(db, svc, prod) -> dict:
 
 # ── Fabric productions ──────────────────────────────────────────────────────
 
-@router.get("/fabric-productions")
+@production_router.get("/fabric-productions")
 async def list_productions(db: DBSession, user: AuthUser, status: str | None = None):
-    user.require("inventory.view")
+    user.require("production.view")
     q = select(FabricProduction).where(FabricProduction.company_id == user.company_id)
     if status:
         q = q.where(FabricProduction.status == status)
@@ -198,9 +200,9 @@ async def list_productions(db: DBSession, user: AuthUser, status: str | None = N
     return ApiResponse(success=True, data=await _production_out(db, FabricProductionService(db), list(rows)))
 
 
-@router.post("/fabric-productions", status_code=201)
+@production_router.post("/fabric-productions", status_code=201)
 async def create_production(body: ProductionCreate, db: DBSession, user: AuthUser):
-    user.require("inventory.create")
+    user.require("production.create")
     svc = FabricProductionService(db)
     try:
         prod = await svc.create(body, user.company_id, user.user_id)
@@ -209,9 +211,9 @@ async def create_production(body: ProductionCreate, db: DBSession, user: AuthUse
     return ApiResponse(success=True, data=await _one(db, svc, prod), message=f"{prod.production_number} created")
 
 
-@router.get("/fabric-productions/{production_id}")
+@production_router.get("/fabric-productions/{production_id}")
 async def get_production(production_id: UUID, db: DBSession, user: AuthUser):
-    user.require("inventory.view")
+    user.require("production.view")
     svc = FabricProductionService(db)
     try:
         prod = await svc.get(production_id, user.company_id)
@@ -221,7 +223,7 @@ async def get_production(production_id: UUID, db: DBSession, user: AuthUser):
 
 
 async def _act(db, user, fn, production_id=None, message=None):
-    user.require("inventory.create")
+    user.require("production.create")
     svc = FabricProductionService(db)
     try:
         result = await fn(svc)
@@ -231,24 +233,24 @@ async def _act(db, user, fn, production_id=None, message=None):
     return ApiResponse(success=True, data=await _one(db, svc, prod), message=message)
 
 
-@router.patch("/fabric-productions/{production_id}")
+@production_router.patch("/fabric-productions/{production_id}")
 async def update_production(production_id: UUID, body: ProductionUpdate, db: DBSession, user: AuthUser):
     return await _act(db, user, lambda s: s.update(production_id, body, user.company_id), production_id, "Saved")
 
 
-@router.post("/fabric-productions/{production_id}/processes", status_code=201)
+@production_router.post("/fabric-productions/{production_id}/processes", status_code=201)
 async def add_process(production_id: UUID, body: ProcessIn, db: DBSession, user: AuthUser):
     return await _act(db, user, lambda s: s.add_process(production_id, body, user.company_id), production_id, "Process added")
 
 
-@router.patch("/fabric-productions/processes/{process_id}")
+@production_router.patch("/fabric-productions/processes/{process_id}")
 async def update_process(process_id: UUID, body: ProcessUpdate, db: DBSession, user: AuthUser):
     return await _act(db, user, lambda s: s.update_process(process_id, body, user.company_id), message="Process saved")
 
 
-@router.delete("/fabric-productions/processes/{process_id}")
+@production_router.delete("/fabric-productions/processes/{process_id}")
 async def delete_process(process_id: UUID, db: DBSession, user: AuthUser):
-    user.require("inventory.create")
+    user.require("production.create")
     svc = FabricProductionService(db)
     try:
         await svc.delete_process(process_id, user.company_id)
@@ -257,17 +259,17 @@ async def delete_process(process_id: UUID, db: DBSession, user: AuthUser):
     return ApiResponse(success=True, data=None, message="Process removed")
 
 
-@router.post("/fabric-productions/{production_id}/issue-yarn")
+@production_router.post("/fabric-productions/{production_id}/issue-yarn")
 async def issue_yarn(production_id: UUID, body: YarnIssue, db: DBSession, user: AuthUser):
     return await _act(db, user, lambda s: s.issue_yarn(production_id, body, user.company_id, user.user_id), production_id, "Yarn issued")
 
 
-@router.post("/fabric-productions/inputs/{input_id}/return")
+@production_router.post("/fabric-productions/inputs/{input_id}/return")
 async def return_yarn(input_id: UUID, body: YarnReturn, db: DBSession, user: AuthUser):
     async def go(s):
         prod = await s.return_yarn(input_id, body.quantity, user.company_id, user.user_id)
         return prod
-    user.require("inventory.create")
+    user.require("production.create")
     svc = FabricProductionService(db)
     try:
         prod = await go(svc)
@@ -276,13 +278,13 @@ async def return_yarn(input_id: UUID, body: YarnReturn, db: DBSession, user: Aut
     return ApiResponse(success=True, data=await _one(db, svc, prod), message="Yarn returned to its batch")
 
 
-@router.post("/fabric-productions/{production_id}/complete")
+@production_router.post("/fabric-productions/{production_id}/complete")
 async def complete_production(production_id: UUID, body: ProductionComplete, db: DBSession, user: AuthUser):
     return await _act(db, user, lambda s: s.complete(production_id, body, user.company_id, user.user_id), production_id,
                       "Fabric received into stock")
 
 
-@router.post("/fabric-productions/{production_id}/cancel")
+@production_router.post("/fabric-productions/{production_id}/cancel")
 async def cancel_production(production_id: UUID, db: DBSession, user: AuthUser):
     return await _act(db, user, lambda s: s.cancel(production_id, user.company_id, user.user_id), production_id,
                       "Cancelled; yarn returned to its batches")

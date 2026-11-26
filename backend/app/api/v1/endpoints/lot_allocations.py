@@ -90,7 +90,7 @@ class MakeFabricIn(BaseModel):
 async def make_fabric(lot_id: UUID, body: MakeFabricIn, db: DBSession, user: AuthUser):
     """Start a Yarn to Fabric production for fabric this lot is short of,
     with the style's yarn blend as the planned yarn."""
-    user.require("inventory.create")
+    user.require("production.create")
     from app.services.fabric_production import FabricProductionService
     try:
         prod = await FabricProductionService(db).create_for_lot(lot_id, body.lot_material_id, body.quantity, user.company_id, user.user_id)

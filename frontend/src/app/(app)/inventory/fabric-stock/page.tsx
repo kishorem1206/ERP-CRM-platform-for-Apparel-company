@@ -244,7 +244,7 @@ function BatchDetail({ id, onClose }: { id: string; onClose: () => void }) {
             <p className="text-xs font-semibold uppercase tracking-wide text-muted-foreground mb-2">Where it came from</p>
             {data.source.production ? (
               <div className="text-sm space-y-1">
-                <p>Made in <Link className="underline font-medium" href={`/inventory/fabric-production/${data.source.production.id}`}>{data.source.production.production_number}</Link> from:</p>
+                <p>Made in <Link className="underline font-medium" href={`/production/fabric-production/${data.source.production.id}`}>{data.source.production.production_number}</Link> from:</p>
                 {(data.source.yarn_batches ?? []).map((y, i) => (
                   <p key={i} className="text-xs text-muted-foreground">
                     {n(y.quantity)} kg {y.yarn_name} · batch <span className="font-mono">{y.lot_number ?? "older stock"}</span> @ {inr(y.unit_cost)}{y.supplier_name ? ` · ${y.supplier_name}` : ""}
@@ -271,7 +271,7 @@ function BatchDetail({ id, onClose }: { id: string; onClose: () => void }) {
                 <div>
                   <p className="text-xs font-semibold uppercase tracking-wide text-muted-foreground mb-2">Made into fabric</p>
                   {data.made_into.map((m) => (
-                    <p key={m.id} className="text-sm"><Link className="underline" href={`/inventory/fabric-production/${m.id}`}>{m.production_number}</Link> · {n(m.quantity)} kg{m.output_lot_number ? ` → batch ${m.output_lot_number}` : ""}</p>
+                    <p key={m.id} className="text-sm"><Link className="underline" href={`/production/fabric-production/${m.id}`}>{m.production_number}</Link> · {n(m.quantity)} kg{m.output_lot_number ? ` → batch ${m.output_lot_number}` : ""}</p>
                   ))}
                 </div>
               )}

@@ -38,7 +38,7 @@ export function LotFabricAllocation({ lotId, closed }: { lotId: string; closed: 
   const make = useMutation({
     mutationFn: async (v: { materialId: string; qty: number }) =>
       (await api.post(`/production/lots/${lotId}/make-fabric`, { lot_material_id: v.materialId, quantity: v.qty })).data.data as { id: string },
-    onSuccess: (d) => router.push(`/inventory/fabric-production/${d.id}`),
+    onSuccess: (d) => router.push(`/production/fabric-production/${d.id}`),
     onError: (e) => setError(parseApiError(e, "Could not start fabric production")),
   });
   const [picking, setPicking] = useState<Material | null>(null);
@@ -100,7 +100,7 @@ export function LotFabricAllocation({ lotId, closed }: { lotId: string; closed: 
                 {canEdit && need > 0 && (
                   <button onClick={() => setPicking(m)} className="rounded-lg px-3 py-1.5 text-xs font-semibold text-white" style={{ background: ACCENT }}>Reserve batches</button>
                 )}
-                {canEdit && need > 0 && can("inventory.create") && (
+                {canEdit && need > 0 && can("production.create") && (
                   <button onClick={() => make.mutate({ materialId: m.id, qty: +need.toFixed(3) })} disabled={make.isPending}
                     title="Start a Yarn to Fabric production for what's still needed, with the style's yarn blend planned"
                     className="rounded-lg px-3 py-1.5 text-xs font-semibold border border-input hover:bg-muted disabled:opacity-50">
