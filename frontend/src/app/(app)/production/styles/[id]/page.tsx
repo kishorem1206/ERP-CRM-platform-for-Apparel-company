@@ -64,6 +64,16 @@ interface StyleDetail {
 const dot = (...parts: (string | null | undefined | false)[]) => parts.filter(Boolean).join(" · ");
 const num = (v: string | number | null | undefined) => (v == null || v === "" ? null : Number(v));
 
+/** "4 Nos/pc", or "2–4 Nos/pc by size" when quantities are per size. */
+function trimQty(t: { quantity: string | null; unit: string | null; size_breakdown: { quantity: string | null }[] }): string {
+  if (t.size_breakdown.length > 0) {
+    const v = t.size_breakdown.map((x) => Number(x.quantity));
+    const lo = Math.min(...v), hi = Math.max(...v);
+    return `${lo === hi ? lo : `${lo}–${hi}`} ${t.unit ?? ""}/pc by size`;
+  }
+  return t.quantity ? `${Number(t.quantity)} ${t.unit ?? ""}/pc` : "—";
+}
+
 function Card({ title, subtitle, children }: { title: string; subtitle?: string; children: React.ReactNode }) {
   return (
     <section className="bg-card border border-border rounded-2xl overflow-hidden">
@@ -403,6 +413,30 @@ export default function StyleDetailPage() {
                     ))}
                   </div>
                 )}
+                {(() => {
+                  const procTrims = style.trims.filter((t) => t.process_seq === p.seq);
+                  if (procTrims.length === 0) return null;
+                  return (
+                    <div className="px-4 pb-3 pt-2 border-t border-border">
+                      <p className="text-[11px] font-semibold uppercase tracking-wide text-muted-foreground mb-1.5">Trims used in this process</p>
+                      <div className="space-y-1">
+                        {procTrims.map((t) => (
+                          <div key={t.id} className="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs">
+                            <span className="font-medium">{t.trim_name}</span>
+                            {t.trim_type && t.trim_type !== t.trim_name && <span className="px-1.5 py-0.5 rounded" style={{ background: "#0049A714", color: "#0049A7" }}>{t.trim_type}</span>}
+                            <span className="text-muted-foreground">{trimQty(t)}</span>
+                            {(t.style_part_name || t.colour_name || num(t.excess_pct)) && (
+                              <span className="text-muted-foreground">{dot(t.style_part_name, t.colour_name, num(t.excess_pct) ? `+${num(t.excess_pct)}% wastage` : null)}</span>
+                            )}
+                            {t.size_breakdown.length > 0 && (
+                              <span className="text-muted-foreground">{t.size_breakdown.map((x) => `${sizeById.get(x.size_id) ?? "—"} ${num(x.quantity)}`).join(" · ")}</span>
+                            )}
+                          </div>
+                        ))}
+                      </div>
+                    </div>
+                  );
+                })()}
               </div>
             ))}
           </div>
@@ -429,14 +463,7 @@ export default function StyleDetailPage() {
                         <div className="flex items-center gap-2 text-muted-foreground">
                           {t.trim_type && <span className="text-[11px] px-2 py-0.5 rounded" style={{ background: "#0049A714", color: "#0049A7" }}>{t.trim_type}</span>}
                           {t.category && <span className="text-[11px] px-2 py-0.5 rounded bg-muted">{t.category}</span>}
-                          <span>{(() => {
-                            if (t.size_breakdown.length > 0) {
-                              const v = t.size_breakdown.map((x) => Number(x.quantity));
-                              const lo = Math.min(...v), hi = Math.max(...v);
-                              return `${lo === hi ? lo : `${lo}–${hi}`} ${t.unit ?? ""}/pc by size`;
-                            }
-                            return t.quantity ? `${Number(t.quantity)} ${t.unit ?? ""}/pc` : "—";
-                          })()}</span>
+                          <span>{trimQty(t)}</span>
                         </div>
                       </div>
                       {(t.style_part_name || t.colour_name || num(t.excess_pct) || t.notes) && (
