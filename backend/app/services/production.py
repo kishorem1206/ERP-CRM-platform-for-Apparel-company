@@ -562,7 +562,8 @@ class ProductionService:
 
     async def list_styles(self, company_id: UUID) -> list[Style]:
         result = await self.db.execute(
-            select(Style).where(Style.company_id == company_id).order_by(Style.name)
+            select(Style).where(Style.company_id == company_id)
+            .order_by(Style.created_at.desc().nulls_last(), Style.name)   # newest first
         )
         return result.scalars().all()
 

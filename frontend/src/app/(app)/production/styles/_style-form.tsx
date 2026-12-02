@@ -1,5 +1,6 @@
 "use client";
 import { useEffect, useMemo, useRef, useState } from "react";
+import { createPortal } from "react-dom";
 import { useRouter } from "next/navigation";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Plus, Trash2, GripVertical, X } from "lucide-react";
@@ -77,49 +78,59 @@ function AddRowButton({ onClick, label }: { onClick: () => void; label: string }
   );
 }
 
-function FactorCalcModal({ onApply, onClose }: { onApply: (qty: number) => void; onClose: () => void }) {
+/** "5000", "1/40" or "2.5" as a number; NaN when it isn't one. */
+function parseQty(v: string): number {
+  const t = v.trim();
+  const frac = /^(\d+(?:\.\d+)?)\s*\/\s*(\d+(?:\.\d+)?)$/.exec(t);
+  if (frac) return Number(frac[2]) ? Number(frac[1]) / Number(frac[2]) : NaN;
+  return t === "" ? NaN : Number(t);
+}
+
+/** Pack-ratio calculator, opened right next to the ƒ button it belongs to. */
+function FactorCalcModal({ anchor, onApply, onClose }: { anchor: DOMRect; onApply: (qty: number) => void; onClose: () => void }) {
   const [perPack, setPerPack] = useState("");
   const [perPc, setPerPc] = useState("");
-  const [result, setResult] = useState<number | null>(null);
+  const pack = parseQty(perPack), pc = parseQty(perPc);
+  const result = pack > 0 && pc > 0 ? +(pack / pc).toFixed(6) : null;
 
-  function calculate() {
-    const pack = Number(perPack), pc = Number(perPc);
-    if (!pack || !pc) return;
-    setResult(pack / pc);
-  }
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => { if (e.key === "Escape") onClose(); };
+    window.addEventListener("keydown", onKey);
+    window.addEventListener("scroll", onClose, true);
+    return () => { window.removeEventListener("keydown", onKey); window.removeEventListener("scroll", onClose, true); };
+  }, [onClose]);
 
-  return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center p-6 bg-black/40 backdrop-blur-[2px]" onClick={onClose}>
-      <div className="bg-card border rounded-2xl shadow-2xl w-full max-w-sm p-5 space-y-4" onClick={(e) => e.stopPropagation()}>
-        <h3 className="font-semibold text-base">Factor Calculation</h3>
+  // Below the button, or above it when there isn't room; kept on screen.
+  const W = 320, H = 300, gap = 8;
+  const below = anchor.bottom + gap + H <= window.innerHeight;
+  const top = below ? anchor.bottom + gap : Math.max(gap, anchor.top - gap - H);
+  const left = Math.min(Math.max(gap, anchor.left), window.innerWidth - W - gap);
+
+  return createPortal(
+    <div className="fixed inset-0 z-[9999]" onMouseDown={onClose}>
+      <div className="absolute bg-card border border-border rounded-2xl shadow-2xl p-4 space-y-3" style={{ top, left, width: W }}
+        onMouseDown={(e) => e.stopPropagation()}>
+        <h3 className="font-semibold text-sm">Factor Calculation</h3>
         <Field label="Per Pack Qty" hint="Number or fraction, e.g. 1/40">
-          <Input value={perPack} onChange={(e) => { setPerPack(e.target.value); setResult(null); }} placeholder="e.g. 5000" />
+          <Input autoFocus value={perPack} onChange={(e) => setPerPack(e.target.value)} placeholder="e.g. 5000" />
         </Field>
         <Field label="Per Pc Qty">
-          <Input value={perPc} onChange={(e) => { setPerPc(e.target.value); setResult(null); }} placeholder="e.g. 25" />
+          <Input value={perPc} onChange={(e) => setPerPc(e.target.value)} placeholder="e.g. 25"
+            onKeyDown={(e) => { if (e.key === "Enter" && result != null) { onApply(result); onClose(); } }} />
         </Field>
-        <Field label="Factor Qty (result)">
-          <div className="flex gap-2">
-            <Input value={result != null ? String(result) : ""} readOnly className="bg-muted" />
-            <button type="button" onClick={calculate} className="shrink-0 px-3 py-1.5 rounded-lg text-xs font-semibold border border-border hover:bg-muted transition-colors">
-              Calculate
-            </button>
-          </div>
-        </Field>
-        <div className="flex justify-end gap-2 pt-1">
-          <button type="button" onClick={onClose} className="px-4 py-1.5 rounded-lg border border-border text-sm hover:bg-muted">Cancel</button>
-          <button
-            type="button"
-            disabled={result == null}
-            onClick={() => { if (result != null) onApply(result); onClose(); }}
-            className="px-4 py-1.5 rounded-lg text-sm font-semibold text-white disabled:opacity-50"
-            style={{ background: INDIGO }}
-          >
+        <p className="text-sm">Qty / Pc: <span className="font-semibold">{result ?? "—"}</span>
+          {(perPack && !(pack > 0)) || (perPc && !(pc > 0)) ? <span className="text-xs text-destructive"> · enter numbers like 5000 or 1/40</span> : null}
+        </p>
+        <div className="flex justify-end gap-2">
+          <button type="button" onClick={onClose} className="px-3 py-1.5 rounded-lg border border-border text-sm hover:bg-muted">Cancel</button>
+          <button type="button" disabled={result == null} onClick={() => { if (result != null) onApply(result); onClose(); }}
+            className="px-3 py-1.5 rounded-lg text-sm font-semibold text-white disabled:opacity-50" style={{ background: INDIGO }}>
             Apply
           </button>
         </div>
       </div>
-    </div>
+    </div>,
+    document.body,
   );
 }
 
@@ -169,7 +180,7 @@ export function StyleForm({ styleId }: { styleId?: string }) {
   const [sizeChartBySize, setSizeChartBySize] = useState<Record<string, string>>({});
   const [loadChartId, setLoadChartId] = useState("");
   const [partColours, setPartColours] = useState<PartColourRow[]>([]);
-  const [factorCalcKey, setFactorCalcKey] = useState<string | null>(null);
+  const [factorCalc, setFactorCalc] = useState<{ key: string; anchor: DOMRect } | null>(null);
   const [newColourName, setNewColourName] = useState("");
   const [newColourError, setNewColourError] = useState("");
   const [addingColour, setAddingColour] = useState(false);
@@ -783,6 +794,15 @@ export function StyleForm({ styleId }: { styleId?: string }) {
 
   const mut = useMutation({
     mutationFn: async () => {
+      // A trim row with a type but no trim picked is kept under its type
+      // (e.g. "Thread / Cone"); one with neither can't be saved, so say so
+      // instead of dropping it.
+      const trimName = (t: TrimRow) => t.trim_name.trim() || t.trim_type.trim();
+      const nameless = trims.find((t) => !trimName(t) && (t.quantity || t.colour_id || t.lot_id || t.notes || t.excess_pct));
+      if (nameless) {
+        const proc = processes.find((p) => p.key === nameless.process_key)?.process_name;
+        throw new Error(`Pick the trim for the row${proc ? ` in ${proc}` : ""} (or remove that row) before saving.`);
+      }
       const submittedFabricIndexByKey = new Map(
         fabrics.filter((f) => f.fabric_name.trim()).map((f, i) => [f.key, i])
       );
@@ -862,8 +882,8 @@ export function StyleForm({ styleId }: { styleId?: string }) {
             planned_rate: sp.planned_rate ? Number(sp.planned_rate) : undefined,
           })),
         })),
-        trims: trims.filter((t) => t.trim_name.trim()).map((t) => ({
-          trim_name: t.trim_name.trim(),
+        trims: trims.filter((t) => trimName(t)).map((t) => ({
+          trim_name: trimName(t),
           lot_id: t.lot_id || undefined,
           style_part_id: t.style_part_id || undefined,
           colour_id: t.colour_id || undefined,
@@ -922,7 +942,8 @@ export function StyleForm({ styleId }: { styleId?: string }) {
     onError: (e: unknown) => {
       const msg = (e as { response?: { data?: { error?: { message?: string }; detail?: string } } })
         ?.response?.data?.error?.message
-        ?? (e as { response?: { data?: { detail?: string } } })?.response?.data?.detail;
+        ?? (e as { response?: { data?: { detail?: string } } })?.response?.data?.detail
+        ?? (e instanceof Error && !(e as { response?: unknown }).response ? e.message : undefined);
       setErr(typeof msg === "string" ? msg : `Failed to ${isEdit ? "update" : "create"} style`);
     },
   });
@@ -1009,7 +1030,7 @@ export function StyleForm({ styleId }: { styleId?: string }) {
           <Input type="number" step="0.0001" value={t.quantity} onChange={(e) => updateTrim(t.key, { quantity: e.target.value })} placeholder="Qty/Pcs" />
           <button
             type="button"
-            onClick={() => setFactorCalcKey(t.key)}
+            onClick={(e) => setFactorCalc({ key: t.key, anchor: e.currentTarget.getBoundingClientRect() })}
             title="Calculate Qty/Pcs from a pack ratio"
             className="shrink-0 px-2 rounded-lg border border-border text-xs text-muted-foreground hover:text-foreground hover:border-foreground/40 transition-colors"
           >
@@ -1050,10 +1071,11 @@ export function StyleForm({ styleId }: { styleId?: string }) {
 
   return (
     <div className="p-8 pb-32 space-y-8 max-w-5xl">
-      {factorCalcKey && (
+      {factorCalc && (
         <FactorCalcModal
-          onApply={(qty) => updateTrim(factorCalcKey, { quantity: String(qty) })}
-          onClose={() => setFactorCalcKey(null)}
+          anchor={factorCalc.anchor}
+          onApply={(qty) => updateTrim(factorCalc.key, { quantity: String(qty) })}
+          onClose={() => setFactorCalc(null)}
         />
       )}
       <div>

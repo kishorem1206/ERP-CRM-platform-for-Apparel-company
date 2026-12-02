@@ -1,7 +1,8 @@
 "use client";
+import { useMemo, useState } from "react";
 import { useRouter } from "next/navigation";
 import { useQuery } from "@tanstack/react-query";
-import { Plus, Pencil } from "lucide-react";
+import { Plus, Pencil, Search } from "lucide-react";
 import api from "@/lib/api";
 import { DataTable, Column } from "@/components/shared/data-table";
 
@@ -22,10 +23,17 @@ type Style = Record<string, unknown> & {
 export default function StylesPage() {
   const router = useRouter();
 
-  const { data, isLoading } = useQuery({
+  const { data: all, isLoading } = useQuery({
     queryKey: ["styles-list"],
     queryFn: async () => (await api.get("/production/styles")).data.data as Style[],
   });
+  const [search, setSearch] = useState("");
+  const data = useMemo(() => {
+    const q = search.trim().toLowerCase();
+    if (!q) return all;
+    return (all ?? []).filter((s) =>
+      [s.name, s.code, s.garment_type, s.gender, s.season].some((v) => typeof v === "string" && v.toLowerCase().includes(q)));
+  }, [all, search]);
 
   const columns: Column<Style>[] = [
     {
@@ -106,7 +114,14 @@ export default function StylesPage() {
         <div className="flex items-center justify-between px-6 py-4 border-b border-border">
           <div>
             <p className="text-[11px] font-semibold uppercase tracking-widest text-muted-foreground">ALL STYLES</p>
-            <p className="text-sm font-medium mt-0.5">{(data ?? []).length} record{(data ?? []).length !== 1 ? "s" : ""}</p>
+            <p className="text-sm font-medium mt-0.5">
+              {(data ?? []).length} record{(data ?? []).length !== 1 ? "s" : ""}{search && ` of ${(all ?? []).length}`} · newest first
+            </p>
+          </div>
+          <div className="flex items-center gap-2 border rounded-xl px-3 py-1.5 bg-background w-72">
+            <Search className="h-3.5 w-3.5 text-muted-foreground shrink-0" />
+            <input value={search} onChange={(e) => setSearch(e.target.value)} placeholder="Search name, code, type, season…"
+              className="text-sm bg-transparent outline-none w-full" />
           </div>
         </div>
         <div className="p-6">
@@ -114,7 +129,7 @@ export default function StylesPage() {
             columns={columns}
             data={data ?? []}
             loading={isLoading}
-            emptyMessage="No styles yet — create your first Style Master to begin."
+            emptyMessage={search ? `No style matches "${search}".` : "No styles yet — create your first Style Master to begin."}
             onRowClick={(row) => router.push(`/production/styles/${row.id}`)}
           />
         </div>

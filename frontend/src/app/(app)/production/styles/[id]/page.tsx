@@ -413,7 +413,7 @@ export default function StyleDetailPage() {
         {style.trims.length === 0 ? <Empty text="No trim requirements configured." /> : (
           <div className="space-y-4">
             {[
-              ...style.processes.map((p) => ({ key: p.id, title: `${p.seq}. ${p.process_name}`, trims: style.trims.filter((t) => t.process_seq === p.seq) })),
+              ...sortedProcesses.map((p, i) => ({ key: p.id, title: `${i + 1}. ${p.process_name}`, trims: style.trims.filter((t) => t.process_seq === p.seq) })),
               {
                 key: "none", title: "Not linked to a process",
                 trims: style.trims.filter((t) => t.process_seq == null || !style.processes.some((p) => p.seq === t.process_seq)),

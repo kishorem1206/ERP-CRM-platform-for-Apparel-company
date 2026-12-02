@@ -392,10 +392,11 @@ export default function DashboardPage() {
     staleTime: 60_000,
   });
   const runsQ = useQuery({
-    queryKey: ["dash-runs-count"],
+    queryKey: ["dash-fabric-productions-open"],
+    // Yarn to Fabric productions still running (planned or in process).
     queryFn: async () => {
-      const res = await api.get("/materials/fabric-runs", { params: { page_size: 1 } });
-      return (res.data.meta?.total ?? 0) as number;
+      const rows = (await api.get("/production/fabric-productions")).data.data as { status: string }[];
+      return rows.filter((r) => r.status === "draft" || r.status === "in_process").length;
     },
     staleTime: 60_000,
   });
@@ -478,10 +479,10 @@ export default function DashboardPage() {
       key: "runs",
       label: "Knitting",
       icon: Scissors,
-      href: "/inventory/lots",
+      href: "/production/fabric-production",
       accent: TEAL,
       metric: runsQ.isSuccess ? String(runsQ.data) : null,
-      metricLabel: "fabric runs",
+      metricLabel: "yarn to fabric",
       loading: runsQ.isLoading,
       active: (runsQ.data ?? 0) > 0,
     },
