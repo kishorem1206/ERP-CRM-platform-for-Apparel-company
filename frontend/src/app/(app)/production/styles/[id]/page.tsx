@@ -429,7 +429,7 @@ export default function StyleDetailPage() {
                         <div className="flex items-center gap-2 text-muted-foreground">
                           {t.trim_type && <span className="text-[11px] px-2 py-0.5 rounded" style={{ background: "#0049A714", color: "#0049A7" }}>{t.trim_type}</span>}
                           {t.category && <span className="text-[11px] px-2 py-0.5 rounded bg-muted">{t.category}</span>}
-                          <span>{t.quantity ? `${Number(t.quantity)} ${t.unit ?? ""}/pc` : "—"}</span>
+                          <span>{t.quantity ? (t.size_breakdown.length > 0 ? `${Number(t.quantity)} ${t.unit ?? ""} total across sizes` : `${Number(t.quantity)} ${t.unit ?? ""}/pc`) : "—"}</span>
                         </div>
                       </div>
                       {(t.style_part_name || t.colour_name || num(t.excess_pct) || t.notes) && (

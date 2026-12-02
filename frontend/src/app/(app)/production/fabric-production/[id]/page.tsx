@@ -476,15 +476,38 @@ function Attachments({ productionId, editable }: { productionId: string; editabl
     onSuccess: () => { setError(""); qc.invalidateQueries({ queryKey: key }); },
     onError: (e) => setError(parseApiError(e, "Could not attach the file")),
   });
+  const remove = useMutation({
+    mutationFn: (id: string) => api.delete(`/attachments/${id}`),
+    onSuccess: () => { setError(""); qc.invalidateQueries({ queryKey: key }); },
+    onError: (e) => setError(parseApiError(e, "Could not remove the file")),
+  });
   async function openFile(id: string) {
-    const res = await api.get(`/attachments/${id}/url`);
-    window.open(res.data.data.url, "_blank");
+    // Open the tab now (a later window.open after awaiting is blocked as a pop-up).
+    const tab = window.open("", "_blank");
+    try {
+      const url = (await api.get(`/attachments/${id}/url`)).data.data.url as string;
+      if (url.startsWith("/api/v1/")) {
+        // Kept in the database: fetch it with the signed-in session, then show it.
+        const blob = (await api.get(url.slice("/api/v1".length), { responseType: "blob" })).data as Blob;
+        const objectUrl = URL.createObjectURL(blob);
+        if (tab) tab.location.href = objectUrl; else window.open(objectUrl, "_blank");
+        setTimeout(() => URL.revokeObjectURL(objectUrl), 60_000);
+      } else if (tab) tab.location.href = url;
+      else window.open(url, "_blank");
+    } catch (e) {
+      tab?.close();
+      setError(parseApiError(e, "Could not open the file"));
+    }
   }
   return (
-    <Card title="Attachments" subtitle="Job work challans, test reports, photos">
+    <Card title="Attachments" subtitle="Job work challans, test reports, photos (PDF, images, Excel, CSV; up to 20 MB each)">
       <div className="space-y-2">
         {(list.data ?? []).map((a) => (
-          <button key={a.id} onClick={() => openFile(a.id)} className="flex items-center gap-2 text-sm underline"><Paperclip className="h-3.5 w-3.5" />{a.file_name}</button>
+          <div key={a.id} className="flex items-center gap-3 text-sm">
+            <button onClick={() => openFile(a.id)} className="flex items-center gap-2 underline"><Paperclip className="h-3.5 w-3.5" />{a.file_name}</button>
+            {a.file_size != null && <span className="text-xs text-muted-foreground">{a.file_size < 1024 ? "<1" : (a.file_size / 1024).toFixed(0)} KB</span>}
+            {editable && <button onClick={() => remove.mutate(a.id)} title="Remove" className="p-1 rounded hover:bg-muted text-muted-foreground"><Trash2 className="h-3.5 w-3.5" /></button>}
+          </div>
         ))}
         {(list.data ?? []).length === 0 && <p className="text-sm text-muted-foreground">Nothing attached.</p>}
         {editable && (

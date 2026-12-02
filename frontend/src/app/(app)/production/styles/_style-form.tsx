@@ -39,7 +39,7 @@ interface ProcessRow {
   min_rate: string; max_rate: string; planned_rate: string; notes: string;
   sub_processes: SubProcessRow[];
 }
-interface TrimRow { key: string; process_key: string; trim_name: string; trim_type: string; lot_id: string; style_part_id: string; colour_id: string; quantity: string; unit: string; category: string; excess_pct: string; notes: string; size_breakdown: Record<string, string> }
+interface TrimRow { key: string; process_key: string; trim_name: string; trim_type: string; lot_id: string; style_part_id: string; colour_id: string; quantity: string; unit: string; category: string; excess_pct: string; notes: string; size_breakdown: Record<string, string>; same_qty?: boolean; same_value?: string }
 interface PartColourRow { key: string; style_part_id: string; colour_id: string; sizeQty: Record<string, string> }
 interface PackingRow { key: string; material_name: string; product_id: string; quantity: string; unit: string; excess_pct: string; consumption_stage: string; notes: string }
 interface AdditionalCostRow { key: string; cost_type: "additional" | "agent_commission"; description: string; amount: string; basis: string; tds_pct: string; party_vendor_id: string; notes: string }
@@ -380,6 +380,11 @@ export function StyleForm({ styleId }: { styleId?: string }) {
       quantity: t.quantity != null ? String(t.quantity) : "", unit: t.unit ?? "",
       category: t.category ?? "Sizable", excess_pct: t.excess_pct != null ? String(t.excess_pct) : "", notes: t.notes ?? "",
       size_breakdown: Object.fromEntries(t.size_breakdown.map((sb) => [sb.size_id, String(sb.quantity)])),
+      ...(() => {
+        const vals = t.size_breakdown.map((sb) => Number(sb.quantity));
+        const same = vals.length > 1 && vals.length === d.sizes.length && vals.every((v) => v === vals[0]);
+        return same ? { same_qty: true, same_value: String(vals[0]) } : {};
+      })(),
     })));
     setPackingMaterials(d.packing_materials.map((p) => ({
       key: newId(), material_name: p.material_name, product_id: p.product_id ?? "",
@@ -763,6 +768,15 @@ export function StyleForm({ styleId }: { styleId?: string }) {
   function updateTrim(key: string, patch: Partial<TrimRow>) {
     setTrims((r) => r.map((row) => (row.key === key ? { ...row, ...patch } : row)));
   }
+  /** The per-size quantities a trim row really has: one value for every
+   *  size when "Same for every size" is on, else what was typed per size. */
+  function trimSizes(t: TrimRow): Record<string, string> {
+    if (t.category !== "Sizable") return {};
+    if (t.same_qty) return t.same_value ? Object.fromEntries(sizeIds.map((id) => [id, t.same_value as string])) : {};
+    return Object.fromEntries(sizeIds.filter((id) => t.size_breakdown[id]).map((id) => [id, t.size_breakdown[id]]));
+  }
+  const trimHasSizes = (t: TrimRow) => Object.values(trimSizes(t)).some((v) => Number(v) > 0);
+  const trimTotal = (t: TrimRow) => +Object.values(trimSizes(t)).reduce((sum, v) => sum + (Number(v) || 0), 0).toFixed(4);
   function updateTrimSizeQty(key: string, sizeId: string, qty: string) {
     setTrims((r) => r.map((row) => (row.key === key ? { ...row, size_breakdown: { ...row.size_breakdown, [sizeId]: qty } } : row)));
   }
@@ -887,7 +901,7 @@ export function StyleForm({ styleId }: { styleId?: string }) {
           lot_id: t.lot_id || undefined,
           style_part_id: t.style_part_id || undefined,
           colour_id: t.colour_id || undefined,
-          quantity: t.quantity ? Number(t.quantity) : undefined,
+          quantity: trimHasSizes(t) ? trimTotal(t) : t.quantity ? Number(t.quantity) : undefined,
           unit: t.unit || undefined,
           category: t.category || undefined,
           trim_type: t.trim_type || undefined,
@@ -899,7 +913,7 @@ export function StyleForm({ styleId }: { styleId?: string }) {
           excess_pct: t.excess_pct ? Number(t.excess_pct) : undefined,
           notes: t.notes || undefined,
           size_breakdown: t.category === "Sizable"
-            ? Object.entries(t.size_breakdown).filter(([, v]) => v).map(([size_id, qty]) => ({ size_id, quantity: Number(qty) }))
+            ? Object.entries(trimSizes(t)).filter(([, v]) => v).map(([size_id, qty]) => ({ size_id, quantity: Number(qty) }))
             : [],
         })),
         packing_materials: packingMaterials.filter((p) => p.material_name.trim()).map((p) => ({
@@ -1027,10 +1041,15 @@ export function StyleForm({ styleId }: { styleId?: string }) {
       </div>
       <div className="grid grid-cols-5 gap-2">
         <div className="flex gap-1">
-          <Input type="number" step="0.0001" value={t.quantity} onChange={(e) => updateTrim(t.key, { quantity: e.target.value })} placeholder="Qty/Pcs" />
+          {trimHasSizes(t) ? (
+            <Input value={String(trimTotal(t))} readOnly title="Total of the quantities per size below" className="bg-muted font-semibold" />
+          ) : (
+            <Input type="number" step="0.0001" value={t.quantity} onChange={(e) => updateTrim(t.key, { quantity: e.target.value })} placeholder="Qty/Pcs" />
+          )}
           <button
             type="button"
             onClick={(e) => setFactorCalc({ key: t.key, anchor: e.currentTarget.getBoundingClientRect() })}
+            disabled={trimHasSizes(t)}
             title="Calculate Qty/Pcs from a pack ratio"
             className="shrink-0 px-2 rounded-lg border border-border text-xs text-muted-foreground hover:text-foreground hover:border-foreground/40 transition-colors"
           >
@@ -1043,9 +1062,31 @@ export function StyleForm({ styleId }: { styleId?: string }) {
       </div>
       {t.category === "Sizable" && sizeIds.length > 0 && (
         <div className="pt-1">
-          <p className="text-[11px] text-muted-foreground mb-1.5">
-            Qty per size (§21) — overrides the flat Qty above when filled in; fetched automatically into every Lot created from this Style.
-          </p>
+          <div className="flex flex-wrap items-center gap-3 mb-1.5">
+            <p className="text-[11px] text-muted-foreground">
+              Qty per size — when filled in, these replace the flat Qty above (which then shows their total) and go into every Lot from this Style. A size left blank gets none.
+            </p>
+            <label className="ml-auto flex items-center gap-2 text-xs font-medium cursor-pointer select-none">
+              <button type="button" role="switch" aria-checked={!!t.same_qty}
+                onClick={() => updateTrim(t.key, t.same_qty
+                  ? { same_qty: false, size_breakdown: Object.fromEntries(sizeIds.map((id) => [id, t.same_value ?? ""])) }
+                  : { same_qty: true, same_value: t.same_value || Object.values(t.size_breakdown).find((v) => v) || "" })}
+                className="relative w-8 h-[18px] rounded-full transition-colors" style={{ background: t.same_qty ? INDIGO : "hsl(var(--muted))" }}>
+                <span className="absolute top-[2px] w-[14px] h-[14px] rounded-full bg-white transition-all" style={{ left: t.same_qty ? 16 : 2 }} />
+              </button>
+              Same for every size
+            </label>
+          </div>
+          {t.same_qty ? (
+            <div className="flex flex-wrap items-center gap-2">
+              <input type="number" step="0.0001" autoFocus value={t.same_value ?? ""}
+                onChange={(e) => updateTrim(t.key, { same_value: e.target.value })} placeholder="Qty each size"
+                className="w-32 rounded border border-input bg-background px-2 py-1 text-xs focus:outline-none focus:ring-2 focus:ring-ring" />
+              <span className="text-xs text-muted-foreground">
+                for each of {sizeIds.map((id) => sizeById.get(id) ?? "—").join(", ")}
+              </span>
+            </div>
+          ) : (
           <div className="flex gap-2 flex-wrap">
             {sizeIds.map((sId) => (
               <div key={sId} className="flex items-center gap-1.5">
@@ -1060,6 +1101,7 @@ export function StyleForm({ styleId }: { styleId?: string }) {
               </div>
             ))}
           </div>
+          )}
         </div>
       )}
     </div>

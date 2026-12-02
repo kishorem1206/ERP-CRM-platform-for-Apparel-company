@@ -1,6 +1,8 @@
 """
 Pluggable file storage backend.
 
+STORAGE_BACKEND=db     → keeps the bytes in the database (file_attachments.data);
+                         the default, as it survives redeploys with no setup
 STORAGE_BACKEND=local  → saves files under STORAGE_LOCAL_PATH (mounted volume)
 STORAGE_BACKEND=s3     → uploads to AWS_S3_BUCKET; with S3_ENDPOINT_URL set, to
                          any S3-compatible store instead (e.g. Cloudflare R2)
@@ -73,7 +75,12 @@ def upload_file(
     return url, mime_type, size
 
 
+DB_PREFIX = "db://"
+
+
 def delete_file(file_url: str) -> None:
+    if file_url.startswith(DB_PREFIX):
+        return   # the bytes go with the database row
     if settings.STORAGE_BACKEND == "s3":
         # Extract S3 key from URL
         prefix = _object_url_prefix()
@@ -87,7 +94,10 @@ def delete_file(file_url: str) -> None:
 
 
 def get_presigned_url(file_url: str, expiry: int = 3600) -> str:
-    """Return a temporary URL. Local: returns the URL unchanged (served by nginx)."""
+    """Return a temporary URL. Local: returns the URL unchanged (served by nginx).
+    Database-stored: the API route that streams it (needs the user's login)."""
+    if file_url.startswith(DB_PREFIX):
+        return f"/api/v1/attachments/{file_url[len(DB_PREFIX):]}/file"
     if settings.STORAGE_BACKEND == "s3":
         prefix = _object_url_prefix()
         if file_url.startswith(prefix):

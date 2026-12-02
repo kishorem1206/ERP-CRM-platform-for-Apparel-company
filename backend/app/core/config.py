@@ -87,7 +87,10 @@ class Settings(BaseSettings):
         return self.LLM_API_BASE_URL or self.LLM_BASE_URL or ""
 
     # Storage
-    STORAGE_BACKEND: Literal["local", "s3"] = "local"
+    # db (default): files are kept in the database, so they survive redeploys
+    # on hosts whose disk is wiped (Render). s3: AWS S3 / Cloudflare R2.
+    # local: a mounted folder (docker-compose dev).
+    STORAGE_BACKEND: Literal["db", "local", "s3"] = "db"
     STORAGE_LOCAL_PATH: str = "/media"
     AWS_ACCESS_KEY_ID: str = ""
     AWS_SECRET_ACCESS_KEY: str = ""
