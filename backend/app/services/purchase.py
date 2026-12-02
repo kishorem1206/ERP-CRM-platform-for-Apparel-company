@@ -202,13 +202,23 @@ class PurchaseService:
                 data["is_primary"] = i == first
                 self.db.add(VendorBankDetail(vendor_id=vendor_id, **data))
 
+    @staticmethod
+    def _contact_name(contacts) -> str:
+        """A vendor needs at least one contact with a name and phone number;
+        returns the primary one's name (the vendor's name when none is given)."""
+        rows = [c for c in contacts or [] if c.name.strip() and (c.phone or "").strip()]
+        if not rows:
+            raise BusinessRulesError("CONTACT_REQUIRED", "Add at least one contact with a name and phone number")
+        return next((c for c in rows if c.is_primary), rows[0]).name.strip()
+
     async def create_vendor(self, body: VendorCreate, company_id: UUID, user_id: UUID) -> Vendor:
         await self._check_vendor_type(body.vendor_type, company_id)
+        contact_name = self._contact_name(body.contacts)
         now = datetime.now(timezone.utc)
         vendor = Vendor(
             company_id=company_id,
             code=body.code,
-            name=body.name,
+            name=(body.name or "").strip() or contact_name,
             gstin=body.gstin,
             pan=body.pan,
             vendor_type=body.vendor_type,
@@ -236,6 +246,15 @@ class PurchaseService:
         if not vendor:
             return None
         updates = body.model_dump(exclude_unset=True, exclude={"contacts", "bank_details"})
+        contact_name = self._contact_name(body.contacts) if "contacts" in body.model_fields_set and body.contacts is not None else None
+        if "name" in updates:
+            name = (updates["name"] or "").strip()
+            if not name:
+                name = contact_name or next((c.name for c in vendor.contacts if c.is_primary), None) \
+                    or (vendor.contacts[0].name if vendor.contacts else None)
+            if not name:
+                raise BusinessRulesError("CONTACT_REQUIRED", "Add at least one contact with a name and phone number")
+            updates["name"] = name
         if updates.get("vendor_type"):
             await self._check_vendor_type(updates["vendor_type"], company_id)
         for field, value in updates.items():

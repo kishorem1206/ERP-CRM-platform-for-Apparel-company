@@ -33,6 +33,10 @@ export const bankRowsFrom = (rows: VendorBankApi[]): BankRow[] =>
 export function contactsAndBanksError(contacts: ContactRow[], banks: BankRow[]): string {
   if (contacts.some((c) => !c.name.trim() && (c.designation || c.phone || c.email || c.notes).trim()))
     return "Each contact needs a name.";
+  if (contacts.some((c) => c.name.trim() && !c.phone.trim()))
+    return "Each contact needs a phone number.";
+  if (!contacts.some((c) => c.name.trim() && c.phone.trim()))
+    return "Add at least one contact with a name and phone number.";
   if (banks.some((b) => !b.bank_name.trim() && !b.account_number.trim() && (b.account_name || b.ifsc || b.branch || b.notes).trim()))
     return "Each bank account needs a bank name or account number.";
   if (banks.some((b) => b.ifsc.trim() && !/^[A-Za-z]{4}0[A-Za-z0-9]{6}$/.test(b.ifsc.trim())))
@@ -106,15 +110,15 @@ export function ContactsEditor({ rows, onChange }: { rows: ContactRow[]; onChang
   };
   return (
     <div className="space-y-2">
-      <SectionHead title="Contacts" hint="People at this vendor — add as many as you need."
+      <SectionHead title="Contacts *" hint="At least one person with a phone number. With no vendor name, the main contact's name is used."
         addLabel="Add contact" onAdd={() => onChange([...rows, emptyContact(rows.length === 0)])} />
-      {rows.length === 0 && <p className="text-xs text-muted-foreground">No contacts yet.</p>}
+      {rows.length === 0 && <p className="text-xs text-muted-foreground">No contacts yet — add one.</p>}
       {rows.map((c) => (
         <div key={c.key} className="rounded-xl border border-border bg-muted/20 p-3 space-y-2">
           <div className="grid grid-cols-2 gap-2 md:grid-cols-4">
             <Field label="Name *"><input className={inputCls} value={c.name} onChange={(e) => set(c.key, { name: e.target.value })} placeholder="Contact name" /></Field>
             <Field label="Designation"><input className={inputCls} value={c.designation} onChange={(e) => set(c.key, { designation: e.target.value })} placeholder="e.g. Owner, Accounts" /></Field>
-            <Field label="Phone"><input className={inputCls} value={c.phone} onChange={(e) => set(c.key, { phone: e.target.value })} placeholder="98765 43210" /></Field>
+            <Field label="Phone *"><input className={inputCls} inputMode="tel" value={c.phone} onChange={(e) => set(c.key, { phone: e.target.value })} placeholder="98765 43210" /></Field>
             <Field label="Email"><input type="email" className={inputCls} value={c.email} onChange={(e) => set(c.key, { email: e.target.value })} /></Field>
           </div>
           <Field label="Notes"><input className={inputCls} value={c.notes} onChange={(e) => set(c.key, { notes: e.target.value })} placeholder="e.g. Call after 6 pm" /></Field>

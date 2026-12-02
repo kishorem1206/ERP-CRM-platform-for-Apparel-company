@@ -51,9 +51,18 @@ async def _run_vendor_scenario():
             r["bad_type"] = await code_of(svc.create_vendor(VendorCreate(
                 code=f"T-{uuid4().hex[:6]}", name="X", vendor_type="no_such_type"), company_id, user_id))
 
+            # No vendor name: the main contact's name is used. No contact with a phone: refused.
+            unnamed = await svc.create_vendor(VendorCreate(
+                code=f"T-{uuid4().hex[:6]}", contacts=[VendorContactCreate(name="Selvi Tailors", phone="98400 00003")],
+            ), company_id, user_id)
+            r["unnamed"] = unnamed.name
+            r["no_contact"] = await code_of(svc.create_vendor(VendorCreate(code=f"T-{uuid4().hex[:6]}", name="Y"), company_id, user_id))
+            r["no_phone"] = await code_of(svc.create_vendor(VendorCreate(
+                code=f"T-{uuid4().hex[:6]}", name="Z", contacts=[VendorContactCreate(name="Anbu")]), company_id, user_id))
+
             vendor_id = vendor.id
             updated = await svc.update_vendor(vendor_id, VendorUpdate(
-                vendor_type="job_worker", contacts=[VendorContactCreate(name="Kumar", designation="Manager")],
+                vendor_type="job_worker", contacts=[VendorContactCreate(name="Kumar", phone="98400 00002", designation="Manager")],
             ), company_id)
             r["after_edit"] = (
                 updated.vendor_type,
@@ -63,6 +72,12 @@ async def _run_vendor_scenario():
             return r
         finally:
             await db.rollback()
+
+
+def test_vendor_types_contacts_and_banks_rules():
+    r = asyncio.run(_run_vendor_scenario())
+    assert r["unnamed"] == "Selvi Tailors"
+    assert r["no_contact"] == "CONTACT_REQUIRED" and r["no_phone"] == "CONTACT_REQUIRED"
 
 
 def test_vendor_types_contacts_and_banks():

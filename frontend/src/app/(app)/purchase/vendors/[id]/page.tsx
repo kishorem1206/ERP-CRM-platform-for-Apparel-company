@@ -88,8 +88,8 @@ function EditVendorModal({ id, vendor, onClose }: { id: string; vendor: VendorDe
             }}
           >
             <div>
-              <label className="text-xs font-medium text-muted-foreground">Vendor Name *</label>
-              <input required value={form.name} onChange={set("name")}
+              <label className="text-xs font-medium text-muted-foreground">Vendor Name</label>
+              <input value={form.name} onChange={set("name")} placeholder="Optional — the main contact's name is used"
                 className="mt-1 w-full rounded border border-input bg-background px-3 py-1.5 text-sm focus:outline-none focus:ring-2 focus:ring-ring" />
             </div>
             <div className="grid grid-cols-2 gap-3">

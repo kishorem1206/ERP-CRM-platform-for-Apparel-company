@@ -74,7 +74,7 @@ class VendorTypeCreate(BaseModel):
 
 class VendorCreate(BaseModel):
     code: str
-    name: str
+    name: str | None = None   # blank -> the primary contact's name
     gstin: str | None = None
     pan: str | None = None
     vendor_type: str = "supplier"

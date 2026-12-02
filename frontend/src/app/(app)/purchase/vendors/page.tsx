@@ -10,7 +10,7 @@ import { ModalPortal } from "@/components/shared/modal-portal";
 import { Can } from "@/lib/permissions";
 import { SuppliesPicker } from "./_supplies-picker";
 import {
-  BanksEditor, ContactsEditor, VendorTypeSelect, banksPayload, contactsAndBanksError, contactsPayload,
+  BanksEditor, ContactsEditor, VendorTypeSelect, banksPayload, contactsAndBanksError, contactsPayload, emptyContact,
   type BankRow, type ContactRow,
 } from "./_vendor-parts";
 import { useVendorTypeLabel, useVendorTypes } from "@/lib/vendor-types";
@@ -87,7 +87,7 @@ function autoCode(name: string): string {
 function AddVendorModal({ onClose }: { onClose: () => void }) {
   const qc = useQueryClient();
   const [form, setForm] = useState(EMPTY);
-  const [contacts, setContacts] = useState<ContactRow[]>([]);
+  const [contacts, setContacts] = useState<ContactRow[]>(() => [emptyContact(true)]);
   const [banks, setBanks] = useState<BankRow[]>([]);
   const [error, setError] = useState("");
 
@@ -129,30 +129,31 @@ function AddVendorModal({ onClose }: { onClose: () => void }) {
             const rowsError = contactsAndBanksError(contacts, banks);
             setError(rowsError);
             if (rowsError) return;
-            const finalForm = { ...form, code: form.code || autoCode(form.name || "V") };
+            const mainContact = contacts.find((c) => c.is_primary && c.name.trim()) ?? contacts.find((c) => c.name.trim());
+            const finalForm = { ...form, code: form.code || autoCode(form.name || mainContact?.name || "V") };
             setForm(finalForm);
             mut.mutate(finalForm);
           }}
         >
           <div>
-            <label className="text-xs font-medium text-muted-foreground">Vendor Name *</label>
-            <input required value={form.name}
+            <label className="text-xs font-medium text-muted-foreground">Vendor Name</label>
+            <input value={form.name}
               onChange={(e) => {
                 const name = e.target.value;
                 setForm((f) => ({ ...f, name, code: f.code || autoCode(name) }));
               }}
               className="mt-1 w-full rounded border border-input bg-background px-3 py-1.5 text-sm focus:outline-none focus:ring-2 focus:ring-ring"
-              placeholder="Vendor Company Name" />
+              placeholder="Vendor company name (optional — the main contact's name is used)" />
           </div>
           <div className="grid grid-cols-2 gap-3">
             <div>
-              <label className="text-xs font-medium text-muted-foreground">Code *</label>
+              <label className="text-xs font-medium text-muted-foreground">Code</label>
               <div className="flex gap-1 mt-1">
-                <input required value={form.code} onChange={set("code")}
+                <input value={form.code} onChange={set("code")}
                   className="w-full rounded border border-input bg-background px-3 py-1.5 text-sm focus:outline-none focus:ring-2 focus:ring-ring"
-                  placeholder="e.g. SUPP-1234" />
+                  placeholder="Made for you if left blank" />
                 <button type="button"
-                  onClick={() => setForm((f) => ({ ...f, code: autoCode(f.name || "V") }))}
+                  onClick={() => setForm((f) => ({ ...f, code: autoCode(f.name || contacts.find((c) => c.name.trim())?.name || "V") }))}
                   className="shrink-0 px-2 py-1 rounded border border-input text-xs hover:bg-muted text-muted-foreground"
                   title="Auto-generate">
                   ↻
