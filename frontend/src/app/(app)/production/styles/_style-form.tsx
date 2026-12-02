@@ -776,7 +776,15 @@ export function StyleForm({ styleId }: { styleId?: string }) {
     return Object.fromEntries(sizeIds.filter((id) => t.size_breakdown[id]).map((id) => [id, t.size_breakdown[id]]));
   }
   const trimHasSizes = (t: TrimRow) => Object.values(trimSizes(t)).some((v) => Number(v) > 0);
-  const trimTotal = (t: TrimRow) => +Object.values(trimSizes(t)).reduce((sum, v) => sum + (Number(v) || 0), 0).toFixed(4);
+  /** Qty per piece from the sizes: "4" when every size has 4, "2–4" when they
+   *  differ (a lot works out the real total from its pieces per size). */
+  function trimPerPiece(t: TrimRow): { text: string; same: number | null } {
+    const vals = Object.values(trimSizes(t)).map(Number).filter((v) => v > 0);
+    const lo = Math.min(...vals), hi = Math.max(...vals);
+    const allSizes = vals.length === sizeIds.length;
+    if (lo === hi) return { text: allSizes ? String(lo) : `${lo} (some sizes none)`, same: allSizes ? lo : null };
+    return { text: `${lo}–${hi}`, same: null };
+  }
   function updateTrimSizeQty(key: string, sizeId: string, qty: string) {
     setTrims((r) => r.map((row) => (row.key === key ? { ...row, size_breakdown: { ...row.size_breakdown, [sizeId]: qty } } : row)));
   }
@@ -901,7 +909,7 @@ export function StyleForm({ styleId }: { styleId?: string }) {
           lot_id: t.lot_id || undefined,
           style_part_id: t.style_part_id || undefined,
           colour_id: t.colour_id || undefined,
-          quantity: trimHasSizes(t) ? trimTotal(t) : t.quantity ? Number(t.quantity) : undefined,
+          quantity: trimHasSizes(t) ? trimPerPiece(t).same ?? undefined : t.quantity ? Number(t.quantity) : undefined,
           unit: t.unit || undefined,
           category: t.category || undefined,
           trim_type: t.trim_type || undefined,
@@ -1042,7 +1050,7 @@ export function StyleForm({ styleId }: { styleId?: string }) {
       <div className="grid grid-cols-5 gap-2">
         <div className="flex gap-1">
           {trimHasSizes(t) ? (
-            <Input value={String(trimTotal(t))} readOnly title="Total of the quantities per size below" className="bg-muted font-semibold" />
+            <Input value={trimPerPiece(t).text} readOnly title="Qty per piece, from the sizes below" className="bg-muted font-semibold" />
           ) : (
             <Input type="number" step="0.0001" value={t.quantity} onChange={(e) => updateTrim(t.key, { quantity: e.target.value })} placeholder="Qty/Pcs" />
           )}
@@ -1064,7 +1072,7 @@ export function StyleForm({ styleId }: { styleId?: string }) {
         <div className="pt-1">
           <div className="flex flex-wrap items-center gap-3 mb-1.5">
             <p className="text-[11px] text-muted-foreground">
-              Qty per size — when filled in, these replace the flat Qty above (which then shows their total) and go into every Lot from this Style. A size left blank gets none.
+              Qty per piece for each size — when filled in, these replace the flat Qty above (which then shows them) and go into every Lot from this Style. A size left blank gets none.
             </p>
             <label className="ml-auto flex items-center gap-2 text-xs font-medium cursor-pointer select-none">
               <button type="button" role="switch" aria-checked={!!t.same_qty}
