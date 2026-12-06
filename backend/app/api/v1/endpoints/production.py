@@ -547,7 +547,7 @@ async def update_stage_size(stage_id: UUID, size_id: UUID, body: StageSizeUpdate
     if not row:
         raise HTTPException(404, "Stage/size not found")
     out = StageSizeOut.model_validate(row)
-    out.pending_qty = max(out.input_qty - out.accepted_qty - out.rejected_qty - out.rework_qty - out.missing_qty, 0)
+    out.pending_qty = max(out.input_qty - out.accepted_qty - out.rejected_qty - out.rework_qty, 0)
     return ApiResponse(success=True, data=out, message="Updated")
 
 

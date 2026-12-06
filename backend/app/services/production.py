@@ -1199,14 +1199,35 @@ class ProductionService:
         """
         style_fabric_lot_id = {f.id: f.lot_id for f in (lot.style.fabrics if lot.style else [])}
         style_trim_lot_id = {t.id: t.lot_id for t in (lot.style.trims if lot.style else [])}
+        # Lines not tied to one batch are matched to their product (the
+        # material list's product, else the same name in the product master)
+        # and show that product's stock in every warehouse.
+        product_by_name: dict[tuple[str, str], UUID] = {}
+        for pid, name, kind in (await self.db.execute(
+            select(Product.id, Product.name, Product.product_type).where(
+                Product.company_id == lot.company_id, Product.product_type.in_(("fabric", "trim")),
+                Product.deleted_at.is_(None))
+        )).all():
+            product_by_name.setdefault((kind, name.strip().lower()), pid)
+        material_products = {
+            (kind, name.strip().lower()): pid for pid, name, kind in (await self.db.execute(
+                select(Product.id, Product.name, Product.product_type).join(LotMaterial, LotMaterial.product_id == Product.id)
+                .where(LotMaterial.production_lot_id == lot.id)
+            )).all()
+        }
 
         async def _line(name, unit, required, lot_ref_id, extra):
             available = None
             if lot_ref_id:
                 available = await self.inv.get_lot_balance(lot_ref_id)
+            else:
+                key = (extra.get("category") == "trim" and "trim" or "fabric", (name or "").strip().lower())
+                product_id = material_products.get(key) or product_by_name.get(key)
+                if product_id:
+                    available = await self.inv.get_total_balance(lot.company_id, product_id)
             shortage = None
             if available is not None and required is not None:
-                shortage = max(required - available, Decimal("0"))
+                shortage = max(required - max(available, Decimal("0")), Decimal("0"))   # stock below zero counts as none
             return {
                 "name": name, "unit": unit, "required_qty": required,
                 "available_qty": available, "shortage_qty": shortage, **extra,

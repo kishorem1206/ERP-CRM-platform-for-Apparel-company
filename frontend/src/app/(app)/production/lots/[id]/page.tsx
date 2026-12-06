@@ -2579,10 +2579,20 @@ function StageCard({
 }) {
   const qc = useQueryClient();
   const [sizeDraft, setSizeDraft] = useState<Record<string, { accepted_qty: string; rejected_qty: string; rework_qty: string; defect_reason: string }>>({});
+  const [sizeError, setSizeError] = useState<string | null>(null);
+  // Sizes in the Size master's order (S, M, L, XL…), so rows don't move after a save.
+  const sizeRank = new Map([...sizeById.keys()].map((id, i) => [id, i]));
+  const sizeOrder = (id: string) => sizeRank.get(id) ?? Number.MAX_SAFE_INTEGER;
   const updateStageSizeMut = useMutation({
     mutationFn: ({ sizeId, body }: { sizeId: string; body: Record<string, unknown> }) =>
       api.patch(`/production/stages/${stage.id}/sizes/${sizeId}`, body),
-    onSuccess: () => qc.invalidateQueries({ queryKey: ["production-lot", lotId] }),
+    onSuccess: (_res, { sizeId }) => {
+      // Keep what was typed until the save is confirmed, then show the saved row.
+      setSizeError(null);
+      setSizeDraft((p) => { const n = { ...p }; delete n[sizeId]; return n; });
+      qc.invalidateQueries({ queryKey: ["production-lot", lotId] });
+    },
+    onError: (e: unknown) => setSizeError(parseApiError(e, "Could not save this size.")),
   });
   const [confirmComplete, setConfirmComplete] = useState(false);
   const [statusError, setStatusError] = useState<string | null>(null);
@@ -2822,6 +2832,7 @@ function StageCard({
       {stage.sizes.length > 0 && (
         <div className="px-4 py-3 border-b border-border">
           <p className="text-[11px] font-semibold uppercase tracking-wide text-muted-foreground mb-2">Size-wise</p>
+          {sizeError && <p className="text-xs text-destructive mb-2">{sizeError}</p>}
           <div className="overflow-x-auto">
             <table className="w-full text-xs">
               <thead>
@@ -2837,7 +2848,7 @@ function StageCard({
                 </tr>
               </thead>
               <tbody>
-                {stage.sizes.map((sz) => {
+                {[...stage.sizes].sort((a, b) => sizeOrder(a.size_id) - sizeOrder(b.size_id)).map((sz) => {
                   const draft = sizeDraft[sz.size_id] ?? {
                     accepted_qty: String(sz.accepted_qty), rejected_qty: String(sz.rejected_qty),
                     rework_qty: String(sz.rework_qty), defect_reason: sz.defect_reason ?? "",
@@ -2878,7 +2889,6 @@ function StageCard({
                                   defect_reason: draft.defect_reason || null,
                                 },
                               });
-                              setSizeDraft((p) => { const n = { ...p }; delete n[sz.size_id]; return n; });
                             }}
                             className="px-2 py-0.5 rounded text-[11px] font-semibold text-white disabled:opacity-40"
                             style={{ background: INDIGO }}
