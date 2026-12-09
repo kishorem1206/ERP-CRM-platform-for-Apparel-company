@@ -10,8 +10,8 @@ import { ModalPortal } from "@/components/shared/modal-portal";
 import { Can } from "@/lib/permissions";
 import { SuppliesPicker } from "./_supplies-picker";
 import {
-  BanksEditor, ContactsEditor, VendorTypeSelect, banksPayload, contactsAndBanksError, contactsPayload, emptyContact,
-  type BankRow, type ContactRow,
+  AddressFields, BanksEditor, ContactsEditor, VendorTypeSelect, addressPayload, banksPayload, contactsAndBanksError,
+  contactsPayload, emptyAddress, emptyContact, type BankRow, type ContactRow,
 } from "./_vendor-parts";
 import { useVendorTypeLabel, useVendorTypes } from "@/lib/vendor-types";
 
@@ -89,12 +89,14 @@ function AddVendorModal({ onClose }: { onClose: () => void }) {
   const [form, setForm] = useState(EMPTY);
   const [contacts, setContacts] = useState<ContactRow[]>(() => [emptyContact(true)]);
   const [banks, setBanks] = useState<BankRow[]>([]);
+  const [address, setAddress] = useState(emptyAddress);
   const [error, setError] = useState("");
 
   const mut = useMutation({
     mutationFn: (body: typeof EMPTY) =>
       api.post("/purchase/vendors", {
         ...body,
+        ...addressPayload(address),
         payment_terms: parseInt(body.payment_terms) || 30,
         gstin: body.gstin || null,
         pan: body.pan || null,
@@ -188,6 +190,7 @@ function AddVendorModal({ onClose }: { onClose: () => void }) {
               className="mt-1 w-full rounded border border-input bg-background px-3 py-1.5 text-sm focus:outline-none focus:ring-2 focus:ring-ring" />
           </div>
           <SuppliesPicker value={form.supplies} onChange={(v) => setForm((f) => ({ ...f, supplies: v }))} />
+          <div className="border-t border-border pt-3"><AddressFields value={address} onChange={setAddress} /></div>
           <div className="border-t border-border pt-3"><ContactsEditor rows={contacts} onChange={setContacts} /></div>
           <div className="border-t border-border pt-3"><BanksEditor rows={banks} onChange={setBanks} /></div>
           {error && <p className="text-xs text-destructive">{error}</p>}

@@ -152,6 +152,7 @@ class StyleFabricSizeOut(BaseModel):
 
 class StyleFabricIn(BaseModel):
     fabric_name: str
+    product_id: UUID | None = None   # the fabric from the Fabric master, picked by its code
     lot_id: UUID | None = None
     style_part_id: UUID | None = None
     colour_id: UUID | None = None
@@ -178,6 +179,7 @@ class StyleFabricIn(BaseModel):
 class StyleFabricOut(BaseModel):
     id: UUID
     fabric_name: str
+    product_id: UUID | None = None
     lot_id: UUID | None
     style_part_id: UUID | None = None
     style_part_name: str | None = None
@@ -358,14 +360,36 @@ class StyleTrimOut(BaseModel):
     model_config = {"from_attributes": True}
 
 
+class StylePackingMaterialSizeIn(BaseModel):
+    size_id: UUID
+    material_name: str = Field(min_length=1, max_length=200)
+    product_id: UUID | None = None
+
+
+class StylePackingMaterialSizeOut(BaseModel):
+    size_id: UUID
+    material_name: str
+    product_id: UUID | None = None
+    model_config = {"from_attributes": True}
+
+
 class StylePackingMaterialIn(BaseModel):
     material_name: str
     product_id: UUID | None = None
-    quantity: Decimal | None = None
+    quantity: Decimal | None = None   # per piece (the same for every size)
     unit: str | None = None
     excess_pct: Decimal | None = None
     consumption_stage: str | None = None
+    category: str | None = None       # Sizable (a different material per size) / Non-Sizable
+    size_materials: list[StylePackingMaterialSizeIn] = []   # only for Sizable
     notes: str | None = None
+
+    @field_validator("category")
+    @classmethod
+    def _validate_category(cls, v: str | None) -> str | None:
+        if v is not None and v not in ("Sizable", "Non-Sizable"):
+            raise ValueError("category must be 'Sizable' or 'Non-Sizable'")
+        return v
 
 
 class StylePackingMaterialOut(BaseModel):
@@ -376,6 +400,8 @@ class StylePackingMaterialOut(BaseModel):
     unit: str | None
     excess_pct: Decimal | None
     consumption_stage: str | None
+    category: str | None = None
+    size_materials: list[StylePackingMaterialSizeOut] = []
     notes: str | None
     model_config = {"from_attributes": True}
 
@@ -963,6 +989,8 @@ class LotYarnActualUpdate(BaseModel):
 class LotPackingMaterialOut(BaseModel):
     id: UUID
     style_packing_material_id: UUID | None
+    size_id: UUID | None = None
+    size_name: str | None = None
     material_name: str
     product_id: UUID | None = None
     product_name: str | None = None

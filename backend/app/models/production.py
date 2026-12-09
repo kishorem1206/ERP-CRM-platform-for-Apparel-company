@@ -234,6 +234,9 @@ class StyleFabric(Base):
     id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
     style_id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), ForeignKey("styles.id", ondelete="CASCADE"), nullable=False)
     fabric_name: Mapped[str] = mapped_column(String(200), nullable=False)
+    # The fabric from the Fabric master (picked by its code); lot_id is an
+    # older, optional batch link kept for rows saved before this.
+    product_id: Mapped[Optional[uuid.UUID]] = mapped_column(UUID(as_uuid=True), ForeignKey("products.id", ondelete="SET NULL"))
     lot_id: Mapped[Optional[uuid.UUID]] = mapped_column(UUID(as_uuid=True), ForeignKey("inventory_lots.id"))
     style_part_id: Mapped[Optional[uuid.UUID]] = mapped_column(UUID(as_uuid=True), ForeignKey("style_parts.id", ondelete="SET NULL"))
     colour_id: Mapped[Optional[uuid.UUID]] = mapped_column(UUID(as_uuid=True), ForeignKey("colours.id", ondelete="SET NULL"))
@@ -412,11 +415,30 @@ class StylePackingMaterial(Base):
     unit: Mapped[Optional[str]] = mapped_column(String(30))
     excess_pct: Mapped[Optional[Decimal]] = mapped_column(Numeric(5, 2))
     consumption_stage: Mapped[Optional[str]] = mapped_column(String(50))   # e.g. "During Packing" / "After Ironing"
+    # Sizable: a different material for each garment size (size_materials),
+    # same per-piece quantity. Non-Sizable / NULL: one material for all sizes.
+    category: Mapped[Optional[str]] = mapped_column(String(30))
     notes: Mapped[Optional[str]] = mapped_column(Text)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
 
     style: Mapped["Style"] = relationship(back_populates="packing_materials")
     product: Mapped[Optional["Product"]] = relationship()
+    size_materials: Mapped[list["StylePackingMaterialSize"]] = relationship(
+        back_populates="packing_material", cascade="all, delete-orphan", lazy="selectin")
+
+
+class StylePackingMaterialSize(Base):
+    """The packing material a Sizable packing row uses for one garment size
+    (e.g. Cover-S for S, Cover-M for M)."""
+    __tablename__ = "style_packing_material_sizes"
+
+    id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
+    style_packing_material_id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), ForeignKey("style_packing_materials.id", ondelete="CASCADE"), nullable=False)
+    size_id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), ForeignKey("sizes.id"), nullable=False)
+    product_id: Mapped[Optional[uuid.UUID]] = mapped_column(UUID(as_uuid=True), ForeignKey("products.id", ondelete="SET NULL"))
+    material_name: Mapped[str] = mapped_column(String(200), nullable=False)
+
+    packing_material: Mapped["StylePackingMaterial"] = relationship(back_populates="size_materials")
 
 
 class StyleAdditionalCost(Base):
@@ -908,6 +930,7 @@ class LotPackingMaterial(Base):
     id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
     production_lot_id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), ForeignKey("production_lots.id", ondelete="CASCADE"), nullable=False)
     style_packing_material_id: Mapped[Optional[uuid.UUID]] = mapped_column(UUID(as_uuid=True), ForeignKey("style_packing_materials.id"))
+    size_id: Mapped[Optional[uuid.UUID]] = mapped_column(UUID(as_uuid=True), ForeignKey("sizes.id"))   # set for a Sizable material's per-size row
     material_name: Mapped[str] = mapped_column(String(200), nullable=False)
     product_id: Mapped[Optional[uuid.UUID]] = mapped_column(UUID(as_uuid=True), ForeignKey("products.id", ondelete="SET NULL"))
     unit: Mapped[Optional[str]] = mapped_column(String(30))
@@ -919,6 +942,7 @@ class LotPackingMaterial(Base):
 
     production_lot: Mapped["ProductionLot"] = relationship(back_populates="packing_materials")
     product: Mapped[Optional["Product"]] = relationship()
+    size: Mapped[Optional["Size"]] = relationship()
 
 
 class LotMaterial(Base):

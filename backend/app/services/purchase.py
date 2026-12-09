@@ -224,6 +224,8 @@ class PurchaseService:
             vendor_type=body.vendor_type,
             payment_terms=body.payment_terms,
             supplies_product_types=body.supplies_product_types or None,
+            address_line1=body.address_line1, address_line2=body.address_line2, city=body.city,
+            state=body.state, pincode=body.pincode,
             created_by=user_id,
             created_at=now,
             updated_at=now,

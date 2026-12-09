@@ -24,6 +24,53 @@ export interface FabricProduction {
   output_lot_id: string | null; output_lot_number: string | null; quality_status: string | null; notes: string | null;
   production_lot_id: string | null; production_lot_number: string | null;
   processes: FPProcess[]; inputs?: FPInput[]; yarn_plans?: FPYarnPlan[];
+  /** "simple" = the older one-fabric steps; "staged" = style → knitting → dyeing per colour/dia → compacting → GRN. */
+  workflow?: "simple" | "staged"; style_id?: string | null; style_code?: string | null; style_name?: string | null;
+  stage_summary?: { fabrics: number; knitting: number; colours: number; received: number } | null;
+  fabrics?: StagedFabric[]; po_yarns?: StagedPoYarn[]; knitting?: StagedKnitting[]; dyeing_lines?: StagedDyeingLine[];
+  receipts?: StagedReceipt[]; totals?: StagedTotals;
+}
+
+type Num = string | null;
+interface VendorRef { vendor_id: string | null; vendor_name: string | null; vendor_address: string | null }
+export interface StagedFabric {
+  id: string; seq: number; style_fabric_id: string | null; product_id: string; product_name: string | null; product_code: string | null;
+  planned_qty: Num; gsm: Num; knit_dia: Num; finish_dia: Num; notes: string | null;
+  greige_kg: string; sent_to_dyeing_kg: string; greige_balance_kg: string;
+}
+export interface StagedPoYarn {
+  id: string; purchase_order_id: string; po_number: string | null; po_item_id: string; product_id: string; product_name: string | null;
+  delivered_to_vendor_id: string | null; delivered_to_name: string | null; delivered_to_address: string | null;
+  quantity: string; unit_cost: string; total_cost: string; delivery_date: string | null; notes: string | null;
+}
+export interface StagedKnitting extends VendorRef {
+  id: string; production_fabric_id: string; fabric_name: string | null; entry_date: string | null; texture: string | null; loop_length: string | null;
+  gsm: Num; dia: Num; yarn_kg: Num; greige_kg: string; knitting_loss_kg: Num; rate: Num; cost: Num; notes: string | null;
+}
+export interface StagedCompacting extends VendorRef {
+  id: string; sent_date: string | null; received_date: string | null; sent_kg: string; received_kg: Num; wastage_kg: Num;
+  rate: Num; cost: Num; notes: string | null; status: "received" | "at_compacting";
+}
+export interface StagedCost {
+  share_pct: string; yarn_cost: string; knitting_cost: string; dyeing_cost: string; extra_roll_cost: string; compacting_cost: string;
+  total_cost: string; compacting_sent_kg: string; compacting_received_kg: Num; compacting_wastage_kg: Num; compacting_pending: boolean; ready_kg: Num;
+}
+export interface StagedDyeingLine extends VendorRef {
+  id: string; production_fabric_id: string; fabric_name: string | null; colour_id: string; colour: string; dia: Num;
+  sent_date: string | null; received_date: string | null; input_kg: string; output_kg: Num; dyeing_loss_kg: Num; rate: Num; cost: Num; notes: string | null;
+  extra_rolls: { id: string; product_name: string | null; lot_number: string | null; warehouse_name: string | null; quantity: string; unit_cost: string; total_cost: string; issue_date: string }[];
+  compacting: StagedCompacting[]; cost_breakup: StagedCost;
+  status: "at_dyeing" | "at_compacting" | "ready" | "received"; grn_number: string | null; received_kg: Num; unit_cost: Num;
+}
+export interface StagedReceipt {
+  id: string; grn_number: string; receipt_date: string; warehouse_id: string; warehouse_name: string | null; notes: string | null;
+  lines: { id: string; dyeing_line_id: string; product_name: string | null; sku: string | null; received_kg: string; yarn_cost: string; knitting_cost: string;
+    dyeing_cost: string; extra_roll_cost: string; compacting_cost: string; total_cost: string; unit_cost: string; inventory_lot_id: string; lot_number: string | null }[];
+}
+export interface StagedTotals {
+  warehouse_yarn_kg: string; warehouse_yarn_cost: string; po_yarn_kg: string; po_yarn_cost: string; yarn_cost: string; knitting_cost: string;
+  greige_kg: string; sent_to_dyeing_kg: string; dyeing_cost: string; extra_roll_kg: string; extra_roll_cost: string; compacting_cost: string;
+  compacting_wastage_kg: string; received_kg: string; received_cost: string; yarn_knitting_not_received: string;
 }
 export interface FPYarnPlan {
   id: string; product_id: string | null; yarn_name: string; consumption_pct: string | null;
@@ -36,6 +83,16 @@ export const fabricProcessesQuery = {
   queryKey: ["master-processes", "fabric"],
   queryFn: async () => (await api.get("/master/processes", { params: { used_for: "fabric" } })).data.data as ProcessMasterItem[],
 };
+
+/** Vendors as picker options: name, with the address underneath so the right branch is chosen. */
+export const vendorAddressQuery = {
+  queryKey: ["vendors", "with-address"],
+  queryFn: async () => (await api.get("/purchase/vendors", { params: { page_size: 500, active_only: false } })).data.data as {
+    id: string; name: string; address_line1: string | null; address_line2: string | null; city: string | null; state: string | null; pincode: string | null;
+  }[],
+};
+export const vendorLine = (v: { address_line1: string | null; address_line2: string | null; city: string | null; state: string | null; pincode: string | null }) =>
+  [v.address_line1, v.address_line2, v.city, [v.state, v.pincode].filter(Boolean).join(" ")].filter(Boolean).join(", ");
 
 export const STATUS_LABEL: Record<string, string> = {
   draft: "Planned", in_process: "In process", completed: "Completed", cancelled: "Cancelled",

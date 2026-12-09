@@ -294,7 +294,7 @@ async def _scenario_make_for_lot():
                 LotMaterial.production_lot_id == lot.id, LotMaterial.product_id == s.fabric))).scalar_one()
 
             svc = FabricProductionService(db)
-            prod = await svc.create_for_lot(lot.id, lm.id, D("200"), s.company, s.user)
+            prod = await svc.create_for_lot(lot.id, lm.id, D("200"), s.company, s.user, staged=False)
             plans = sorted((p.yarn_name, p.planned_qty, p.product_id) for p in prod.yarn_plans)
             assert plans == [(f"Cotton {tag}", D("130.000"), cotton.id), (f"Poly {tag}", D("70.000"), poly.id)]
             assert prod.production_lot_id == lot.id and prod.planned_output_qty == D("200")

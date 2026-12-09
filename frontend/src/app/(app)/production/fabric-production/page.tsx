@@ -27,14 +27,14 @@ export default function FabricProductionList() {
 
   return (
     <div className="p-8 space-y-6">
-      {open && <NewProduction onClose={() => setOpen(false)} onCreated={(id) => router.push(`/production/fabric-production/${id}`)} />}
+      {open && <NewFromStyle onClose={() => setOpen(false)} onCreated={(id) => router.push(`/production/fabric-production/${id}`)} />}
       <div className="flex items-start justify-between gap-4 flex-wrap">
         <div>
           <p className="text-[11px] font-semibold uppercase tracking-widest text-muted-foreground mb-1">PRODUCTION / YARN TO FABRIC</p>
           <h1 className="text-2xl font-bold tracking-tight">Yarn to Fabric Production</h1>
           <p className="text-sm text-muted-foreground mt-1 max-w-3xl">
-            Yarn issue → knitting → dyeing → compacting / finishing → quality check → fabric stock. Only the steps a fabric needs.
-            Yarn is taken oldest batch first, and the fabric batch is costed at yarn + processing over the usable output.
+            Pick a style code → yarn (from our warehouse or straight from a PO) → knitting → dyeing per colour and dia → compacting → fabric GRN.
+            Each colour is received as its own batch, costed at its share of yarn and knitting plus its own dyeing and compacting.
           </p>
         </div>
         <Can perm="production.create">
@@ -56,17 +56,30 @@ export default function FabricProductionList() {
         ) : (
           <table className="w-full text-sm">
             <thead><tr className="border-b border-border text-left text-[11px] uppercase tracking-wide text-muted-foreground">
-              <th className="px-4 py-3">No.</th><th className="px-4 py-3">Fabric</th><th className="px-4 py-3">Steps</th><th className="px-4 py-3">Status</th>
+              <th className="px-4 py-3">No.</th><th className="px-4 py-3">Style / fabric</th><th className="px-4 py-3">Steps</th><th className="px-4 py-3">Status</th>
               <th className="px-4 py-3 text-right">Yarn used</th><th className="px-4 py-3 text-right">Fabric out</th><th className="px-4 py-3 text-right">Cost / kg</th>
             </tr></thead>
             <tbody className="divide-y divide-border">
               {data.map((p) => (
                 <tr key={p.id} className="hover:bg-muted/30 cursor-pointer" onClick={() => router.push(`/production/fabric-production/${p.id}`)}>
                   <td className="px-4 py-3 font-medium">{p.production_number}</td>
-                  <td className="px-4 py-3"><p>{p.product_name}</p><p className="font-mono text-[11px] text-muted-foreground">{p.sku ?? ""}</p></td>
+                  <td className="px-4 py-3">
+                    {p.style_code && <p className="font-mono text-xs font-semibold">{p.style_code}</p>}
+                    <p>{p.product_name}{p.stage_summary && p.stage_summary.fabrics > 1 ? ` + ${p.stage_summary.fabrics - 1} more` : ""}</p>
+                    <p className="font-mono text-[11px] text-muted-foreground">{p.sku ?? ""}</p>
+                  </td>
                   <td className="px-4 py-3 text-xs text-muted-foreground">
-                    {p.processes.filter((s) => s.status !== "skipped").map((s) => s.process_name).join(" → ") || "—"}
-                    <p>{p.processes.filter((s) => s.status === "completed").length} of {p.processes.filter((s) => s.status !== "skipped").length} done</p>
+                    {p.stage_summary ? (
+                      <>
+                        <p>{p.stage_summary.knitting} knitting entr{p.stage_summary.knitting === 1 ? "y" : "ies"} · {p.stage_summary.colours} colour line{p.stage_summary.colours === 1 ? "" : "s"}</p>
+                        <p>{p.stage_summary.received} of {p.stage_summary.colours} received</p>
+                      </>
+                    ) : (
+                      <>
+                        {p.processes.filter((s) => s.status !== "skipped").map((s) => s.process_name).join(" → ") || "—"}
+                        <p>{p.processes.filter((s) => s.status === "completed").length} of {p.processes.filter((s) => s.status !== "skipped").length} done</p>
+                      </>
+                    )}
                   </td>
                   <td className="px-4 py-3"><StatusPill status={p.status} /></td>
                   <td className="px-4 py-3 text-right tabular-nums">{fpQty(p.yarn_issued_qty)}</td>
@@ -83,7 +96,7 @@ export default function FabricProductionList() {
   );
 }
 
-function NewProduction({ onClose, onCreated }: { onClose: () => void; onCreated: (id: string) => void }) {
+function NewSingleFabric({ onClose, onCreated }: { onClose: () => void; onCreated: (id: string) => void }) {
   const warehouses = useWarehouseOptions();
   const createColour = useCreateMaster("colour");
   const [productId, setProductId] = useState("");
@@ -143,7 +156,7 @@ function NewProduction({ onClose, onCreated }: { onClose: () => void; onCreated:
   return (
     <ModalShell onClose={onClose} maxWidth="max-w-2xl">
       <div className="flex items-center justify-between px-6 py-4 border-b">
-        <h2 className="text-base font-semibold">New Fabric Production</h2>
+        <h2 className="text-base font-semibold">New Fabric Production — single fabric, older steps</h2>
         <button onClick={onClose} className="text-muted-foreground hover:text-foreground"><X className="h-4 w-4" /></button>
       </div>
       <div className="px-6 py-5 space-y-5">
@@ -197,6 +210,104 @@ function NewProduction({ onClose, onCreated }: { onClose: () => void; onCreated:
             className="text-white rounded-xl px-4 py-2 text-sm font-semibold hover:opacity-90 disabled:opacity-50" style={{ background: FP_ACCENT }}>
             {create.isPending ? "Creating…" : "Create"}
           </button>
+        </div>
+      </div>
+    </ModalShell>
+  );
+}
+
+interface StyleRequirement {
+  style_id: string; style_code: string; style_name: string; fabric_source: string | null;
+  fabrics: { style_fabric_id: string; fabric_name: string; product_id: string | null; product_code: string | null; product_name: string | null;
+    colour_name: string | null; gsm: string | null; knit_dia: string | null; finish_dia: string | null; consumption: string | null; unit: string | null;
+    yarns: { yarn_name: string; counts: string | null; consumption_pct: string | null }[] }[];
+}
+
+/** Start a production from a style code: tick the style's fabrics and type the kg to make of each. */
+function NewFromStyle({ onClose, onCreated }: { onClose: () => void; onCreated: (id: string) => void }) {
+  const warehouses = useWarehouseOptions();
+  const [single, setSingle] = useState(false);
+  const [styleId, setStyleId] = useState("");
+  const [rows, setRows] = useState<Record<string, { on: boolean; qty: string }>>({});
+  const [warehouseId, setWarehouseId] = useState("");
+  const [notes, setNotes] = useState("");
+  const [error, setError] = useState("");
+  const styles = useQuery({
+    queryKey: ["styles-list"],
+    queryFn: async () => (await api.get("/production/styles")).data.data as { id: string; code: string; name: string }[],
+  });
+  const req = useQuery({
+    queryKey: ["fabric-stages", "style-requirements", styleId],
+    queryFn: async () => (await api.get(`/production/fabric-stages/style-requirements/${styleId}`)).data.data as StyleRequirement,
+    enabled: !!styleId,
+  });
+  const fabrics = req.data?.fabrics ?? [];
+  const row = (id: string) => rows[id] ?? { on: true, qty: "" };
+  const picked = fabrics.filter((f) => row(f.style_fabric_id).on);
+  const create = useMutation({
+    mutationFn: async () => (await api.post("/production/fabric-productions/from-style", {
+      style_id: styleId, output_warehouse_id: warehouseId || null, notes: notes || null,
+      fabrics: picked.map((f) => ({ style_fabric_id: f.style_fabric_id, planned_qty: row(f.style_fabric_id).qty ? Number(row(f.style_fabric_id).qty) : null })),
+    })).data.data as FabricProduction,
+    onSuccess: (p) => onCreated(p.id),
+    onError: (e) => setError(parseApiError(e, "Could not create the production")),
+  });
+  if (single) return <NewSingleFabric onClose={onClose} onCreated={onCreated} />;
+  const missing = picked.filter((f) => !f.product_id);
+
+  return (
+    <ModalShell onClose={onClose} maxWidth="max-w-3xl">
+      <div className="flex items-center justify-between px-6 py-4 border-b">
+        <h2 className="text-base font-semibold">New Fabric Production</h2>
+        <button onClick={onClose} className="text-muted-foreground hover:text-foreground"><X className="h-4 w-4" /></button>
+      </div>
+      <div className="px-6 py-5 space-y-5">
+        <div className="text-xs font-medium">Style code *
+          <div className="mt-1"><SearchableSelect value={styleId} accent={FP_ACCENT} placeholder="Choose a style"
+            onChange={(v) => { setStyleId(v); setRows({}); }}
+            options={(styles.data ?? []).map((st) => ({ value: st.id, label: st.code, meta: st.name }))} /></div>
+        </div>
+        {styleId && req.isLoading && <p className="text-sm text-muted-foreground">Loading the style&rsquo;s fabrics…</p>}
+        {req.data && fabrics.length === 0 && <p className="text-sm text-destructive">This style has no fabric requirement. Add its fabrics in the style first.</p>}
+        {fabrics.length > 0 && (
+          <div className="border border-border rounded-xl overflow-x-auto">
+            <table className="w-full text-sm">
+              <thead><tr className="border-b border-border text-left text-[11px] uppercase tracking-wide text-muted-foreground">
+                <th className="px-3 py-2" /><th className="px-3 py-2">Fabric</th><th className="px-3 py-2">Spec</th><th className="px-3 py-2">Yarn blend</th><th className="px-3 py-2 w-32">Kg to make</th>
+              </tr></thead>
+              <tbody className="divide-y divide-border">
+                {fabrics.map((f) => {
+                  const r = row(f.style_fabric_id);
+                  const set = (patch: Partial<{ on: boolean; qty: string }>) => setRows((x) => ({ ...x, [f.style_fabric_id]: { ...r, ...patch } }));
+                  return (
+                    <tr key={f.style_fabric_id} className={r.on ? "" : "opacity-50"}>
+                      <td className="px-3 py-2"><input type="checkbox" checked={r.on} onChange={(e) => set({ on: e.target.checked })} /></td>
+                      <td className="px-3 py-2">{f.product_code && <span className="font-mono text-xs">{f.product_code} </span>}{f.product_name ?? f.fabric_name}
+                        {!f.product_id && <span className="block text-[11px] text-destructive">Not linked to the Fabric master — pick its fabric code in the style</span>}</td>
+                      <td className="px-3 py-2 text-xs text-muted-foreground">{[f.gsm && `${Number(f.gsm)} GSM`, f.knit_dia && `knit ${Number(f.knit_dia)}"`, f.finish_dia && `finish ${Number(f.finish_dia)}"`, f.colour_name].filter(Boolean).join(" · ") || "—"}</td>
+                      <td className="px-3 py-2 text-xs text-muted-foreground">{f.yarns.map((y) => `${y.yarn_name}${y.consumption_pct ? ` ${Number(y.consumption_pct)}%` : ""}`).join(" + ") || "—"}</td>
+                      <td className="px-3 py-2"><input type="number" min="0" step="0.001" disabled={!r.on} value={r.qty} onChange={(e) => set({ qty: e.target.value })} placeholder="kg" className={inputCls} /></td>
+                    </tr>
+                  );
+                })}
+              </tbody>
+            </table>
+          </div>
+        )}
+        <div className="grid grid-cols-2 gap-3">
+          <div className="text-xs font-medium">Fabric goes into<div className="mt-1"><SearchableSelect value={warehouseId} onChange={setWarehouseId} accent={FP_ACCENT} placeholder="Warehouse (can set at GRN)" options={warehouses} /></div></div>
+          <label className="block text-xs font-medium">Notes<input value={notes} onChange={(e) => setNotes(e.target.value)} placeholder="Optional" className={`${inputCls} mt-1`} /></label>
+        </div>
+        {error && <p className="text-xs text-destructive">{error}</p>}
+        <div className="flex items-center justify-between gap-2">
+          <button onClick={() => setSingle(true)} className="text-xs underline text-muted-foreground">Single fabric without a style (older steps)</button>
+          <div className="flex gap-2">
+            <button onClick={onClose} className="border rounded-xl px-4 py-2 text-sm font-medium hover:bg-muted">Cancel</button>
+            <button disabled={!styleId || picked.length === 0 || missing.length > 0 || create.isPending} onClick={() => { setError(""); create.mutate(); }}
+              className="text-white rounded-xl px-4 py-2 text-sm font-semibold hover:opacity-90 disabled:opacity-50" style={{ background: FP_ACCENT }}>
+              {create.isPending ? "Creating…" : "Create"}
+            </button>
+          </div>
         </div>
       </div>
     </ModalShell>

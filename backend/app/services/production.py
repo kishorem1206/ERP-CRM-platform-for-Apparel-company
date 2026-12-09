@@ -15,7 +15,7 @@ from app.models.production import (
     LotTrim, LotYarn, MaterialIssue, MaterialIssueItem, ProductionMistakeLog,
     ProcessMaster, ProductionAuditLog, ProductionLot, ProductionLotSize, ProductionOutput,
     ProductionStage, ProductionStageChallan, ProductionStageEntry, ProductionStageSize, SizeChart, SizeChartItem, Style, StyleAdditionalCost,
-    StyleColour, StyleFabric, StyleFabricSize, StylePackingMaterial, StylePart, StylePartColour, StylePartSize, StyleProcess,
+    StyleColour, StyleFabric, StyleFabricSize, StylePackingMaterial, StylePackingMaterialSize, StylePart, StylePartColour, StylePartSize, StyleProcess,
     StyleSize, StyleSubProcess, StyleTrim, StyleTrimSize, StyleYarn,
 )
 from app.models.sales import SalesOrder, SalesOrderItem
@@ -71,6 +71,7 @@ _LOT_FULL_LOADS = (
     selectinload(ProductionLot.additional_costs),
     selectinload(ProductionLot.trims),
     selectinload(ProductionLot.packing_materials).selectinload(LotPackingMaterial.product),
+    selectinload(ProductionLot.packing_materials).selectinload(LotPackingMaterial.size),
     selectinload(ProductionLot.lot_fabrics).selectinload(LotFabric.style_part),
     selectinload(ProductionLot.lot_fabrics).selectinload(LotFabric.colour),
     selectinload(ProductionLot.lot_fabrics).selectinload(LotFabric.yarns),
@@ -867,7 +868,7 @@ class ProductionService:
         fabric_ids: list[UUID] = []
         for fb in body.fabrics:
             sf = StyleFabric(
-                style_id=s.id, fabric_name=fb.fabric_name, lot_id=fb.lot_id,
+                style_id=s.id, fabric_name=fb.fabric_name, product_id=fb.product_id, lot_id=fb.lot_id,
                 style_part_id=fb.style_part_id, colour_id=fb.colour_id, source_type=fb.source_type,
                 knit_dia=fb.knit_dia, finish_dia=fb.finish_dia,
                 consumption=fb.consumption, unit=fb.unit, excess_pct=fb.excess_pct,
@@ -914,11 +915,15 @@ class ProductionService:
                 self.db.add(StyleTrimSize(style_trim_id=t.id, size_id=tsz.size_id, quantity=tsz.quantity))
 
         for pm in body.packing_materials:
-            self.db.add(StylePackingMaterial(
+            spm = StylePackingMaterial(
                 style_id=s.id, material_name=pm.material_name, product_id=pm.product_id, quantity=pm.quantity,
-                unit=pm.unit, excess_pct=pm.excess_pct,
+                unit=pm.unit, excess_pct=pm.excess_pct, category=pm.category,
                 consumption_stage=pm.consumption_stage, notes=pm.notes, created_at=now,
-            ))
+            )
+            if pm.category == "Sizable":
+                spm.size_materials = [StylePackingMaterialSize(size_id=x.size_id, material_name=x.material_name.strip(),
+                                                               product_id=x.product_id) for x in pm.size_materials]
+            self.db.add(spm)
 
         for ac in body.additional_costs:
             self.db.add(StyleAdditionalCost(
@@ -963,7 +968,7 @@ class ProductionService:
                 "colour_id": x.colour_id, "counts": x.counts, "consumption_pct": x.consumption_pct,
                 "quantity": x.quantity, "unit": x.unit, "notes": x.notes,
             } for x in source.yarns],
-            fabrics=[{"fabric_name": x.fabric_name, "lot_id": x.lot_id, "consumption": x.consumption,
+            fabrics=[{"fabric_name": x.fabric_name, "product_id": x.product_id, "lot_id": x.lot_id, "consumption": x.consumption,
                        "style_part_id": x.style_part_id, "colour_id": x.colour_id, "source_type": x.source_type,
                        "knit_dia": x.knit_dia, "finish_dia": x.finish_dia,
                        "unit": x.unit, "excess_pct": x.excess_pct, "gsm": x.gsm,
@@ -985,6 +990,9 @@ class ProductionService:
                     for x in source.trims],
             packing_materials=[{"material_name": x.material_name, "product_id": x.product_id, "quantity": x.quantity, "unit": x.unit,
                                   "excess_pct": x.excess_pct, "consumption_stage": x.consumption_stage,
+                                  "category": x.category,
+                                  "size_materials": [{"size_id": m.size_id, "material_name": m.material_name, "product_id": m.product_id}
+                                                     for m in x.size_materials],
                                   "notes": x.notes} for x in source.packing_materials],
             additional_costs=[{"cost_type": x.cost_type, "description": x.description, "amount": x.amount,
                                  "basis": x.basis, "tds_pct": x.tds_pct, "party_vendor_id": x.party_vendor_id, "notes": x.notes}
@@ -1059,7 +1067,7 @@ class ProductionService:
         fabric_ids: list[UUID] = []
         for fb in body.fabrics:
             sf = StyleFabric(
-                style_id=style_id, fabric_name=fb.fabric_name, lot_id=fb.lot_id,
+                style_id=style_id, fabric_name=fb.fabric_name, product_id=fb.product_id, lot_id=fb.lot_id,
                 style_part_id=fb.style_part_id, colour_id=fb.colour_id, source_type=fb.source_type,
                 knit_dia=fb.knit_dia, finish_dia=fb.finish_dia,
                 consumption=fb.consumption, unit=fb.unit, excess_pct=fb.excess_pct,
@@ -1106,11 +1114,15 @@ class ProductionService:
                 self.db.add(StyleTrimSize(style_trim_id=t.id, size_id=tsz.size_id, quantity=tsz.quantity))
 
         for pm in body.packing_materials:
-            self.db.add(StylePackingMaterial(
+            spm = StylePackingMaterial(
                 style_id=style_id, material_name=pm.material_name, product_id=pm.product_id, quantity=pm.quantity,
-                unit=pm.unit, excess_pct=pm.excess_pct,
+                unit=pm.unit, excess_pct=pm.excess_pct, category=pm.category,
                 consumption_stage=pm.consumption_stage, notes=pm.notes, created_at=now,
-            ))
+            )
+            if pm.category == "Sizable":
+                spm.size_materials = [StylePackingMaterialSize(size_id=x.size_id, material_name=x.material_name.strip(),
+                                                               product_id=x.product_id) for x in pm.size_materials]
+            self.db.add(spm)
 
         for ac in body.additional_costs:
             self.db.add(StyleAdditionalCost(
@@ -1754,6 +1766,19 @@ class ProductionService:
 
         for pm in style.packing_materials:
             if pm.id in skip:
+                continue
+            if pm.category == "Sizable" and pm.size_materials:
+                # A different material for each size, at the same quantity per piece.
+                excess_mult = 1 + float(pm.excess_pct) / 100 if pm.excess_pct is not None else 1
+                for sm in pm.size_materials:
+                    pieces = resolved_size_qty.get(sm.size_id, 0)
+                    self.db.add(LotPackingMaterial(
+                        production_lot_id=lot_id, style_packing_material_id=pm.id, size_id=sm.size_id,
+                        material_name=sm.material_name, product_id=sm.product_id, unit=pm.unit,
+                        consumption_stage=pm.consumption_stage,
+                        planned_qty=Decimal(str(float(pm.quantity) * pieces * excess_mult)) if pm.quantity is not None else None,
+                        created_at=now,
+                    ))
                 continue
             planned_qty = None
             if pm.quantity is not None:

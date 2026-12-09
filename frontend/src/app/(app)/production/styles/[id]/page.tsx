@@ -35,7 +35,7 @@ interface TrimOut {
   unit: string | null; category: string | null; excess_pct: string | null; notes: string | null;
   style_part_name: string | null; colour_name: string | null; size_breakdown: SizeQty[];
 }
-interface PackingOut { id: string; material_name: string; quantity: string | null; unit: string | null; excess_pct: string | null; consumption_stage: string | null; notes: string | null }
+interface PackingOut { id: string; material_name: string; quantity: string | null; unit: string | null; excess_pct: string | null; consumption_stage: string | null; notes: string | null; category?: string | null; size_materials?: { size_id: string; material_name: string }[] }
 interface AdditionalCostOut {
   id: string; cost_type: string; description: string; amount: string | null;
   basis: string | null; tds_pct: string | number | null; party_vendor_id: string | null; notes: string | null;
@@ -497,6 +497,11 @@ export default function StyleDetailPage() {
                   {p.consumption_stage && <span className="text-[11px] px-2 py-0.5 rounded bg-muted">{p.consumption_stage}</span>}
                   <span>{p.quantity ? `${Number(p.quantity)} ${p.unit ?? ""}` : "—"}{num(p.excess_pct) ? ` · +${num(p.excess_pct)}%` : ""}</span>
                 </div>
+                {p.category === "Sizable" && (p.size_materials ?? []).length > 0 && (
+                  <p className="basis-full text-xs mt-1">
+                    {(p.size_materials ?? []).map((m) => `${(sizes.data ?? []).find((z) => z.id === m.size_id)?.name ?? "Size"}: ${m.material_name}`).join(" · ")}
+                  </p>
+                )}
                 {p.notes && <p className="basis-full text-xs text-muted-foreground mt-1">{p.notes}</p>}
               </div>
             ))}

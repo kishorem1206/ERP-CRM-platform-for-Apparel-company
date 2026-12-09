@@ -28,7 +28,7 @@ function newId() {
 // ── Row shapes ──────────────────────────────────────────────────────────────
 interface YarnRow { key: string; yarn_name: string; lot_id: string; fabricKey: string; colour_id: string; counts: string; consumption_pct: string; quantity: string; unit: string; notes: string }
 interface FabricRow {
-  key: string; fabric_name: string; lot_id: string; style_part_id: string; colour_id: string; source_type: string;
+  key: string; fabric_name: string; product_id: string; lot_id: string; style_part_id: string; colour_id: string; source_type: string;
   knit_dia: string; finish_dia: string; consumption: string; unit: string; excess_pct: string; gsm: string;
   dyeing_rate: string; printing_rate: string; notes: string; size_breakdown: Record<string, string>;
 }
@@ -41,7 +41,11 @@ interface ProcessRow {
 }
 interface TrimRow { key: string; process_key: string; trim_name: string; trim_type: string; lot_id: string; style_part_id: string; colour_id: string; quantity: string; unit: string; category: string; excess_pct: string; notes: string; size_breakdown: Record<string, string>; same_qty?: boolean; same_value?: string }
 interface PartColourRow { key: string; style_part_id: string; colour_id: string; sizeQty: Record<string, string> }
-interface PackingRow { key: string; material_name: string; product_id: string; quantity: string; unit: string; excess_pct: string; consumption_stage: string; notes: string }
+interface PackingRow {
+  key: string; material_name: string; product_id: string; quantity: string; unit: string; excess_pct: string; consumption_stage: string; notes: string;
+  /** Sizable: a different material for each size (e.g. a cover per size); Non-Sizable: one material for all sizes. */
+  category: string; size_materials: Record<string, string>;
+}
 interface AdditionalCostRow { key: string; cost_type: "additional" | "agent_commission"; description: string; amount: string; basis: string; tds_pct: string; party_vendor_id: string; notes: string }
 const GENDER_OPTIONS = ["Men's", "Women's", "Kids", "Newborn Baby"];
 
@@ -237,7 +241,7 @@ export function StyleForm({ styleId }: { styleId?: string }) {
   });
   const fabricProducts = useQuery({
     queryKey: ["products", "fabric", "ref"],
-    queryFn: async () => (await api.get("/products", { params: { product_type: "fabric", page_size: 200 } })).data.data as { id: string; name: string }[],
+    queryFn: async () => (await api.get("/products", { params: { product_type: "fabric", page_size: 200 } })).data.data as { id: string; name: string; code: string; gsm: string | null }[],
   });
   const trimLots = useQuery({
     queryKey: ["material-lots", "trim", "ref"],
@@ -294,7 +298,7 @@ export function StyleForm({ styleId }: { styleId?: string }) {
       counts: string | null; consumption_pct: number | null; quantity: number | null; unit: string | null; notes: string | null;
     }[];
     fabrics: {
-      id: string; fabric_name: string; lot_id: string | null; style_part_id: string | null; colour_id: string | null; source_type: string | null;
+      id: string; fabric_name: string; product_id: string | null; lot_id: string | null; style_part_id: string | null; colour_id: string | null; source_type: string | null;
       knit_dia: number | null; finish_dia: number | null; consumption: number | null; unit: string | null; excess_pct: number | null;
       gsm: number | null; dyeing_rate: number | null; printing_rate: number | null; notes: string | null;
       size_breakdown: { size_id: string; quantity: number }[];
@@ -306,7 +310,8 @@ export function StyleForm({ styleId }: { styleId?: string }) {
       sub_processes: { seq: number; name: string; min_rate: number | null; max_rate: number | null; planned_rate: number | null }[];
     }[];
     trims: { process_seq: number | null; trim_name: string; trim_type: string | null; lot_id: string | null; style_part_id: string | null; colour_id: string | null; quantity: number | null; unit: string | null; category: string | null; excess_pct: number | null; notes: string | null; size_breakdown: { size_id: string; quantity: number }[] }[];
-    packing_materials: { material_name: string; product_id: string | null; quantity: number | null; unit: string | null; excess_pct: number | null; consumption_stage: string | null; notes: string | null }[];
+    packing_materials: { material_name: string; product_id: string | null; quantity: number | null; unit: string | null; excess_pct: number | null; consumption_stage: string | null; notes: string | null;
+      category: string | null; size_materials: { size_id: string; material_name: string; product_id: string | null }[] }[];
     additional_costs: { cost_type: string; description: string; amount: number | null; basis: string | null; tds_pct: number | null; party_vendor_id: string | null; notes: string | null }[];
   }
   const styleQuery = useQuery({
@@ -342,7 +347,7 @@ export function StyleForm({ styleId }: { styleId?: string }) {
     })));
     const fabricKeyById = new Map(d.fabrics.map((f) => [f.id, newId()]));
     setFabrics(d.fabrics.map((f) => ({
-      key: fabricKeyById.get(f.id)!, fabric_name: f.fabric_name, lot_id: f.lot_id ?? "",
+      key: fabricKeyById.get(f.id)!, fabric_name: f.fabric_name, product_id: f.product_id ?? "", lot_id: f.lot_id ?? "",
       style_part_id: f.style_part_id ?? "", colour_id: f.colour_id ?? "", source_type: f.source_type ?? "",
       knit_dia: f.knit_dia != null ? String(f.knit_dia) : "", finish_dia: f.finish_dia != null ? String(f.finish_dia) : "",
       consumption: f.consumption != null ? String(f.consumption) : "", unit: f.unit ?? "",
@@ -390,6 +395,8 @@ export function StyleForm({ styleId }: { styleId?: string }) {
       key: newId(), material_name: p.material_name, product_id: p.product_id ?? "",
       quantity: p.quantity != null ? String(p.quantity) : "", unit: p.unit ?? "",
       excess_pct: p.excess_pct != null ? String(p.excess_pct) : "", consumption_stage: p.consumption_stage ?? "", notes: p.notes ?? "",
+      category: p.category ?? "Non-Sizable",
+      size_materials: Object.fromEntries((p.size_materials ?? []).filter((m) => m.product_id).map((m) => [m.size_id, m.product_id as string])),
     })));
     setAdditionalCosts(d.additional_costs.map((a) => ({
       key: newId(), cost_type: a.cost_type === "agent_commission" ? "agent_commission" : "additional",
@@ -592,7 +599,7 @@ export function StyleForm({ styleId }: { styleId?: string }) {
   // ── Fabric rows ──────────────────────────────────────────────────────────
   function addFabric() {
     setFabrics((r) => [...r, {
-      key: newId(), fabric_name: "", lot_id: "", style_part_id: "", colour_id: "", source_type: "",
+      key: newId(), fabric_name: "", product_id: "", lot_id: "", style_part_id: "", colour_id: "", source_type: "",
       knit_dia: "", finish_dia: "", consumption: "", unit: "kg", excess_pct: "", gsm: "",
       dyeing_rate: "", printing_rate: "", notes: "", size_breakdown: {},
     }]);
@@ -605,9 +612,23 @@ export function StyleForm({ styleId }: { styleId?: string }) {
   }
   // Choosing a fabric drops any lot from the previous fabric; a fabric with a
   // single linked lot has nothing to choose, so that lot is picked for you.
-  function selectFabric(key: string, fabricName: string) {
+  // The fabric is chosen by its code in the Fabric master (not a batch / SKU);
+  // a row saved before that keeps its name until a code is picked.
+  function selectFabric(key: string, value: string) {
+    const product = (fabricProducts.data ?? []).find((p) => p.id === value);
+    const fabricName = product ? product.name : value;
     const linked = linkedFabricLots(fabricName);
-    updateFabric(key, { fabric_name: fabricName, lot_id: linked.length === 1 ? linked[0].id : "" });
+    setFabrics((r) => r.map((row) => (row.key === key ? {
+      ...row, product_id: product?.id ?? "", fabric_name: fabricName,
+      lot_id: linked.length === 1 ? linked[0].id : "",
+      gsm: row.gsm || (product?.gsm != null ? String(Number(product.gsm)) : ""),
+    } : row)));
+  }
+  /** The fabric picker's value: the product, else a matching name, else the bare saved name. */
+  function fabricPick(f: FabricRow) {
+    if (f.product_id) return f.product_id;
+    const byName = (fabricProducts.data ?? []).filter((p) => p.name === f.fabric_name);
+    return byName.length === 1 ? byName[0].id : f.fabric_name;
   }
   function fabricLotOptions(f: FabricRow) {
     if (!f.fabric_name) return [];
@@ -794,7 +815,7 @@ export function StyleForm({ styleId }: { styleId?: string }) {
 
   // ── Packing material rows ──────────────────────────────────────────────────
   function addPacking() {
-    setPackingMaterials((r) => [...r, { key: newId(), material_name: "", product_id: "", quantity: "", unit: "Nos", excess_pct: "", consumption_stage: "", notes: "" }]);
+    setPackingMaterials((r) => [...r, { key: newId(), material_name: "", product_id: "", quantity: "", unit: "Nos", excess_pct: "", consumption_stage: "", notes: "", category: "Non-Sizable", size_materials: {} }]);
   }
   function updatePacking(key: string, patch: Partial<PackingRow>) {
     setPackingMaterials((r) => r.map((row) => (row.key === key ? { ...row, ...patch } : row)));
@@ -868,6 +889,7 @@ export function StyleForm({ styleId }: { styleId?: string }) {
         })),
         fabrics: fabrics.filter((f) => f.fabric_name.trim()).map((f) => ({
           fabric_name: f.fabric_name.trim(),
+          product_id: f.product_id || undefined,
           lot_id: f.lot_id || undefined,
           style_part_id: f.style_part_id || undefined,
           colour_id: f.colour_id || undefined,
@@ -932,6 +954,14 @@ export function StyleForm({ styleId }: { styleId?: string }) {
           excess_pct: p.excess_pct ? Number(p.excess_pct) : undefined,
           consumption_stage: p.consumption_stage || undefined,
           notes: p.notes || undefined,
+          category: p.category || undefined,
+          size_materials: p.category === "Sizable"
+            ? sizeIds.map((size_id) => {
+              const pid = p.size_materials[size_id] || p.product_id;
+              const prod = (packingProducts.data ?? []).find((pp) => pp.id === pid);
+              return pid ? { size_id, product_id: pid, material_name: prod?.name ?? p.material_name.trim() } : null;
+            }).filter((m): m is { size_id: string; product_id: string; material_name: string } => m !== null)
+            : [],
         })),
         additional_costs: additionalCosts.filter((a) => a.description.trim()).map((a) => ({
           cost_type: a.cost_type,
@@ -1511,21 +1541,23 @@ export function StyleForm({ styleId }: { styleId?: string }) {
           <div className="space-y-3">
             {fabrics.map((f) => {
               const lotOptions = fabricLotOptions(f);
+              // Fabric made from yarn is picked by code only; a lot is for purchased fabric (or one already saved).
+              const showLot = (f.source_type || fabricSource) === "purchased" || !!f.lot_id;
               return (
               <div key={f.key} className="p-3 rounded-xl border border-border bg-background space-y-2">
                 <div className="flex items-start gap-2">
                   <div className="flex-1 min-w-0">
                     <SearchableSelect
-                      value={f.fabric_name}
+                      value={fabricPick(f)}
                       onChange={(v) => selectFabric(f.key, v)}
-                      placeholder="Search and choose a fabric"
+                      placeholder="Search a fabric code"
                       accent={INDIGO}
                       disabled={fabricLots.isLoading}
                       options={[
-                        ...(f.fabric_name && !(fabricProducts.data ?? []).some((p) => p.name === f.fabric_name)
-                          ? [{ value: f.fabric_name, label: f.fabric_name }]
+                        ...(f.fabric_name && fabricPick(f) === f.fabric_name
+                          ? [{ value: f.fabric_name, label: f.fabric_name, meta: "not linked to a fabric code" }]
                           : []),
-                        ...(fabricProducts.data ?? []).map((p) => ({ value: p.name, label: p.name })),
+                        ...(fabricProducts.data ?? []).map((p) => ({ value: p.id, label: `${p.code} — ${p.name}` })),
                       ]}
                     />
                   </div>
@@ -1568,7 +1600,8 @@ export function StyleForm({ styleId }: { styleId?: string }) {
                     ]}
                   />
                 </div>
-                <div className="grid grid-cols-5 gap-2">
+                <div className={`grid gap-2 ${showLot ? "grid-cols-5" : "grid-cols-4"}`}>
+                  {showLot && (
                   <SearchableSelect
                     value={f.lot_id}
                     onChange={(v) => updateFabric(f.key, { lot_id: v })}
@@ -1577,6 +1610,7 @@ export function StyleForm({ styleId }: { styleId?: string }) {
                     disabled={lotOptions.length === 0}
                     options={lotOptions.length ? [{ value: "", label: "— No lot —" }, ...lotOptions] : []}
                   />
+                  )}
                   <Input type="number" step="0.0001" value={f.consumption} onChange={(e) => updateFabric(f.key, { consumption: e.target.value })} placeholder="Consumption" />
                   <SearchableSelect
                     value={f.unit}
@@ -1767,8 +1801,28 @@ export function StyleForm({ styleId }: { styleId?: string }) {
                       options={(packingProducts.data ?? []).map((pp) => ({ value: pp.id, label: pp.name, meta: pp.code }))}
                     />
                   </div>
+                  <SegControl options={TRIM_CATEGORIES} value={p.category} onChange={(v) => updatePacking(p.key, { category: v })} />
                   <RemoveRowButton onClick={() => removePacking(p.key)} />
                 </div>
+                {p.category === "Sizable" && (
+                  sizeIds.length === 0 ? (
+                    <p className="text-xs text-muted-foreground">Choose the style&rsquo;s sizes first, then pick the material for each size.</p>
+                  ) : (
+                    <div className="grid grid-cols-2 md:grid-cols-4 gap-2">
+                      {sizeIds.map((sId) => (
+                        <div key={sId} className="text-xs font-medium">{sizeById.get(sId) ?? "Size"}
+                          <div className="mt-1"><SearchableSelect
+                            value={p.size_materials[sId] ?? p.product_id}
+                            onChange={(v) => updatePacking(p.key, { size_materials: { ...p.size_materials, [sId]: v } })}
+                            placeholder="Material for this size"
+                            accent={INDIGO}
+                            options={(packingProducts.data ?? []).map((pp) => ({ value: pp.id, label: pp.name, meta: pp.code }))}
+                          /></div>
+                        </div>
+                      ))}
+                    </div>
+                  )
+                )}
                 <div className="grid grid-cols-4 gap-2">
                   <Input type="number" step="0.0001" value={p.quantity} onChange={(e) => updatePacking(p.key, { quantity: e.target.value })} placeholder="Per Piece Qty" />
                   {unitOptionsInput(p.unit, (v) => updatePacking(p.key, { unit: v }), "Unit")}

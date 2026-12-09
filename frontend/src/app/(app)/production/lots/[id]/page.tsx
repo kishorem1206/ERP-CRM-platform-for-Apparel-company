@@ -112,7 +112,7 @@ interface LotTrim {
 }
 interface LotPackingMaterial {
   id: string; material_name: string; product_name: string | null; consumption_stage: string | null; unit: string | null;
-  planned_qty: number | null; actual_qty: number | null; notes: string | null;
+  planned_qty: number | null; actual_qty: number | null; notes: string | null; size_id?: string | null; size_name?: string | null;
 }
 interface FabricProcessing {
   id: string; process_type: string; vendor_id: string | null;
@@ -4047,6 +4047,7 @@ export default function LotDetailPage() {
                 <div className="flex items-center gap-2">
                   {p.consumption_stage && <span className="text-[11px] px-2 py-0.5 rounded bg-muted">{p.consumption_stage}</span>}
                   <span className="font-medium">{p.product_name ?? p.material_name}</span>
+                  {p.size_name && <span className="text-[11px] px-2 py-0.5 rounded border border-border">Size {p.size_name}</span>}
                 </div>
                 <div className="flex items-center gap-3">
                   <span className="text-muted-foreground text-xs">

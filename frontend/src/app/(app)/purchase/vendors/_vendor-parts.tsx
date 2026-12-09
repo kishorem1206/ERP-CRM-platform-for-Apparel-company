@@ -159,3 +159,34 @@ export function BanksEditor({ rows, onChange }: { rows: BankRow[]; onChange: (ro
     </div>
   );
 }
+
+/** The vendor's address in separate fields; it is shown wherever the vendor
+ *  is picked for knitting, dyeing or compacting. */
+export interface AddressForm { address_line1: string; address_line2: string; city: string; state: string; pincode: string }
+export const emptyAddress = (): AddressForm => ({ address_line1: "", address_line2: "", city: "", state: "", pincode: "" });
+export const addressFrom = (v: Partial<Record<keyof AddressForm, string | null>>): AddressForm => ({
+  address_line1: v.address_line1 ?? "", address_line2: v.address_line2 ?? "", city: v.city ?? "",
+  state: v.state ?? "", pincode: v.pincode ?? "",
+});
+export const addressPayload = (a: AddressForm) => ({
+  address_line1: a.address_line1.trim() || null, address_line2: a.address_line2.trim() || null,
+  city: a.city.trim() || null, state: a.state.trim() || null, pincode: a.pincode.trim() || null,
+});
+export const formatAddress = (v: Partial<Record<keyof AddressForm, string | null>>) =>
+  [v.address_line1, v.address_line2, v.city, [v.state, v.pincode].filter(Boolean).join(" ")].filter(Boolean).join(", ");
+
+export function AddressFields({ value, onChange }: { value: AddressForm; onChange: (a: AddressForm) => void }) {
+  const set = (k: keyof AddressForm) => (e: React.ChangeEvent<HTMLInputElement>) => onChange({ ...value, [k]: e.target.value });
+  return (
+    <div className="space-y-2">
+      <p className="text-xs font-semibold text-muted-foreground">Address</p>
+      <input value={value.address_line1} onChange={set("address_line1")} placeholder="Address line 1" className={inputCls} />
+      <input value={value.address_line2} onChange={set("address_line2")} placeholder="Address line 2" className={inputCls} />
+      <div className="grid grid-cols-3 gap-2">
+        <input value={value.city} onChange={set("city")} placeholder="City" className={inputCls} />
+        <input value={value.state} onChange={set("state")} placeholder="State" className={inputCls} />
+        <input value={value.pincode} onChange={set("pincode")} placeholder="PIN code" maxLength={10} className={inputCls} />
+      </div>
+    </div>
+  );
+}

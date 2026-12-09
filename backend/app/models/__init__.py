@@ -8,6 +8,8 @@ from app.models.inventory import (
     InventoryLot, InventoryTransaction,
     MaterialCompositionItem, FabricVariant, TrimVariant, FabricRun, FabricDyeing, FabricDyeingLine,
     FabricProduction, FabricProductionInput, FabricProductionProcess, FabricProductionYarnPlan, LotMaterialAllocation,
+    FabricProductionFabric, FabricProductionPoYarn, FabricProductionKnitting, FabricProductionDyeingLine,
+    FabricProductionExtraRoll, FabricProductionCompacting, FabricProductionReceipt, FabricProductionReceiptLine,
 )
 from app.models.purchase import (
     Vendor, VendorContact, VendorBankDetail,
@@ -22,7 +24,7 @@ from app.models.sales import (
 )
 from app.models.production import (
     Style, StyleImage, SizeChart, SizeChartItem, StyleSize, StyleColour, StyleYarn, StyleFabric,
-    ProcessMaster, StyleProcess, StyleSubProcess, StyleTrim, StyleTrimSize, StylePackingMaterial,
+    ProcessMaster, StyleProcess, StyleSubProcess, StyleTrim, StyleTrimSize, StylePackingMaterial, StylePackingMaterialSize,
     StyleAdditionalCost,
     ProductionLot, ProductionLotSize,
     ProductionStage, ProductionStageEntry, ProductionStageChallan,
@@ -62,7 +64,7 @@ __all__ = [
     "SalesOrder", "SalesOrderItem",
     "Delivery", "DeliveryItem", "Invoice",
     "Style", "SizeChart", "SizeChartItem", "StyleSize", "StyleColour", "StyleYarn", "StyleFabric",
-    "ProcessMaster", "StyleProcess", "StyleSubProcess", "StyleTrim", "StyleTrimSize", "StylePackingMaterial",
+    "ProcessMaster", "StyleProcess", "StyleSubProcess", "StyleTrim", "StyleTrimSize", "StylePackingMaterial", "StylePackingMaterialSize",
     "StyleAdditionalCost",
     "ProductionLot", "ProductionLotSize",
     "ProductionStage", "ProductionStageEntry", "ProductionStageChallan",

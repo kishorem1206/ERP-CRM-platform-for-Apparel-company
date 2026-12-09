@@ -11,8 +11,8 @@ import { Can } from "@/lib/permissions";
 import { parseApiError } from "@/lib/api-error";
 import { SuppliesPicker } from "../_supplies-picker";
 import {
-  BanksEditor, ContactsEditor, VendorTypeSelect, bankRowsFrom, banksPayload, contactRowsFrom,
-  contactsAndBanksError, contactsPayload, type VendorBankApi, type VendorContactApi,
+  AddressFields, BanksEditor, ContactsEditor, VendorTypeSelect, addressFrom, addressPayload, bankRowsFrom, banksPayload,
+  contactRowsFrom, contactsAndBanksError, contactsPayload, formatAddress, type VendorBankApi, type VendorContactApi,
 } from "../_vendor-parts";
 import { useVendorTypeLabel } from "@/lib/vendor-types";
 
@@ -27,6 +27,11 @@ interface VendorDetail {
   payment_terms: number;
   is_active: boolean;
   supplies_product_types: string[] | null;
+  address_line1: string | null;
+  address_line2: string | null;
+  city: string | null;
+  state: string | null;
+  pincode: string | null;
   contacts: VendorContactApi[];
   bank_details: VendorBankApi[];
 }
@@ -44,6 +49,7 @@ function EditVendorModal({ id, vendor, onClose }: { id: string; vendor: VendorDe
   });
   const [contacts, setContacts] = useState(() => contactRowsFrom(vendor.contacts));
   const [banks, setBanks] = useState(() => bankRowsFrom(vendor.bank_details));
+  const [address, setAddress] = useState(() => addressFrom(vendor));
   const [error, setError] = useState("");
 
   const mut = useMutation({
@@ -56,6 +62,7 @@ function EditVendorModal({ id, vendor, onClose }: { id: string; vendor: VendorDe
         payment_terms: parseInt(form.payment_terms) || 30,
         is_active: form.is_active,
         supplies_product_types: form.supplies.length ? form.supplies : null,
+        ...addressPayload(address),
         contacts: contactsPayload(contacts),
         bank_details: banksPayload(banks),
       }),
@@ -135,6 +142,7 @@ function EditVendorModal({ id, vendor, onClose }: { id: string; vendor: VendorDe
                 className="mt-1 w-full rounded border border-input bg-background px-3 py-1.5 text-sm focus:outline-none focus:ring-2 focus:ring-ring" />
             </div>
             <SuppliesPicker value={form.supplies} onChange={(v) => setForm((f) => ({ ...f, supplies: v }))} />
+            <div className="border-t border-border pt-3"><AddressFields value={address} onChange={setAddress} /></div>
             <div className="border-t border-border pt-3"><ContactsEditor rows={contacts} onChange={setContacts} /></div>
             <div className="border-t border-border pt-3"><BanksEditor rows={banks} onChange={setBanks} /></div>
             {error && <p className="text-xs text-destructive">{error}</p>}
@@ -207,6 +215,11 @@ export default function VendorDetailPage() {
                 <p className="mt-1 truncate font-semibold">{(v as string) || "—"}</p>
               </div>
             ))}
+          </div>
+
+          <div className={card}>
+            <p className={label}>Address</p>
+            <p className="mt-1 text-sm">{formatAddress(data) || "—"}</p>
           </div>
 
           <div className="grid gap-4 lg:grid-cols-2">

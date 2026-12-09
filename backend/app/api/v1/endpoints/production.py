@@ -134,6 +134,7 @@ def _packing_materials_out(rows) -> list[LotPackingMaterialOut]:
     for p in rows:
         o = LotPackingMaterialOut.model_validate(p)
         o.product_name = p.product.name if p.product else None
+        o.size_name = p.size.name if p.size else None
         out.append(o)
     return out
 

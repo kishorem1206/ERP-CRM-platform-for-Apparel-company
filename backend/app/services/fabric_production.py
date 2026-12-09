@@ -191,7 +191,7 @@ class FabricProductionService:
         )
 
     async def create_for_lot(self, lot_id: UUID, lot_material_id: UUID, quantity: Decimal | None,
-                             company_id: UUID, user_id: UUID) -> FabricProduction:
+                             company_id: UUID, user_id: UUID, *, staged: bool = True) -> FabricProduction:
         """Starts making a garment lot's fabric from yarn: the fabric and the
         quantity still needed, with the style's yarn blend for that fabric
         turned into planned yarn (blend % x kg wanted)."""
@@ -205,6 +205,10 @@ class FabricProductionService:
             raise BusinessRulesError("NOT_FOUND", "That fabric isn't on this lot")
         product = await self._fabric(material.product_id, company_id)
         qty = Decimal(quantity) if quantity else (material.planned_qty or None)
+        if staged:
+            # Knitting -> dyeing per colour & dia -> compacting -> fabric GRN.
+            from app.services.fabric_stages import FabricStageService
+            return await FabricStageService(self.db).create_staged_for_lot(lot, product, qty, company_id, user_id)
 
         plan: list[tuple[UUID | None, str, Decimal | None]] = []
         if lot.style_id:
@@ -372,6 +376,8 @@ class FabricProductionService:
     async def complete(self, production_id: UUID, body, company_id: UUID, user_id: UUID) -> FabricProduction:
         prod = await self.get(production_id, company_id, lock=True)
         self._open(prod)
+        if prod.workflow == "staged":
+            raise BusinessRulesError("STAGED", "Receive this fabric colour by colour through the fabric GRN")
         if self.yarn_net_qty(prod) <= 0:
             raise BusinessRulesError("NO_YARN", "Issue the yarn before completing the fabric")
         output = Decimal(body.output_qty).quantize(Q3)
