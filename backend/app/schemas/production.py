@@ -1097,6 +1097,16 @@ class FabricProcessingOut(BaseModel):
 
 # ── LOT Cost Summary ──────────────────────────────────────────────────────────
 
+class LotCostDetailOut(BaseModel):
+    """One material behind a cost row (e.g. each trim issued to the lot)."""
+    name: str
+    sku: str | None = None
+    quantity: Decimal
+    unit: str | None = None
+    unit_cost: Decimal | None = None
+    amount: Decimal
+
+
 class LotCostComponentOut(BaseModel):
     name: str
     planned_amount: Decimal | None = None
@@ -1104,6 +1114,7 @@ class LotCostComponentOut(BaseModel):
     variance_amount: Decimal | None = None
     variance_pct: Decimal | None = None
     note: str | None = None
+    details: list[LotCostDetailOut] = []
 
 
 class BomLineOut(BaseModel):

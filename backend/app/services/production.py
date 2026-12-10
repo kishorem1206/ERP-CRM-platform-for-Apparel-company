@@ -23,7 +23,7 @@ from app.schemas.inventory import IssueParams, ReceiveParams
 from app.schemas.production import (
     FabricProcessingComplete, FabricProcessingCreate, FabricProcessingUpdate,
     InternalWorkerCreate,
-    LotAdditionalCostCreate, LotAdditionalCostUpdate, LotCostComponentOut, LotCostSummaryOut,
+    LotAdditionalCostCreate, LotAdditionalCostUpdate, LotCostComponentOut, LotCostDetailOut, LotCostSummaryOut,
     LotFabricActualUpdate, LotYarnActualUpdate,
     LotMaterialCreate, LotMaterialUpdate,
     LotPackingActualUpdate, LotTrimActualUpdate,
@@ -77,7 +77,9 @@ _LOT_FULL_LOADS = (
     selectinload(ProductionLot.lot_fabrics).selectinload(LotFabric.yarns),
     selectinload(ProductionLot.lot_yarns).selectinload(LotYarn.colour),
     selectinload(ProductionLot.fabric_processing),
-    selectinload(ProductionLot.material_issues).selectinload(MaterialIssue.items),
+    selectinload(ProductionLot.material_issues).selectinload(MaterialIssue.items).selectinload(MaterialIssueItem.product),
+    selectinload(ProductionLot.material_issues).selectinload(MaterialIssue.items).selectinload(MaterialIssueItem.variant),
+    selectinload(ProductionLot.material_issues).selectinload(MaterialIssue.items).selectinload(MaterialIssueItem.unit),
     selectinload(ProductionLot.outputs),
 )
 
@@ -200,6 +202,54 @@ def _cost_component(
     )
 
 
+# Material issued to a lot, split by what it is; anything else issued shows as
+# "Other Materials". Fabric and Trims always show; the rest only when used.
+_MATERIAL_GROUPS = (
+    ("Fabric Cost", ("fabric",)),
+    ("Yarn Cost", ("yarn",)),
+    ("Trims Cost", ("trim",)),
+    ("Packing Material Cost", ("packing",)),
+)
+
+
+def _material_components(lot: ProductionLot) -> list[LotCostComponentOut]:
+    """Fabric, Trims, Packing (and Other) cost rows from the lot's material
+    issues, each listing the materials behind it. Needs the issue items'
+    product, variant and unit loaded (see _LOT_FULL_LOADS)."""
+    groups: dict[str, dict[tuple, dict]] = {}
+    for mis in lot.material_issues:
+        for item in mis.items:
+            ptype = item.product.product_type if item.product else None
+            group = next((g for g, types in _MATERIAL_GROUPS if ptype in types), "Other Materials")
+            key = (item.product_id, item.variant_id, item.unit_id)
+            row = groups.setdefault(group, {}).setdefault(key, {
+                "name": item.product.name if item.product else "Material",
+                "sku": item.variant.sku if item.variant else None,
+                "unit": item.unit.abbreviation if item.unit else None,
+                "quantity": Decimal("0"), "amount": Decimal("0"),
+            })
+            row["quantity"] += item.issued_qty or Decimal("0")
+            row["amount"] += item.total_cost or Decimal("0")
+
+    out = []
+    for name in [g for g, _ in _MATERIAL_GROUPS] + ["Other Materials"]:
+        rows = groups.get(name)
+        if not rows and name not in ("Fabric Cost", "Trims Cost"):
+            continue
+        details = sorted((
+            LotCostDetailOut(
+                name=r["name"], sku=r["sku"], unit=r["unit"], quantity=r["quantity"],
+                amount=r["amount"].quantize(_CENTS),
+                unit_cost=(r["amount"] / r["quantity"]).quantize(Decimal("0.0001")) if r["quantity"] else None,
+            ) for r in (rows or {}).values()
+        ), key=lambda d: -d.amount)
+        total = sum((d.amount for d in details), Decimal("0"))
+        component = _cost_component(name, None, total, "Issued to the lot, at batch cost (oldest batch first)." if details else "Nothing issued yet.")
+        component.details = details
+        out.append(component)
+    return out
+
+
 def compute_lot_cost_summary(
     lot: ProductionLot, selling_prices: dict[UUID, tuple[Decimal, str]] | None = None,
 ) -> LotCostSummaryOut:
@@ -224,6 +274,7 @@ def compute_lot_cost_summary(
         (item.total_cost for mis in lot.material_issues for item in mis.items),
         Decimal("0"),
     )
+    material_components = _material_components(lot)
 
     wastage_pct = DEFAULT_WASTAGE_PCT
     fabrics = lot.style.fabrics if lot.style else []
@@ -280,10 +331,7 @@ def compute_lot_cost_summary(
     )
 
     components = [
-        _cost_component(
-            "Material Cost (Fabric & Trims)", None, material_cost,
-            "Planned material cost not available — Style Fabric/Trim track consumption and excess %, not a configured unit cost.",
-        ),
+        *material_components,
         _cost_component(
             "Wastage / Tolerance", None, wastage_amount,
             f"{wastage_pct}% applied" + ("" if fabrics_with_excess and len(fabrics) == 1 else f" (default — {DEFAULT_WASTAGE_PCT}% general tolerance)"),

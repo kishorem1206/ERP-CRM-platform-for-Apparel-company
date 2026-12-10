@@ -1017,6 +1017,10 @@ class MaterialIssueItem(Base):
     return_notes: Mapped[Optional[str]] = mapped_column(Text)
 
     material_issue: Mapped["MaterialIssue"] = relationship(back_populates="items")
+    # For the lot cost breakdown (fabric vs trims vs packing, item by item).
+    product: Mapped["Product"] = relationship(viewonly=True)
+    variant: Mapped[Optional["ProductVariant"]] = relationship(viewonly=True)
+    unit: Mapped["Unit"] = relationship(viewonly=True)
 
 
 class ProductionOutput(Base):

@@ -120,9 +120,12 @@ interface FabricProcessing {
   gain_loss_kg: number | null; rate_per_kg: number | null; bill_amount: number | null;
   status: string; notes: string | null;
 }
+interface LotCostDetail { name: string; sku: string | null; quantity: number | string; unit: string | null; unit_cost: number | string | null; amount: number | string }
 interface LotCostComponent {
   name: string; planned_amount: number | null; actual_amount: number | null;
   variance_amount: number | null; variance_pct: number | null; note: string | null;
+  /** The materials behind a Fabric / Trims / Packing row. */
+  details?: LotCostDetail[];
 }
 interface LotCostSummary {
   components: LotCostComponent[]; total_planned: number | null; total_actual: number;
@@ -3446,38 +3449,7 @@ export default function LotDetailPage() {
               </tr>
             </thead>
             <tbody className="divide-y divide-border">
-              {cs.components.map((c) => {
-                const planned = c.planned_amount != null ? Number(c.planned_amount) : null;
-                const actual = c.actual_amount != null ? Number(c.actual_amount) : null;
-                const variance = c.variance_amount != null ? Number(c.variance_amount) : null;
-                const variancePct = c.variance_pct != null ? Number(c.variance_pct) : null;
-                const perPiece = actual != null && Number(cs.first_quality_qty) > 0 ? actual / Number(cs.first_quality_qty) : null;
-                return (
-                  <tr key={c.name}>
-                    <td className="py-2 pr-4 font-medium">
-                      {c.name}
-                      {c.note && <p className="text-[11px] text-muted-foreground font-normal mt-0.5">{c.note}</p>}
-                    </td>
-                    <td className="py-2 pr-4">{planned != null ? INR(planned) : "—"}</td>
-                    <td className="py-2 pr-4">{actual != null ? INR(actual) : "—"}</td>
-                    <td className="py-2 pr-4">
-                      {variance != null ? (
-                        <span style={{ color: variance > 0 ? "#1D0DB0" : variance < 0 ? "#0F78FF" : undefined }}>
-                          {variance > 0 ? "+" : ""}{INR(variance)}
-                        </span>
-                      ) : "—"}
-                    </td>
-                    <td className="py-2 pr-4">
-                      {variancePct != null ? (
-                        <span style={{ color: variancePct > 0 ? "#1D0DB0" : variancePct < 0 ? "#0F78FF" : undefined }}>
-                          {variancePct > 0 ? "+" : ""}{variancePct.toFixed(1)}%
-                        </span>
-                      ) : "—"}
-                    </td>
-                    <td className="py-2 pr-4 text-muted-foreground">{perPiece != null ? INR(perPiece) : "—"}</td>
-                  </tr>
-                );
-              })}
+              {cs.components.map((c) => <CostRow key={c.name} c={c} firstQualityQty={Number(cs.first_quality_qty)} />)}
               <tr className="font-semibold">
                 <td className="py-2 pr-4">Total Cost</td>
                 <td className="py-2 pr-4">{cs.total_planned != null ? INR(Number(cs.total_planned)) : "—"}</td>
@@ -4229,5 +4201,70 @@ export default function LotDetailPage() {
         </ModalShell>
       )}
     </div>
+  );
+}
+
+/** A cost breakdown row; Fabric / Trims / Packing open up to list what was issued. */
+function CostRow({ c, firstQualityQty }: { c: LotCostComponent; firstQualityQty: number }) {
+  const [open, setOpen] = useState(false);
+  const details = c.details ?? [];
+  const planned = c.planned_amount != null ? Number(c.planned_amount) : null;
+  const actual = c.actual_amount != null ? Number(c.actual_amount) : null;
+  const variance = c.variance_amount != null ? Number(c.variance_amount) : null;
+  const variancePct = c.variance_pct != null ? Number(c.variance_pct) : null;
+  const perPiece = actual != null && firstQualityQty > 0 ? actual / firstQualityQty : null;
+  return (
+    <>
+    <tr className={details.length ? "cursor-pointer hover:bg-muted/30" : undefined} onClick={details.length ? () => setOpen((o) => !o) : undefined}>
+      <td className="py-2 pr-4 font-medium">
+        <span className="inline-flex items-center gap-1">
+          {details.length > 0 && <ChevronRight className={`h-3.5 w-3.5 transition-transform ${open ? "rotate-90" : ""}`} />}
+          {c.name}
+          {details.length > 0 && <span className="text-[11px] font-normal text-muted-foreground">({details.length} item{details.length > 1 ? "s" : ""})</span>}
+        </span>
+        {c.note && <p className="text-[11px] text-muted-foreground font-normal mt-0.5">{c.note}</p>}
+      </td>
+      <td className="py-2 pr-4">{planned != null ? INR(planned) : "—"}</td>
+      <td className="py-2 pr-4">{actual != null ? INR(actual) : "—"}</td>
+      <td className="py-2 pr-4">
+        {variance != null ? (
+          <span style={{ color: variance > 0 ? "#1D0DB0" : variance < 0 ? "#0F78FF" : undefined }}>
+            {variance > 0 ? "+" : ""}{INR(variance)}
+          </span>
+        ) : "—"}
+      </td>
+      <td className="py-2 pr-4">
+        {variancePct != null ? (
+          <span style={{ color: variancePct > 0 ? "#1D0DB0" : variancePct < 0 ? "#0F78FF" : undefined }}>
+            {variancePct > 0 ? "+" : ""}{variancePct.toFixed(1)}%
+          </span>
+        ) : "—"}
+      </td>
+      <td className="py-2 pr-4 text-muted-foreground">{perPiece != null ? INR(perPiece) : "—"}</td>
+    </tr>
+    {open && details.length > 0 && (
+      <tr>
+        <td colSpan={6} className="pb-3 pr-4">
+          <table className="w-full text-xs bg-muted/30 rounded-lg">
+            <thead><tr className="text-left text-[10px] uppercase tracking-wide text-muted-foreground">
+              <th className="py-1.5 px-3">Material</th><th className="py-1.5 px-3 text-right">Qty</th>
+              <th className="py-1.5 px-3 text-right">Rate</th><th className="py-1.5 px-3 text-right">Amount</th><th className="py-1.5 px-3 text-right">₹ / First Quality Pc</th>
+            </tr></thead>
+            <tbody>
+              {details.map((d, i) => (
+                <tr key={i} className="border-t border-border/60">
+                  <td className="py-1.5 px-3">{d.name}{d.sku && <span className="ml-1 font-mono text-[10px] text-muted-foreground">{d.sku}</span>}</td>
+                  <td className="py-1.5 px-3 text-right tabular-nums">{Number(d.quantity).toLocaleString("en-IN", { maximumFractionDigits: 3 })} {d.unit ?? ""}</td>
+                  <td className="py-1.5 px-3 text-right tabular-nums">{d.unit_cost != null ? INR(Number(d.unit_cost)) : "—"}</td>
+                  <td className="py-1.5 px-3 text-right tabular-nums">{INR(Number(d.amount))}</td>
+                  <td className="py-1.5 px-3 text-right tabular-nums text-muted-foreground">{firstQualityQty > 0 ? INR(Number(d.amount) / firstQualityQty) : "—"}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </td>
+      </tr>
+    )}
+    </>
   );
 }
