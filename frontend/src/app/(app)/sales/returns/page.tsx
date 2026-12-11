@@ -31,6 +31,7 @@ interface DeliveryItemLite {
   id: string;
   product_id: string;
   product_name: string | null;
+  sku?: string | null;
   variant_id: string | null;
   unit_id: string;
   quantity: string;
@@ -191,7 +192,7 @@ function AddReturnModal({ onClose }: { onClose: () => void }) {
                         const remaining = Number(it.quantity) - Number(it.returned_qty || "0");
                         return (
                           <tr key={it.id} className={`border-t ${!it.returnable ? "opacity-40" : ""}`}>
-                            <td className="px-2 py-1">{it.product_name ?? it.product_id.slice(0, 8)}</td>
+                            <td className="px-2 py-1">{it.product_name ?? "—"}{it.sku && <div className="text-[11px] text-muted-foreground">SKU {it.sku}</div>}</td>
                             <td className="px-2 py-1 text-right text-muted-foreground">{it.quantity}</td>
                             <td className="px-2 py-1 text-right text-muted-foreground">{it.returned_qty || "0"}</td>
                             <td className="px-2 py-1">

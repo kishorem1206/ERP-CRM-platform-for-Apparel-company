@@ -58,6 +58,7 @@ interface SOItemOut {
   quantity: string;
   unit_price: string;
   product_name?: string;
+  sku?: string | null;
 }
 
 interface StockBalanceRow {
@@ -351,7 +352,7 @@ function AddDeliveryModal({ onClose }: { onClose: () => void }) {
                         const short = available !== null && requested > available;
                         return (
                           <tr key={it.id} className="border-t">
-                            <td className="px-2 py-1">{it.product_name ?? it.product_id.slice(0, 8)}</td>
+                            <td className="px-2 py-1">{it.product_name ?? "—"}{it.sku && <div className="text-[11px] text-muted-foreground">SKU {it.sku}</div>}</td>
                             <td className="px-2 py-1 text-right text-muted-foreground">{it.quantity}</td>
                             <td className="px-2 py-1 text-right" style={short ? { color: "#1D0DB0", fontWeight: 600 } : undefined}>
                               {available === null ? "—" : available}

@@ -7,6 +7,7 @@ from fastapi import APIRouter, HTTPException
 from pydantic import BaseModel, Field
 from sqlalchemy import select, text
 
+from app.services.sku import line_sku
 from app.api.v1.deps import AuthUser, DBSession
 from app.domain.business_rules import BusinessRulesError
 from app.models.inventory import FabricDyeing
@@ -41,7 +42,7 @@ async def _out(db, rows: list[FabricDyeing]) -> list[dict]:
         return []
     variant_ids = {r.from_variant_id for r in rows if r.from_variant_id} | {l.variant_id for r in rows for l in r.lines}
     skus = dict((await db.execute(select(ProductVariant.id, ProductVariant.sku).where(ProductVariant.id.in_(variant_ids)))).all()) if variant_ids else {}
-    names = dict((await db.execute(select(Product.id, Product.name).where(Product.id.in_({r.product_id for r in rows})))).all())
+    products = {p.id: p for p in (await db.execute(select(Product.id, Product.name, Product.code).where(Product.id.in_({r.product_id for r in rows})))).all()}
     whs = dict((await db.execute(select(Warehouse.id, Warehouse.name).where(Warehouse.id.in_({r.warehouse_id for r in rows})))).all())
     vendor_ids = {r.vendor_id for r in rows if r.vendor_id}
     vendors = dict((await db.execute(select(Vendor.id, Vendor.name).where(Vendor.id.in_(vendor_ids)))).all()) if vendor_ids else {}
@@ -49,8 +50,11 @@ async def _out(db, rows: list[FabricDyeing]) -> list[dict]:
     colours = dict((await db.execute(select(Colour.id, Colour.name).where(Colour.id.in_(colour_ids)))).all()) if colour_ids else {}
     return [{
         "id": r.id, "dyeing_number": r.dyeing_number, "dyeing_date": r.dyeing_date,
-        "product_id": r.product_id, "product_name": names.get(r.product_id),
-        "from_variant_id": r.from_variant_id, "from_sku": skus.get(r.from_variant_id) if r.from_variant_id else None,
+        "product_id": r.product_id, "product_name": products[r.product_id].name if r.product_id in products else None,
+        "product_code": products[r.product_id].code if r.product_id in products else None,
+        "from_variant_id": r.from_variant_id,
+        "from_sku": line_sku(skus.get(r.from_variant_id) if r.from_variant_id else None,
+                             products[r.product_id].code if r.product_id in products else None),
         "warehouse_id": r.warehouse_id, "warehouse_name": whs.get(r.warehouse_id),
         "vendor_id": r.vendor_id, "vendor_name": vendors.get(r.vendor_id),
         "input_qty": r.input_qty, "output_qty": r.output_qty, "gain_loss_qty": r.output_qty - r.input_qty,

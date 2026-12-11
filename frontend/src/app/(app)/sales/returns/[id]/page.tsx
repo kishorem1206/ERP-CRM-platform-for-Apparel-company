@@ -7,6 +7,7 @@ import { PdfDocumentPage, fmtDate } from "@/components/documents/pdf-document-pa
 interface SalesReturnItem {
   id: string;
   product_name: string | null;
+  sku?: string | null;
   quantity: string;
   disposition: string;
   unit_cost: string | null;
@@ -69,7 +70,7 @@ export default function Page() {
                 <tbody>
                   {data.items.map((it) => (
                     <tr key={it.id} className="border-t border-border">
-                      <td className="px-3 py-2 font-medium">{it.product_name ?? "—"}</td>
+                      <td className="px-3 py-2 font-medium">{it.product_name ?? "—"}{it.sku && <div className="text-[11px] text-muted-foreground">SKU {it.sku}</div>}</td>
                       <td className="px-3 py-2 text-right tabular-nums">{it.quantity}</td>
                       <td className="px-3 py-2">{DISPOSITION_LABEL[it.disposition] ?? it.disposition}</td>
                       <td className="px-3 py-2 text-right tabular-nums">{it.unit_cost ?? "—"}</td>

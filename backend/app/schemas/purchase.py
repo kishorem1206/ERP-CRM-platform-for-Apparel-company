@@ -133,6 +133,7 @@ class POItemOut(BaseModel):
     unit_id: UUID
     product_name: str | None = None
     product_code: str | None = None
+    sku: str | None = None
     unit_name: str | None = None
     ordered_qty: Decimal
     received_qty: Decimal
@@ -231,6 +232,9 @@ class GRNItemOut(BaseModel):
     po_item_id: UUID | None
     product_id: UUID
     variant_id: UUID | None
+    product_name: str | None = None
+    product_code: str | None = None
+    sku: str | None = None
     unit_id: UUID
     received_qty: Decimal
     accepted_qty: Decimal

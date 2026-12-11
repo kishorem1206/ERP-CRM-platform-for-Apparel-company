@@ -21,7 +21,7 @@ const PRODUCT_TYPE_OPTIONS = [
 
 const columns: Column<Row>[] = [
   { key: "product_name", header: "Product", sortable: true },
-  { key: "product_code", header: "Code" },
+  { key: "product_code", header: "SKU" },
   { key: "product_type", header: "Type", className: "capitalize" },
   { key: "category_name", header: "Category", render: (r) => r.category_name ?? "—" },
   { key: "warehouse_name", header: "Warehouse", sortable: true },

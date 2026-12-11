@@ -79,6 +79,7 @@ class ReportsService:
                 SELECT
                     pl.lot_number,
                     COALESCE(s.name, '—')   AS style_name,
+                    s.code                  AS style_code,
                     pl.planned_qty,
                     pl.actual_qty,
                     pl.status,
@@ -194,6 +195,7 @@ class ReportsService:
                 )
                 SELECT
                     p.name              AS product_name,
+                    p.code              AS sku,
                     p.product_type,
                     w.name              AS warehouse_name,
                     u.abbreviation      AS unit_symbol,
@@ -519,11 +521,14 @@ class ReportsService:
             text(f"""
                 SELECT
                     il.lot_number, il.material_type, COALESCE(v.name, '—') AS supplier_name,
+                    MAX(p.name) AS product_name, COALESCE(MAX(pv.sku), MAX(p.code)) AS sku,
                     il.invoice_number, il.invoice_date, il.unit_cost, il.created_at::date AS lot_date,
                     COALESCE(SUM(it.quantity) FILTER (WHERE it.direction = 1), 0) AS received_qty,
                     MAX(u.abbreviation) AS unit_symbol
                 FROM inventory_lots il
                 LEFT JOIN vendors v ON v.id = il.supplier_id
+                LEFT JOIN products p ON p.id = il.product_id
+                LEFT JOIN product_variants pv ON pv.id = il.variant_id
                 LEFT JOIN inventory_transactions it ON it.lot_id = il.id
                 LEFT JOIN units u ON u.id = it.unit_id
                 WHERE {" AND ".join(clauses)}
@@ -568,6 +573,7 @@ class ReportsService:
             rows.append({
                 "lot_number": lot.lot_number,
                 "style_name": lot.style.name if lot.style else "—",
+                "style_code": lot.style.code if lot.style else None,
                 "customer_name": customer_names.get(lot.customer_id, "—") if lot.customer_id else "—",
                 "status": lot.status,
                 "lot_date": lot_date,
@@ -648,13 +654,15 @@ class ReportsService:
         result = await self.db.execute(
             text(f"""
                 SELECT
-                    pl.lot_number, p.name AS product_name, mi.issue_number, mi.issue_date,
+                    pl.lot_number, p.name AS product_name, COALESCE(pv.sku, p.code) AS sku,
+                    mi.issue_number, mi.issue_date,
                     mii.issued_qty, u.abbreviation AS unit_symbol, mii.unit_cost, mii.total_cost,
                     COALESCE(ps.stage_name, '—') AS stage_name
                 FROM material_issue_items mii
                 JOIN material_issues mi ON mi.id = mii.material_issue_id
                 JOIN production_lots pl ON pl.id = mi.production_lot_id
                 JOIN products p ON p.id = mii.product_id
+                LEFT JOIN product_variants pv ON pv.id = mii.variant_id
                 JOIN units u ON u.id = mii.unit_id
                 LEFT JOIN production_stages ps ON ps.id = mi.stage_id
                 WHERE {" AND ".join(clauses)}

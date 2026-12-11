@@ -142,7 +142,7 @@ export function ProductFormModal({ productId, onClose }: { productId?: string; o
     e.preventDefault();
     if (!form) return;
     setError(null);
-    if (!isEdit && !form.code.trim()) { setError("Code is required."); return; }
+    if (!isEdit && !form.code.trim()) { setError("SKU is required."); return; }
     if (!form.name.trim()) { setError("Name is required."); return; }
     const num = (v: string) => (v === "" ? null : Number(v));
     const txt = (v: string) => v.trim() || null;

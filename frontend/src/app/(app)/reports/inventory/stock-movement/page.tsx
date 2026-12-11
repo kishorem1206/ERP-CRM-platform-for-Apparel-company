@@ -7,6 +7,7 @@ import { useProductOptions, useWarehouseOptions } from "@/components/reports/fil
 
 type Row = {
   transaction_type: string; product_id: string; warehouse_id: string;
+  product_name?: string | null; sku?: string | null; warehouse_name?: string | null;
   quantity: string; unit_cost: string; total_cost: string; direction: number;
   transaction_date: string; material_type: string;
 };
@@ -32,8 +33,9 @@ export default function StockMovementPage() {
   const columns: Column<Row>[] = [
     { key: "transaction_date", header: "Date", sortable: true },
     { key: "transaction_type", header: "Type", className: "capitalize" },
-    { key: "product_id", header: "Product", render: (r) => productMap.get(r.product_id) ?? r.product_id.slice(0, 8) },
-    { key: "warehouse_id", header: "Warehouse", render: (r) => warehouseMap.get(r.warehouse_id) ?? r.warehouse_id.slice(0, 8) },
+    { key: "product_id", header: "Product", render: (r) => r.product_name ?? productMap.get(r.product_id) ?? "—" },
+    { key: "sku", header: "SKU", render: (r) => r.sku ?? "—" },
+    { key: "warehouse_id", header: "Warehouse", render: (r) => r.warehouse_name ?? warehouseMap.get(r.warehouse_id) ?? "—" },
     {
       key: "quantity", header: "Qty",
       render: (r) => (
@@ -63,8 +65,9 @@ export default function StockMovementPage() {
       csvColumns={[
         { key: "transaction_date", header: "Date" },
         { key: "transaction_type", header: "Type" },
-        { key: "product_id", header: "Product ID" },
-        { key: "warehouse_id", header: "Warehouse ID" },
+        { key: "product_name", header: "Product" },
+        { key: "sku", header: "SKU" },
+        { key: "warehouse_name", header: "Warehouse" },
         { key: "quantity", header: "Qty" },
         { key: "unit_cost", header: "Unit Cost" },
         { key: "total_cost", header: "Total Cost" },

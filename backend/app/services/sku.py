@@ -99,6 +99,68 @@ async def ensure_variant(
     return variant
 
 
+async def refresh_skus_using(
+    db: AsyncSession, *, size_id: UUID | None = None, colour_id: UUID | None = None,
+    style_part_id: UUID | None = None,
+) -> int:
+    """After a size, colour or style part is renamed in Masters, rebuild the
+    SKUs of the variants that use it, so "2XL" never keeps an "XXL" SKU (and
+    two sizes never end up sharing one). Returns how many changed."""
+    q = select(ProductVariant, Product.name).join(Product, Product.id == ProductVariant.product_id)
+    if size_id:
+        q = q.where(ProductVariant.size_id == size_id)
+    elif colour_id:
+        q = q.where(ProductVariant.colour_id == colour_id)
+    elif style_part_id:
+        q = q.where(ProductVariant.style_part_id == style_part_id)
+    else:
+        return 0
+    changed = 0
+    for v, product_name in (await db.execute(q)).all():
+        sku = await build_variant_sku(db, product_name, v.size_id, v.colour_id, v.style_part_id, v.dia)
+        if sku != v.sku:
+            v.sku = sku
+            changed += 1
+    return changed
+
+
+def line_sku(variant_sku: str | None, product_code: str | None) -> str | None:
+    """What a line shows as its SKU: the variant's own SKU (size / colour /
+    dia), or for a product with no variants (most raw materials) its code."""
+    return variant_sku or product_code or None
+
+
+async def attach_skus(db: AsyncSession, lines) -> None:
+    """Fill product_name / product_code / sku on response lines that carry
+    product_id (and optionally variant_id), in two queries for the lot.
+    Only fields the line's schema declares are set; ones already filled are
+    kept."""
+    lines = [l for l in lines if getattr(l, "product_id", None)]
+    if not lines:
+        return
+    def uid(v):  # some report rows carry ids as strings
+        return v if isinstance(v, UUID) or v is None else UUID(str(v))
+    product_ids = {uid(l.product_id) for l in lines}
+    variant_ids = {uid(v) for l in lines if (v := getattr(l, "variant_id", None))}
+    products = {r.id: r for r in (await db.execute(
+        select(Product.id, Product.name, Product.code).where(Product.id.in_(product_ids))
+    )).all()}
+    variants = dict((await db.execute(
+        select(ProductVariant.id, ProductVariant.sku).where(ProductVariant.id.in_(variant_ids))
+    )).all()) if variant_ids else {}
+    for l in lines:
+        p = products.get(uid(l.product_id))
+        fields = type(l).model_fields if hasattr(type(l), "model_fields") else {}
+        values = {
+            "product_name": p.name if p else None,
+            "product_code": p.code if p else None,
+            "sku": line_sku(variants.get(uid(getattr(l, "variant_id", None))), p.code if p else None),
+        }
+        for k, v in values.items():
+            if k in fields and getattr(l, k, None) in (None, ""):
+                setattr(l, k, v)
+
+
 async def colour_id_for(db: AsyncSession, company_id: UUID, name: str | None) -> UUID | None:
     """The Colour master entry with this name (any case), added if it's new."""
     name = (name or "").strip()

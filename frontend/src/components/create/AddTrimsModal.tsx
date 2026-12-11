@@ -70,7 +70,7 @@ export function AddTrimsModal({ open, onClose }: Props) {
     queryKey: ["products-trims"],
     queryFn: async () => {
       const r = await api.get("/products", { params: { page_size: 200, product_type: "trim" } });
-      return (r.data.data ?? []) as { id: string; name: string; unit_id: string | null }[];
+      return (r.data.data ?? []) as { id: string; name: string; code?: string; unit_id: string | null }[];
     },
     enabled: open,
   });
@@ -184,6 +184,7 @@ export function AddTrimsModal({ open, onClose }: Props) {
             options={(products.data ?? []).map((p) => ({
               value: p.id,
               label: p.name,
+              meta: p.code ? `SKU ${p.code}` : undefined,
             }))}
           />
         </Field>

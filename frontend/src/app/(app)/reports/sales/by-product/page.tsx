@@ -13,7 +13,7 @@ const fmt = (v: unknown) => `₹${Number(v).toLocaleString("en-IN", { minimumFra
 
 const columns: Column<Row>[] = [
   { key: "product_name", header: "Product", sortable: true },
-  { key: "product_code", header: "Code" },
+  { key: "product_code", header: "SKU" },
   { key: "category_name", header: "Category", render: (r) => r.category_name ?? "—" },
   { key: "qty_ordered", header: "Qty Ordered", render: (r) => Number(r.qty_ordered).toLocaleString("en-IN"), sortable: true },
   { key: "order_count", header: "Orders" },

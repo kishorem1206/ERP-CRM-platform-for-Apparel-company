@@ -8,6 +8,7 @@ from pydantic import BaseModel, Field
 from sqlalchemy import func, select
 from sqlalchemy.exc import IntegrityError
 
+from app.services.sku import refresh_skus_using
 from app.api.v1.deps import AuthUser, DBSession
 from app.models.master import Brand, Category, SubCategory, Colour, Size, Unit, HsnCode, Warehouse
 from app.models.production import ProcessMaster, StylePart
@@ -183,6 +184,9 @@ async def update_style_part(part_id: UUID, body: StylePartUpdate, db: DBSession,
     if body.is_active is not None:
         part.is_active = body.is_active
     try:
+        if body.name is not None:
+            await db.flush()  # the new name must be visible to the SKU rebuild
+            await refresh_skus_using(db, style_part_id=part.id)
         await db.commit()
     except IntegrityError as exc:
         await db.rollback()
@@ -334,6 +338,9 @@ async def update_size(size_id: UUID, body: SizeUpdate, db: DBSession, user: Auth
     if body.sort_order is not None:
         size.sort_order = body.sort_order
     try:
+        if body.name is not None:
+            await db.flush()  # the new name must be visible to the SKU rebuild
+            await refresh_skus_using(db, size_id=size.id)
         await db.commit()
     except IntegrityError as exc:
         await db.rollback()
@@ -418,6 +425,9 @@ async def update_colour(colour_id: UUID, body: ColourUpdate, db: DBSession, user
     if body.hex_code is not None:
         colour.hex_code = body.hex_code or None
     try:
+        if body.name is not None:
+            await db.flush()  # the new name must be visible to the SKU rebuild
+            await refresh_skus_using(db, colour_id=colour.id)
         await db.commit()
     except IntegrityError as exc:
         await db.rollback()

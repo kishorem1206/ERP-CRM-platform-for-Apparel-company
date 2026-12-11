@@ -15,6 +15,7 @@ import { useVendorTypeLabel } from "@/lib/vendor-types";
 import { CostBasisPicker, basisPreview, basisText, rateLabel, tdsSplit, type CostBasis } from "@/components/production/cost-basis";
 import { DatePicker } from "@/components/shared/date-picker";
 import { Can } from "@/lib/permissions";
+import { styleLabel } from "@/lib/style-label";
 
 const INDIGO = "#0049A7";
 const inputCls =
@@ -137,7 +138,7 @@ interface LotCostSummary {
   gross_margin_pct: number | null; is_final: boolean; missing_rate_warnings: string[];
 }
 interface LotDetail {
-  id: string; lot_number: string; style_id: string | null; style_name: string | null;
+  id: string; lot_number: string; style_id: string | null; style_name: string | null; style_code?: string | null;
   customer_id: string | null; order_ref: string | null; planned_qty: number; actual_qty: number;
   colour_id: string | null; planned_weight_kg: number | null; actual_weight_kg: number | null;
   delivery_date: string | null; season: string | null; target_sp: number | null;
@@ -2096,9 +2097,9 @@ function IssueMaterialModal({ lotId, onClose }: { lotId: string; onClose: () => 
                         const unit = m.unit_abbreviation ? ` ${m.unit_abbreviation}` : "";
                         return {
                           value: p.id, label: p.name,
-                          meta: m.planned_qty != null
+                          meta: (m.product_code ? `SKU ${m.product_code} · ` : "") + (m.planned_qty != null
                             ? `Planned ${qtyFmt(m.planned_qty)}${unit} · Issued ${qtyFmt(m.issued_qty)} · Balance ${qtyFmt(m.balance_qty)}${unit}`
-                            : `${p.product_type} · Issued ${qtyFmt(m.issued_qty)}${unit}`,
+                            : `${p.product_type} · Issued ${qtyFmt(m.issued_qty)}${unit}`),
                         };
                       })}
                     />
@@ -3222,7 +3223,7 @@ export default function LotDetailPage() {
             <div className="flex gap-2 flex-wrap mt-3">
               {lot.style_name && (
                 <span className="text-xs px-2.5 py-1 rounded" style={{ background: `${INDIGO}18`, color: INDIGO }}>
-                  {lot.style_name}{lot.style_version ? ` v${lot.style_version}` : ""}
+                  {styleLabel(lot.style_name, lot.style_code)}{lot.style_version ? ` v${lot.style_version}` : ""}
                 </span>
               )}
               {lot.order_ref && <span className="text-xs px-2.5 py-1 rounded bg-muted">Order: {lot.order_ref}</span>}

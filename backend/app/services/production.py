@@ -661,6 +661,13 @@ class ProductionService:
             product = result.scalar_one_or_none()
             if not product:
                 raise BusinessRulesError("product_not_found", "Linked product not found")
+            # Only a finished good can be what a style makes; linking a fabric
+            # or trim would put the style's SKUs and output stock under it.
+            if product.product_type != "finished_good" and product.id != existing_product_id:
+                raise BusinessRulesError(
+                    "product_not_finished_good",
+                    f"{product.name} is not a finished good. A style can only be linked to a finished-goods product.",
+                )
             return product.id
 
         if existing_product_id:
@@ -1519,6 +1526,7 @@ class ProductionService:
             rows.append({
                 "lot_id": lot.id, "lot_number": lot.lot_number,
                 "style_name": lot.style.name if lot.style else None,
+                "style_code": lot.style.code if lot.style else None,
                 "customer_id": lot.customer_id, "status": lot.status,
                 "planned_qty": lot.planned_qty, "produced_qty": lot.actual_qty,
                 "pending_qty": summary["remaining_qty"], "rejected_qty": summary["rejected_qty"],

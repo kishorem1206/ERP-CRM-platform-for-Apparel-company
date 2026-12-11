@@ -3,9 +3,10 @@
 import { ReportPage } from "@/components/reports/report-page";
 import { Column } from "@/components/shared/data-table";
 import { useCustomerOptions, useStyleOptions } from "@/components/reports/filter-sources";
+import { styleLabel } from "@/lib/style-label";
 
 type Row = {
-  lot_number: string; style_name: string; customer_name: string; status: string; lot_date: string;
+  lot_number: string; style_name: string; style_code?: string | null; customer_name: string; status: string; lot_date: string;
   planned_qty: number; first_quality_qty: string; rejected_qty: string; yield_pct: string | null;
   cost_per_piece: string | null; selling_price_per_piece: string | null; profit_per_piece: string | null;
   margin_pct: string | null; total_actual_cost: string; total_profit: string | null; is_final: boolean;
@@ -24,7 +25,7 @@ const STATUS_OPTIONS = [
 
 const columns: Column<Row>[] = [
   { key: "lot_number", header: "Lot #", sortable: true },
-  { key: "style_name", header: "Style" },
+  { key: "style_name", header: "Style", render: (r) => styleLabel(r.style_name, r.style_code) },
   { key: "customer_name", header: "Customer", sortable: true },
   { key: "lot_date", header: "Date", sortable: true },
   { key: "first_quality_qty", header: "First Quality", render: (r) => Number(r.first_quality_qty).toLocaleString("en-IN") },

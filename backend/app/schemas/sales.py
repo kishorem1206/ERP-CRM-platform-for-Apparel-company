@@ -256,6 +256,9 @@ class QuotationItemOut(BaseModel):
     id: UUID
     product_id: UUID
     variant_id: UUID | None
+    product_name: str | None = None
+    product_code: str | None = None
+    sku: str | None = None
     description: str | None
     quantity: Decimal
     unit_id: UUID
@@ -330,6 +333,9 @@ class SOItemOut(BaseModel):
     id: UUID
     product_id: UUID
     variant_id: UUID | None
+    product_name: str | None = None
+    product_code: str | None = None
+    sku: str | None = None
     quantity: Decimal
     delivered_qty: Decimal
     unit_id: UUID
@@ -406,6 +412,7 @@ class DeliveryItemOut(BaseModel):
     so_item_id: UUID
     product_id: UUID
     product_name: str | None = None
+    product_code: str | None = None
     variant_id: UUID | None
     sku: str | None = None
     size_name: str | None = None
@@ -501,6 +508,8 @@ class SalesReturnItemOut(BaseModel):
     delivery_item_id: UUID | None
     product_id: UUID
     product_name: str | None = None
+    product_code: str | None = None
+    sku: str | None = None
     variant_id: UUID | None
     quantity: Decimal
     unit_id: UUID
@@ -659,6 +668,9 @@ class PriceHistoryOut(BaseModel):
     id: UUID
     product_id: UUID
     variant_id: UUID | None
+    product_name: str | None = None
+    product_code: str | None = None
+    sku: str | None = None
     old_price: Decimal | None
     new_price: Decimal
     changed_by_name: str | None = None

@@ -6,7 +6,7 @@ from sqlalchemy import func, select
 
 from app.api.v1.deps import AuthUser, DBSession
 from app.models.purchase import PurchaseOrder, PurchaseEntry, Vendor
-from app.models.master import Product, Unit
+from app.models.master import Unit
 from app.models.user import User
 from app.schemas.base import ApiResponse, PaginatedMeta
 from app.schemas.purchase import (
@@ -17,6 +17,7 @@ from app.schemas.purchase import (
     GRNItemOut, POItemOut,
 )
 from app.services.purchase import PurchaseService
+from app.services.sku import attach_skus
 
 router = APIRouter(prefix="/purchase", tags=["purchase"])
 
@@ -55,16 +56,11 @@ async def _po_detail(db, po: PurchaseOrder) -> PurchaseOrderOut:
     """The PO with its lines' product and unit names, and who asked to close
     it and who closed it — so the PO page needs no other lists to read it."""
     out = _po_out(po)
-    products = {r.id: r for r in (await db.execute(
-        select(Product.id, Product.name, Product.code).where(Product.id.in_({i.product_id for i in out.items}))
-    )).all()} if out.items else {}
+    await attach_skus(db, out.items)
     units = dict((await db.execute(
         select(Unit.id, Unit.abbreviation).where(Unit.id.in_({i.unit_id for i in out.items}))
     )).all()) if out.items else {}
     for item in out.items:
-        product = products.get(item.product_id)
-        item.product_name = product.name if product else None
-        item.product_code = product.code if product else None
         item.unit_name = units.get(item.unit_id)
     ids = {i for i in (po.close_requested_by, po.closed_by) if i}
     if ids:
@@ -74,6 +70,24 @@ async def _po_detail(db, po: PurchaseOrder) -> PurchaseOrderOut:
         out.close_requested_by_name = names.get(po.close_requested_by)
         out.closed_by_name = names.get(po.closed_by)
     return out
+
+
+async def _po_list_out(db, orders) -> list[PurchaseOrderOut]:
+    outs = [_po_out(po) for po in orders]
+    await attach_skus(db, [i for o in outs for i in o.items])
+    return outs
+
+
+async def _entry_detail(db, e: PurchaseEntry) -> PurchaseEntryOut:
+    return (await _entries_out(db, [e]))[0]
+
+
+async def _entries_out(db, entries) -> list[PurchaseEntryOut]:
+    """GRNs with each line's product name and SKU, so the GRN pages don't
+    have to look products up in a partial list of their own."""
+    outs = [_entry_out(e) for e in entries]
+    await attach_skus(db, [i for o in outs for i in o.items])
+    return outs
 
 
 def _entry_out(e: PurchaseEntry) -> PurchaseEntryOut:
@@ -193,7 +207,7 @@ async def list_purchase_orders(
     )
     return ApiResponse(
         success=True,
-        data=[_po_out(po) for po in orders],
+        data=await _po_list_out(db, orders),
         meta=PaginatedMeta(page=page, page_size=page_size, total=total),
     )
 
@@ -205,7 +219,7 @@ async def create_purchase_order(body: PurchaseOrderCreate, db: DBSession, user: 
         raise HTTPException(400, "Purchase order must have at least one item")
     svc = PurchaseService(db)
     po = await svc.create_purchase_order(body, user.company_id, user.user_id)
-    return ApiResponse(success=True, data=_po_out(po))
+    return ApiResponse(success=True, data=await _po_detail(db, po))
 
 
 @router.get("/orders/{po_id}")
@@ -225,7 +239,7 @@ async def update_purchase_order(po_id: UUID, body: PurchaseOrderUpdate, db: DBSe
     po = await svc.update_purchase_order(po_id, body, user.company_id)
     if not po:
         raise HTTPException(400, "Purchase order not found or not in draft status")
-    return ApiResponse(success=True, data=_po_out(po))
+    return ApiResponse(success=True, data=await _po_detail(db, po))
 
 
 @router.post("/orders/{po_id}/approve")
@@ -235,7 +249,7 @@ async def approve_purchase_order(po_id: UUID, db: DBSession, user: AuthUser):
     po = await svc.approve_purchase_order(po_id, user.company_id, user.user_id)
     if not po:
         raise HTTPException(400, "Purchase order not found or not in draft status")
-    return ApiResponse(success=True, data=_po_out(po))
+    return ApiResponse(success=True, data=await _po_detail(db, po))
 
 
 @router.post("/orders/{po_id}/cancel")
@@ -245,7 +259,7 @@ async def cancel_purchase_order(po_id: UUID, db: DBSession, user: AuthUser):
     po = await svc.cancel_purchase_order(po_id, user.company_id)
     if not po:
         raise HTTPException(400, "Purchase order cannot be cancelled in its current status")
-    return ApiResponse(success=True, data=_po_out(po))
+    return ApiResponse(success=True, data=await _po_detail(db, po))
 
 
 @router.post("/orders/{po_id}/close")
@@ -301,7 +315,7 @@ async def list_purchase_entries(
     )
     return ApiResponse(
         success=True,
-        data=[_entry_out(e) for e in entries],
+        data=await _entries_out(db, entries),
         meta=PaginatedMeta(page=page, page_size=page_size, total=total),
     )
 
@@ -313,7 +327,7 @@ async def create_purchase_entry(body: PurchaseEntryCreate, db: DBSession, user: 
         raise HTTPException(400, "Purchase entry must have at least one item")
     svc = PurchaseService(db)
     entry = await svc.create_purchase_entry(body, user.company_id, user.user_id)
-    return ApiResponse(success=True, data=_entry_out(entry))
+    return ApiResponse(success=True, data=await _entry_detail(db, entry))
 
 
 @router.put("/entries/{entry_id}")
@@ -323,7 +337,7 @@ async def update_purchase_entry(entry_id: UUID, body: PurchaseEntryUpdate, db: D
     entry = await PurchaseService(db).update_purchase_entry(entry_id, body, user.company_id, user.user_id)
     if not entry:
         raise HTTPException(404, "Purchase entry not found")
-    return ApiResponse(success=True, data=_entry_out(entry), message="GRN updated")
+    return ApiResponse(success=True, data=await _entry_detail(db, entry), message="GRN updated")
 
 
 @router.get("/entries/{entry_id}")
@@ -333,4 +347,4 @@ async def get_purchase_entry(entry_id: UUID, db: DBSession, user: AuthUser):
     entry = await svc.get_purchase_entry(entry_id, user.company_id)
     if not entry:
         raise HTTPException(404, "Purchase entry not found")
-    return ApiResponse(success=True, data=_entry_out(entry))
+    return ApiResponse(success=True, data=await _entry_detail(db, entry))

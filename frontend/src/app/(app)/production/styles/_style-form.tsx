@@ -233,7 +233,7 @@ export function StyleForm({ styleId }: { styleId?: string }) {
   });
   const yarnProducts = useQuery({
     queryKey: ["products", "yarn", "ref"],
-    queryFn: async () => (await api.get("/products", { params: { product_type: "yarn", page_size: 200 } })).data.data as { id: string; name: string }[],
+    queryFn: async () => (await api.get("/products", { params: { product_type: "yarn", page_size: 200 } })).data.data as { id: string; name: string; code?: string }[],
   });
   const fabricLots = useQuery({
     queryKey: ["material-lots", "fabric", "ref"],
@@ -751,7 +751,7 @@ export function StyleForm({ styleId }: { styleId?: string }) {
   function trimOptions(t: TrimRow) {
     const all = trimProducts.data ?? [];
     const ofType = t.trim_type ? all.filter((p) => trimTypeOf(p) === t.trim_type) : all;
-    const opts: { value: string; label: string; meta?: string }[] = ofType.map((p) => ({ value: `p:${p.id}`, label: p.name, meta: trimTypeOf(p) || undefined }));
+    const opts: { value: string; label: string; meta?: string }[] = ofType.map((p) => ({ value: `p:${p.id}`, label: p.name, meta: [p.code && `SKU ${p.code}`, trimTypeOf(p)].filter(Boolean).join(" · ") || undefined }));
     if (t.trim_name && !all.some((p) => p.name === t.trim_name)) opts.push({ value: `c:${t.trim_name}`, label: t.trim_name, meta: "not in the Trims master" });
     return opts;
   }
@@ -1176,7 +1176,7 @@ export function StyleForm({ styleId }: { styleId?: string }) {
             <Field label="Style Name" required hint="SKUs start with this name, e.g. IC-298-XL-White">
               <Input value={name} onChange={(e) => setName(e.target.value)} placeholder="e.g. SK-203-50" required />
             </Field>
-            <Field label="Style Code" hint="The product code for this style">
+            <Field label="Style Code" hint="Becomes the SKU of this style's product">
               <Input value={code} onChange={(e) => setCode(e.target.value)} placeholder="e.g. SK-203-50" />
             </Field>
           </div>
@@ -1247,7 +1247,7 @@ export function StyleForm({ styleId }: { styleId?: string }) {
             />
             {isEdit && linkedProduct && productId && (
               <p className="text-[11px] text-muted-foreground mt-1.5">
-                Linked Product: <span className="font-mono">{(products.data ?? []).find((p) => p.id === productId)?.code ?? linkedProduct.code ?? "—"}</span>
+                Linked product SKU: <span className="font-mono">{(products.data ?? []).find((p) => p.id === productId)?.code ?? linkedProduct.code ?? "—"}</span>
                 {linkedProduct.gst_rate != null && <> · GST {linkedProduct.gst_rate}%</>}
               </p>
             )}
@@ -1470,7 +1470,7 @@ export function StyleForm({ styleId }: { styleId?: string }) {
                             : []),
                           ...(yarnProducts.data ?? []).map((p) => {
                             const lots = linkedYarnLots(p.name);
-                            return { value: p.name, label: p.name, meta: lots.length ? `${lots.length} batch${lots.length === 1 ? "" : "es"}` : "no batch linked" };
+                            return { value: p.name, label: p.name, meta: `${p.code ? `SKU ${p.code} · ` : ""}${lots.length ? `${lots.length} batch${lots.length === 1 ? "" : "es"}` : "no batch linked"}` };
                           }),
                         ]}
                       />
@@ -1550,12 +1550,12 @@ export function StyleForm({ styleId }: { styleId?: string }) {
                     <SearchableSelect
                       value={fabricPick(f)}
                       onChange={(v) => selectFabric(f.key, v)}
-                      placeholder="Search a fabric code"
+                      placeholder="Search fabric by SKU or name"
                       accent={INDIGO}
                       disabled={fabricLots.isLoading}
                       options={[
                         ...(f.fabric_name && fabricPick(f) === f.fabric_name
-                          ? [{ value: f.fabric_name, label: f.fabric_name, meta: "not linked to a fabric code" }]
+                          ? [{ value: f.fabric_name, label: f.fabric_name, meta: "not linked to a fabric SKU" }]
                           : []),
                         ...(fabricProducts.data ?? []).map((p) => ({ value: p.id, label: `${p.code} — ${p.name}` })),
                       ]}

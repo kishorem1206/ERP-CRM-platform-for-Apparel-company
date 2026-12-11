@@ -20,6 +20,8 @@ const cellInputCls =
 interface GRNLine {
   id: string;
   product_id: string;
+  product_name?: string | null;
+  sku?: string | null;
   unit_id: string;
   received_qty: string;
   rejected_qty: string;
@@ -49,7 +51,7 @@ function EditGRNModal({ grn, onClose, onSaved }: { grn: GRN; onClose: () => void
   const [invoiceDate, setInvoiceDate] = useState(grn.invoice_date ?? "");
   const [notes, setNotes] = useState(grn.notes ?? "");
   const [lines, setLines] = useState(grn.items.map((it) => ({
-    id: it.id, product_id: it.product_id, unit_id: it.unit_id,
+    id: it.id, product_id: it.product_id, product_name: it.product_name, sku: it.sku, unit_id: it.unit_id,
     received: String(Number(it.received_qty)), rejected: String(Number(it.rejected_qty)), price: String(Number(it.unit_price)),
   })));
   const [error, setError] = useState("");
@@ -122,7 +124,10 @@ function EditGRNModal({ grn, onClose, onSaved }: { grn: GRN; onClose: () => void
                 <tbody>
                   {lines.map((l) => (
                     <tr key={l.id} className="border-t">
-                      <td className="px-2 py-1.5">{(products ?? []).find((p) => p.id === l.product_id)?.name ?? "—"}</td>
+                      <td className="px-2 py-1.5">
+                        {l.product_name ?? (products ?? []).find((p) => p.id === l.product_id)?.name ?? "—"}
+                        {l.sku && <div className="text-[11px] text-muted-foreground">SKU {l.sku}</div>}
+                      </td>
                       <td className="px-2 py-1.5 text-muted-foreground">{(units ?? []).find((u) => u.id === l.unit_id)?.abbreviation ?? "—"}</td>
                       <td className="px-2 py-1 text-right">
                         <input type="number" min="0" step="0.01" required value={l.received} onChange={(e) => set(l.id, { received: e.target.value })} className={cellInputCls} />

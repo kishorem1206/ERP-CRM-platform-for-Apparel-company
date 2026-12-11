@@ -28,7 +28,7 @@ export const useVendorOptions = () =>
   useOptions("filter-vendors", "/purchase/vendors", (v) => ({ value: String(v.id), label: String(v.name) }), { active_only: false });
 
 export const useProductOptions = () =>
-  useOptions("filter-products", "/products", (p) => ({ value: String(p.id), label: String(p.name) }));
+  useOptions("filter-products", "/products", (p) => ({ value: String(p.id), label: String(p.name), meta: p.code ? String(p.code) : undefined }));
 
 export const useWarehouseOptions = () =>
   useOptions("filter-warehouses", "/master/warehouses", (w) => ({ value: String(w.id), label: String(w.name) }));
@@ -43,7 +43,7 @@ export const useCategoryOptions = () =>
   useOptions("filter-categories", "/master/categories", (c) => ({ value: String(c.id), label: String(c.name) }));
 
 export const useStyleOptions = () =>
-  useOptions("filter-styles", "/production/styles", (s) => ({ value: String(s.id), label: String(s.name) }));
+  useOptions("filter-styles", "/production/styles", (s) => ({ value: String(s.id), label: String(s.name), meta: s.code && s.code !== s.name ? String(s.code) : undefined }));
 
 export const useWorkerOptions = () =>
   useOptions("filter-workers", "/production/workers", (w) => ({ value: String(w.id), label: String(w.name) }));

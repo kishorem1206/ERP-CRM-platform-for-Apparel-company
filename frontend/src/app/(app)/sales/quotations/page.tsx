@@ -252,9 +252,10 @@ function AddQuotationModal({ onClose }: { onClose: () => void }) {
                           accent="#0F78FF"
                           options={[
                             { value: "", label: "Select…" },
-                            ...(products ?? []).map((p: { id: string; name: string }) => ({
+                            ...(products ?? []).map((p: { id: string; name: string; code?: string }) => ({
                               value: p.id,
                               label: p.name,
+                              meta: p.code ? `SKU ${p.code}` : undefined,
                             })),
                           ]}
                         />

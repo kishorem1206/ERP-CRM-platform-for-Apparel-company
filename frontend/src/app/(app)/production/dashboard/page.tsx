@@ -3,6 +3,7 @@ import { useRouter } from "next/navigation";
 import { useQuery } from "@tanstack/react-query";
 import api from "@/lib/api";
 import { DataTable, Column } from "@/components/shared/data-table";
+import { styleLabel } from "@/lib/style-label";
 
 const INDIGO = "#0049A7";
 
@@ -10,6 +11,7 @@ interface DashboardRow {
   lot_id: string;
   lot_number: string;
   style_name: string | null;
+  style_code?: string | null;
   customer_name: string | null;
   status: string;
   planned_qty: number;
@@ -61,7 +63,7 @@ const STATUS_LABEL: Record<string, string> = {
 
 const columns: Column<Record<string, unknown>>[] = [
   { key: "lot_number", header: "Lot #", sortable: true },
-  { key: "style_name", header: "Style", render: (r) => (r.style_name as string) || "—" },
+  { key: "style_name", header: "Style", render: (r) => styleLabel(r.style_name as string | null, r.style_code as string | null) },
   { key: "customer_name", header: "Customer", render: (r) => (r.customer_name as string) || "—" },
   { key: "status", header: "Status", render: (r) => STATUS_LABEL[r.status as string] ?? (r.status as string) },
   { key: "planned_qty", header: "Planned", className: "text-right" },

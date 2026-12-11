@@ -126,6 +126,7 @@ class TransactionOut(BaseModel):
     reference_type: str | None
     product_id: UUID
     product_name: str | None = None
+    product_code: str | None = None
     sku: str | None = None
     variant_id: UUID | None
     warehouse_id: UUID
@@ -153,6 +154,7 @@ class TransactionDateCorrect(BaseModel):
 class StockBalanceRow(BaseModel):
     product_id: str
     product_name: str
+    product_code: str | None = None
     product_type: str
     category_id: str | None = None
     category_name: str | None = None

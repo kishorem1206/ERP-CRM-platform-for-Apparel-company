@@ -20,6 +20,7 @@ from app.schemas.inventory import (
     TransactionDateCorrect,
     TransferParams, TransferRequest,
 )
+from app.services.sku import attach_skus
 from app.services.inventory import InventoryService
 
 router = APIRouter(prefix="/inventory", tags=["inventory"])
@@ -36,6 +37,7 @@ async def _enrich(db: DBSession, tx: InventoryTransaction) -> TransactionOut:
     out.warehouse_name = (await db.execute(select(Warehouse.name).where(Warehouse.id == tx.warehouse_id))).scalar_one_or_none()
     if tx.created_by:
         out.created_by_name = (await db.execute(select(User.full_name).where(User.id == tx.created_by))).scalar_one_or_none()
+    await attach_skus(db, [out])
     return out
 
 
@@ -192,6 +194,7 @@ async def list_transactions(
             out.unit_cost = None
             out.total_cost = None
         data.append(out)
+    await attach_skus(db, data)  # raw materials with no variant: their code is the SKU
     return ApiResponse(
         success=True,
         data=data,
@@ -235,4 +238,5 @@ async def stock_balance(
         if not can_see_value:
             out.stock_value = None
         data.append(out)
+    await attach_skus(db, data)
     return ApiResponse(success=True, data=data)

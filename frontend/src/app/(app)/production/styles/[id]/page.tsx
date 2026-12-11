@@ -181,7 +181,7 @@ export default function StyleDetailPage() {
                 </span>
               )}
               <span className="text-xs px-2.5 py-1 rounded bg-muted font-mono">
-                Product: {style.product_code ?? "—"}
+                Product SKU: {style.product_code ?? "—"}
                 {style.gst_rate != null && ` · GST ${Number(style.gst_rate)}%`}
               </span>
             </div>

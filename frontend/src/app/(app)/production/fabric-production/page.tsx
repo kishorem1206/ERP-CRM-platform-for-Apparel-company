@@ -283,7 +283,7 @@ function NewFromStyle({ onClose, onCreated }: { onClose: () => void; onCreated: 
                     <tr key={f.style_fabric_id} className={r.on ? "" : "opacity-50"}>
                       <td className="px-3 py-2"><input type="checkbox" checked={r.on} onChange={(e) => set({ on: e.target.checked })} /></td>
                       <td className="px-3 py-2">{f.product_code && <span className="font-mono text-xs">{f.product_code} </span>}{f.product_name ?? f.fabric_name}
-                        {!f.product_id && <span className="block text-[11px] text-destructive">Not linked to the Fabric master — pick its fabric code in the style</span>}</td>
+                        {!f.product_id && <span className="block text-[11px] text-destructive">Not linked to the Fabric master — pick its fabric SKU in the style</span>}</td>
                       <td className="px-3 py-2 text-xs text-muted-foreground">{[f.gsm && `${Number(f.gsm)} GSM`, f.knit_dia && `knit ${Number(f.knit_dia)}"`, f.finish_dia && `finish ${Number(f.finish_dia)}"`, f.colour_name].filter(Boolean).join(" · ") || "—"}</td>
                       <td className="px-3 py-2 text-xs text-muted-foreground">{f.yarns.map((y) => `${y.yarn_name}${y.consumption_pct ? ` ${Number(y.consumption_pct)}%` : ""}`).join(" + ") || "—"}</td>
                       <td className="px-3 py-2"><input type="number" min="0" step="0.001" disabled={!r.on} value={r.qty} onChange={(e) => set({ qty: e.target.value })} placeholder="kg" className={inputCls} /></td>

@@ -30,6 +30,8 @@ interface PurchaseEntry {
 interface POLine {
   id: string;
   product_id: string;
+  product_name?: string | null;
+  sku?: string | null;
   unit_id: string;
   ordered_qty: string;
   received_qty: string;
@@ -393,8 +395,8 @@ function AddGRNModal({ onClose }: { onClose: () => void }) {
                               .filter(({ line }) => !items.some((row) => row.po_item_id === line.id))
                               .map(({ po, line }) => ({
                                 value: line.id,
-                                label: (products ?? []).find((p: { id: string; name: string }) => p.id === line.product_id)?.name ?? "—",
-                                meta: `${po.po_number} · ${pendingQty(line)} pending`,
+                                label: line.product_name ?? (products ?? []).find((p: { id: string; name: string }) => p.id === line.product_id)?.name ?? "—",
+                                meta: `${line.sku ? `SKU ${line.sku} · ` : ""}${po.po_number} · ${pendingQty(line)} pending`,
                               }))}
                           />
                         ) : (
@@ -403,9 +405,10 @@ function AddGRNModal({ onClose }: { onClose: () => void }) {
                             onChange={(v) => pickProduct(i, v)}
                             placeholder="Select…"
                             accent={TEAL}
-                            options={(products ?? []).map((p: { id: string; name: string }) => ({
+                            options={(products ?? []).map((p: { id: string; name: string; code?: string }) => ({
                               value: p.id,
                               label: p.name,
+                              meta: p.code ? `SKU ${p.code}` : undefined,
                             }))}
                           />
                         )}

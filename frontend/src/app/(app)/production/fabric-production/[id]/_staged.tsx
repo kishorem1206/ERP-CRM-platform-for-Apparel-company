@@ -173,7 +173,7 @@ function FabricsSection({ p, open, onDone, onFail }: SectionProps) {
       </div>
       {open && (
         <div className="mt-4 grid gap-3 sm:grid-cols-[1fr_10rem_auto] items-end">
-          <div className="text-xs font-medium">Add a fabric<div className="mt-1"><SearchableSelect value={productId} onChange={setProductId} accent={FP_ACCENT} placeholder="Fabric code"
+          <div className="text-xs font-medium">Add a fabric<div className="mt-1"><SearchableSelect value={productId} onChange={setProductId} accent={FP_ACCENT} placeholder="Fabric SKU or name"
             options={(products.data ?? []).map((x) => ({ value: x.id, label: `${x.code} — ${x.name}` }))} /></div></div>
           <Field label="Planned kg" value={qty} onChange={setQty} placeholder="Optional" />
           <button disabled={!productId || add.isPending} onClick={() => add.mutate()} className="rounded-xl px-4 py-2 text-sm font-semibold text-white disabled:opacity-50" style={{ background: FP_ACCENT }}>Add</button>
@@ -238,7 +238,7 @@ function PoYarnSection({ p, open, onDone, onFail }: SectionProps) {
           <div className="text-xs font-medium">PO yarn line<div className="mt-1"><SearchableSelect value={itemId} onChange={setItemId} accent={FP_ACCENT} placeholder="Choose PO and yarn"
             options={(items.data ?? []).map((x) => ({
               value: x.po_item_id, label: `${x.po_number} · ${x.product_name}`,
-              meta: `${x.vendor_name ?? ""} · ordered ${fpQty(x.ordered_qty)} · used ${fpQty(x.used_in_fabric_qty)} · ${fpInr(x.unit_price)}/kg`,
+              meta: `${x.product_code ? `SKU ${x.product_code} · ` : ""}${x.vendor_name ?? ""} · ordered ${fpQty(x.ordered_qty)} · used ${fpQty(x.used_in_fabric_qty)} · ${fpInr(x.unit_price)}/kg`,
             }))} /></div></div>
           <Field label="Kg" value={qty} onChange={setQty} />
           <VendorField label="Delivered to (knitter)" value={vendorId} onChange={setVendorId} />

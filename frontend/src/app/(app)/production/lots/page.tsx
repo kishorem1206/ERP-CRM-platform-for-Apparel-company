@@ -12,6 +12,7 @@ import { useCreateMaster } from "@/lib/use-create-master";
 import { DatePicker } from "@/components/shared/date-picker";
 import { Can } from "@/lib/permissions";
 import { LotSizePlan, PastMistakesNotice, sizeRowsPayload, sizeRowsTotal, type LotSizeRow } from "@/components/production/lot-plan-fields";
+import { styleLabel } from "@/lib/style-label";
 
 const INDIGO = "#0049A7";
 
@@ -19,6 +20,7 @@ type Lot = Record<string, unknown> & {
   id: string;
   lot_number: string;
   style_name: string | null;
+  style_code?: string | null;
   order_ref: string | null;
   planned_qty: number;
   actual_qty: number;
@@ -57,7 +59,7 @@ function StatusDot({ status }: { status: string }) {
 
 const columns: Column<Lot>[] = [
   { key: "lot_number", header: "Lot No." },
-  { key: "style_name", header: "Style" },
+  { key: "style_name", header: "Style", render: (r) => styleLabel(r.style_name as string | null, r.style_code as string | null) },
   { key: "order_ref", header: "Order Ref" },
   { key: "planned_qty", header: "Planned" },
   { key: "actual_qty", header: "Actual" },

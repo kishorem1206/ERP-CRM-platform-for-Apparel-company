@@ -7,6 +7,7 @@ import {
 } from "recharts";
 import api from "@/lib/api";
 import { DataTable, Column } from "@/components/shared/data-table";
+import { styleLabel } from "@/lib/style-label";
 
 const INDIGO = "#0049A7";
 const TEAL   = "#8174F5";
@@ -37,7 +38,7 @@ function StatusDot({ status }: { status: string }) {
 }
 
 type EffRow = Record<string, unknown> & {
-  lot_number: string; style_name: string; planned_qty: number;
+  lot_number: string; style_name: string; style_code?: string | null; planned_qty: number;
   actual_qty: number; status: string; delivery_date: string | null;
   lot_date: string; efficiency_pct: string; variance: number;
 };
@@ -45,7 +46,7 @@ type EffRow = Record<string, unknown> & {
 const columns: Column<EffRow>[] = [
   { key: "lot_date",    header: "Date" },
   { key: "lot_number",  header: "Lot No.", sortable: true },
-  { key: "style_name",  header: "Style" },
+  { key: "style_name",  header: "Style", render: (r) => styleLabel(r.style_name, r.style_code) },
   {
     key: "status", header: "Status",
     render: (r) => <StatusDot status={r.status} />,

@@ -35,6 +35,7 @@ from app.schemas.production import (
     StyleCreate, StyleOut, StyleDetailOut,
     LotSizeOut,
 )
+from app.services.sku import attach_skus
 from app.services.production import (
     DEFAULT_WASTAGE_PCT, ProductionService, QuantityValidationError,
     _stage_accepted_qty, compute_lot_cost_summary, compute_target_price_check,
@@ -156,6 +157,7 @@ async def _lot_out(lot: ProductionLot, svc: ProductionService) -> ProductionLotO
         id=lot.id, lot_number=lot.lot_number,
         style_id=lot.style_id,
         style_name=lot.style.name if lot.style else None,
+        style_code=lot.style.code if lot.style else None,
         customer_id=lot.customer_id, sales_order_id=lot.sales_order_id,
         order_ref=lot.order_ref, planned_qty=lot.planned_qty, actual_qty=lot.actual_qty,
         colour_id=lot.colour_id, planned_weight_kg=lot.planned_weight_kg,
@@ -210,7 +212,7 @@ async def _mis_item_out(db: DBSession, item) -> MISItemOut:
     out = MISItemOut.model_validate(item)
     if item.planned_qty is not None and item.issued_qty > item.planned_qty:
         out.excess_qty = item.issued_qty - item.planned_qty   # §47.4 — excess must stay visible
-    out.product_name = (await db.execute(select(Product.name).where(Product.id == item.product_id))).scalar_one_or_none()
+    await attach_skus(db, [out])
     out.unit_abbreviation = (await db.execute(select(Unit.abbreviation).where(Unit.id == item.unit_id))).scalar_one_or_none()
     out.material_lot_id = item.lot_id
     if item.lot_id:
@@ -238,7 +240,7 @@ async def _output_out(db: DBSession, o: ProductionOutput) -> ProductionOutputOut
     warehouse_name = (await db.execute(select(Warehouse.name).where(Warehouse.id == o.warehouse_id))).scalar_one_or_none()
     product_name = (await db.execute(select(Product.name).where(Product.id == o.product_id))).scalar_one_or_none()
     unit_abbreviation = (await db.execute(select(Unit.abbreviation).where(Unit.id == o.unit_id))).scalar_one_or_none()
-    return ProductionOutputOut(
+    out = ProductionOutputOut(
         id=o.id, output_number=o.output_number,
         production_lot_id=o.production_lot_id,
         lot_number=o.production_lot.lot_number if o.production_lot else None,
@@ -248,6 +250,8 @@ async def _output_out(db: DBSession, o: ProductionOutput) -> ProductionOutputOut
         unit_id=o.unit_id, unit_abbreviation=unit_abbreviation, unit_cost=o.unit_cost, total_cost=o.total_cost,
         inv_transaction_id=o.inv_transaction_id,
     )
+    await attach_skus(db, [out])
+    return out
 
 
 # ── Styles ────────────────────────────────────────────────────────────────────

@@ -29,6 +29,7 @@ from app.services.inventory import InventoryService
 from app.services.packing_slip import packing_slip_filename, render_packing_slip_pdf
 from app.services.pricing import PricingService
 from app.services.sales import SalesService, QuantityValidationError
+from app.services.sku import attach_skus
 
 
 def _now() -> datetime:
@@ -39,6 +40,16 @@ router = APIRouter(prefix="/sales", tags=["sales"])
 
 def _customer_out(c: Customer) -> CustomerOut:
     return CustomerOut.model_validate(c)
+
+
+async def _with_skus(db, data):
+    """Each line (and each linked return's lines) gets its product name, code
+    and SKU, whichever endpoint returns it."""
+    outs = data if isinstance(data, list) else [data]
+    lines = [i for o in outs for i in getattr(o, "items", [])]
+    lines += [i for o in outs for r in (getattr(o, "returns", None) or []) for i in r.items]
+    await attach_skus(db, lines)
+    return data
 
 
 def _quotation_out(q: Quotation) -> QuotationOut:
@@ -248,7 +259,7 @@ async def list_quotations(
     quotations, total = await svc.list_quotations(
         user.company_id, status=status, customer_id=customer_id, page=page, page_size=page_size,
     )
-    return ApiResponse(success=True, data=[_quotation_out(q) for q in quotations],
+    return ApiResponse(success=True, data=await _with_skus(db, [_quotation_out(q) for q in quotations]),
                        meta=PaginatedMeta(page=page, page_size=page_size, total=total))
 
 
@@ -259,7 +270,7 @@ async def create_quotation(body: QuotationCreate, db: DBSession, user: AuthUser)
         raise HTTPException(400, "Quotation must have at least one item")
     svc = SalesService(db)
     q = await svc.create_quotation(body, user.company_id, user.user_id)
-    return ApiResponse(success=True, data=_quotation_out(q))
+    return ApiResponse(success=True, data=await _with_skus(db, _quotation_out(q)))
 
 
 @router.get("/quotations/{quotation_id}")
@@ -269,7 +280,7 @@ async def get_quotation(quotation_id: UUID, db: DBSession, user: AuthUser):
     q = await svc.get_quotation(quotation_id, user.company_id)
     if not q:
         raise HTTPException(404, "Quotation not found")
-    return ApiResponse(success=True, data=_quotation_out(q))
+    return ApiResponse(success=True, data=await _with_skus(db, _quotation_out(q)))
 
 
 @router.patch("/quotations/{quotation_id}")
@@ -279,7 +290,7 @@ async def update_quotation(quotation_id: UUID, body: QuotationUpdate, db: DBSess
     q = await svc.update_quotation(quotation_id, body, user.company_id)
     if not q:
         raise HTTPException(400, "Quotation not found or not editable")
-    return ApiResponse(success=True, data=_quotation_out(q))
+    return ApiResponse(success=True, data=await _with_skus(db, _quotation_out(q)))
 
 
 @router.post("/quotations/{quotation_id}/send")
@@ -289,7 +300,7 @@ async def send_quotation(quotation_id: UUID, db: DBSession, user: AuthUser):
     q = await svc.send_quotation(quotation_id, user.company_id)
     if not q:
         raise HTTPException(400, "Quotation not found or already sent")
-    return ApiResponse(success=True, data=_quotation_out(q))
+    return ApiResponse(success=True, data=await _with_skus(db, _quotation_out(q)))
 
 
 @router.post("/quotations/{quotation_id}/approve")
@@ -299,7 +310,7 @@ async def approve_quotation(quotation_id: UUID, db: DBSession, user: AuthUser):
     q = await svc.approve_quotation(quotation_id, user.company_id, user.user_id)
     if not q:
         raise HTTPException(400, "Quotation not found or not approvable")
-    return ApiResponse(success=True, data=_quotation_out(q))
+    return ApiResponse(success=True, data=await _with_skus(db, _quotation_out(q)))
 
 
 class ConvertBody(QuotationUpdate):
@@ -319,7 +330,7 @@ async def convert_quotation(quotation_id: UUID, body: ConvertBody, db: DBSession
     )
     if not so:
         raise HTTPException(400, "Quotation not found or not convertible")
-    return ApiResponse(success=True, data=_so_out(so))
+    return ApiResponse(success=True, data=await _with_skus(db, _so_out(so)))
 
 
 # ── Sales Orders ──────────────────────────────────────────────────────────────
@@ -335,7 +346,7 @@ async def list_sales_orders(
     orders, total = await svc.list_sales_orders(
         user.company_id, status=status, customer_id=customer_id, page=page, page_size=page_size,
     )
-    return ApiResponse(success=True, data=[_so_out(so) for so in orders],
+    return ApiResponse(success=True, data=await _with_skus(db, [_so_out(so) for so in orders]),
                        meta=PaginatedMeta(page=page, page_size=page_size, total=total))
 
 
@@ -349,7 +360,7 @@ async def create_sales_order(body: SalesOrderCreate, db: DBSession, user: AuthUs
         so = await svc.create_sales_order(body, user.company_id, user.user_id)
     except BusinessRulesError as e:
         raise HTTPException(422, str(e))
-    return ApiResponse(success=True, data=_so_out(so))
+    return ApiResponse(success=True, data=await _with_skus(db, _so_out(so)))
 
 
 @router.get("/orders/stock-check")
@@ -384,7 +395,7 @@ async def get_sales_order(so_id: UUID, db: DBSession, user: AuthUser):
     so = await svc.get_sales_order(so_id, user.company_id)
     if not so:
         raise HTTPException(404, "Sales order not found")
-    return ApiResponse(success=True, data=_so_out(so))
+    return ApiResponse(success=True, data=await _with_skus(db, _so_out(so)))
 
 
 @router.post("/orders/{so_id}/cancel")
@@ -394,7 +405,7 @@ async def cancel_sales_order(so_id: UUID, db: DBSession, user: AuthUser):
     so = await svc.cancel_sales_order(so_id, user.company_id)
     if not so:
         raise HTTPException(400, "Sales order cannot be cancelled in its current status")
-    return ApiResponse(success=True, data=_so_out(so))
+    return ApiResponse(success=True, data=await _with_skus(db, _so_out(so)))
 
 
 # ── Deliveries ────────────────────────────────────────────────────────────────
@@ -410,7 +421,7 @@ async def list_deliveries(
     deliveries, total = await svc.list_deliveries(
         user.company_id, status=status, sales_order_id=sales_order_id, page=page, page_size=page_size,
     )
-    return ApiResponse(success=True, data=[_delivery_out(d) for d in deliveries],
+    return ApiResponse(success=True, data=await _with_skus(db, [_delivery_out(d) for d in deliveries]),
                        meta=PaginatedMeta(page=page, page_size=page_size, total=total))
 
 
@@ -427,7 +438,7 @@ async def create_delivery(body: DeliveryCreate, db: DBSession, user: AuthUser):
     # BusinessRulesError (insufficient stock) is left to the global handler
     # in main.py, which now reports available/shortage alongside the
     # message - never silently issuing less than requested (Phase 10).
-    return ApiResponse(success=True, data=_delivery_out(d))
+    return ApiResponse(success=True, data=await _with_skus(db, _delivery_out(d)))
 
 
 @router.get("/deliveries/{delivery_id}")
@@ -437,7 +448,7 @@ async def get_delivery(delivery_id: UUID, db: DBSession, user: AuthUser):
     d = await svc.get_delivery(delivery_id, user.company_id)
     if not d:
         raise HTTPException(404, "Delivery not found")
-    out = await _enrich_delivery_out(db, d, _delivery_out(d))
+    out = await _with_skus(db, await _enrich_delivery_out(db, d, _delivery_out(d)))
     return ApiResponse(success=True, data=out)
 
 
@@ -451,7 +462,7 @@ async def list_sales_returns(
     user.require("sales.view")
     svc = SalesService(db)
     returns, total = await svc.list_sales_returns(user.company_id, customer_id=customer_id, page=page, page_size=page_size)
-    return ApiResponse(success=True, data=[_sales_return_out(r) for r in returns],
+    return ApiResponse(success=True, data=await _with_skus(db, [_sales_return_out(r) for r in returns]),
                        meta=PaginatedMeta(page=page, page_size=page_size, total=total))
 
 
@@ -465,7 +476,7 @@ async def create_sales_return(body: SalesReturnCreate, db: DBSession, user: Auth
         r = await svc.create_sales_return(body, user.company_id, user.user_id)
     except QuantityValidationError as e:
         raise HTTPException(422, str(e))
-    return ApiResponse(success=True, data=_sales_return_out(r))
+    return ApiResponse(success=True, data=await _with_skus(db, _sales_return_out(r)))
 
 
 @router.get("/returns/{return_id}")
@@ -475,7 +486,7 @@ async def get_sales_return(return_id: UUID, db: DBSession, user: AuthUser):
     r = await svc.get_sales_return(return_id, user.company_id)
     if not r:
         raise HTTPException(404, "Sales return not found")
-    return ApiResponse(success=True, data=_sales_return_out(r))
+    return ApiResponse(success=True, data=await _with_skus(db, _sales_return_out(r)))
 
 
 @router.get("/deliveries/{delivery_id}/packing-slip")
@@ -519,7 +530,7 @@ async def get_packing_slip(delivery_id: UUID, db: DBSession, user: AuthUser):
         unit = units.get(i.unit_id)
         item_rows.append({
             "product_name": product.name if product else None,
-            "sku_or_hsn": (variant.sku if variant else None) or (product.hsn.hsn if product and product.hsn else None),
+            "sku_or_hsn": (variant.sku if variant else None) or (product.code if product else None) or (product.hsn.hsn if product and product.hsn else None),
             "quantity": str(i.quantity),
             "unit": unit.abbreviation if unit else None,
         })
@@ -792,10 +803,12 @@ async def get_price_history(db: DBSession, user: AuthUser, product_id: UUID, var
         .order_by(PriceHistory.changed_at.desc())
         .limit(100)
     )
-    return ApiResponse(success=True, data=[
+    rows = [
         PriceHistoryOut(
             id=h.id, product_id=h.product_id, variant_id=h.variant_id,
             old_price=h.old_price, new_price=h.new_price, changed_by_name=name, changed_at=h.changed_at,
         )
         for h, name in result.all()
-    ])
+    ]
+    await attach_skus(db, rows)
+    return ApiResponse(success=True, data=rows)

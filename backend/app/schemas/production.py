@@ -1196,6 +1196,7 @@ class ProductionLotOut(BaseModel):
     lot_number: str
     style_id: UUID | None
     style_name: str | None = None
+    style_code: str | None = None
     customer_id: UUID | None
     sales_order_id: UUID | None
     order_ref: str | None
@@ -1246,6 +1247,8 @@ class MISItemOut(BaseModel):
     product_id: UUID
     variant_id: UUID | None
     product_name: str | None = None
+    product_code: str | None = None
+    sku: str | None = None
     unit_abbreviation: str | None = None
     planned_qty: Decimal | None
     issued_qty: Decimal
@@ -1321,6 +1324,8 @@ class ProductionOutputOut(BaseModel):
     output_date: date
     product_id: UUID
     product_name: str | None = None
+    product_code: str | None = None
+    sku: str | None = None
     variant_id: UUID | None = None
     quantity: Decimal
     rejected_qty: Decimal | None
@@ -1338,6 +1343,7 @@ class ProductionDashboardRow(BaseModel):
     lot_id: UUID
     lot_number: str
     style_name: str | None
+    style_code: str | None = None
     customer_id: UUID | None
     customer_name: str | None = None
     status: str

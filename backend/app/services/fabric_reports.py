@@ -82,7 +82,7 @@ class FabricReports:
                 GROUP BY t.product_id, t.variant_id, t.warehouse_id
                 HAVING SUM(t.quantity * t.direction) > 0
             )
-            SELECT x.lot_number, p.name AS product, v.sku, w.name AS warehouse, x.source_type, x.received_date,
+            SELECT x.lot_number, p.name AS product, COALESCE(v.sku, p.code) AS sku, w.name AS warehouse, x.source_type, x.received_date,
                    GREATEST(0, (now() AT TIME ZONE 'Asia/Kolkata')::date - x.received_date) AS age_days, x.qty, ROUND(x.unit_cost, 4) AS unit_cost,
                    ROUND(x.qty * COALESCE(x.unit_cost, 0), 2) AS value
             FROM (SELECT * FROM tracked UNION ALL SELECT * FROM untracked) x
@@ -145,7 +145,7 @@ class FabricReports:
 
     async def fabric_production(self, cid, start, end):
         rows = await self._rows("""
-            SELECT fp.production_number, fp.status, p.name AS fabric, v.sku,
+            SELECT fp.production_number, fp.status, p.name AS fabric, COALESCE(v.sku, p.code) AS sku,
                    COALESCE(fp.completed_date, fp.start_date, fp.created_at::date) AS day,
                    (SELECT COALESCE(SUM(i.quantity - i.returned_qty), 0) FROM fabric_production_inputs i WHERE i.production_id = fp.id) AS yarn_qty,
                    fp.output_qty, fp.rejected_qty,
@@ -178,7 +178,7 @@ class FabricReports:
     async def fabric_purchases(self, cid, start, end):
         rows = await self._rows("""
             SELECT pe.entry_date AS day, pe.entry_number, po.po_number, ven.name AS supplier, pe.invoice_number,
-                   p.name AS fabric, v.sku, l.lot_number, i.supplier_batch_no, i.accepted_qty AS qty, i.rejected_qty,
+                   p.name AS fabric, COALESCE(v.sku, p.code) AS sku, l.lot_number, i.supplier_batch_no, i.accepted_qty AS qty, i.rejected_qty,
                    i.unit_price AS rate, i.additional_cost, l.unit_cost AS landed_cost,
                    ROUND(i.accepted_qty * COALESCE(l.unit_cost, i.unit_price), 2) AS value, l.quality_status
             FROM purchase_entry_items i
@@ -230,7 +230,7 @@ class FabricReports:
 
     async def fabric_cost_per_kg(self, cid, start, end):
         rows = await self._rows("""
-            SELECT p.name AS fabric, v.sku,
+            SELECT p.name AS fabric, COALESCE(v.sku, p.code) AS sku,
                    COUNT(*) FILTER (WHERE l.source_type = 'production') AS made_batches,
                    COUNT(*) FILTER (WHERE l.source_type = 'purchase') AS bought_batches,
                    SUM(r.qty) AS qty, ROUND(SUM(r.qty * l.unit_cost) / NULLIF(SUM(r.qty), 0), 2) AS avg_cost,
@@ -246,7 +246,7 @@ class FabricReports:
                           WHERE t.lot_id = l.id AND t.direction = 1 AND t.transaction_type IN ('stock_in', 'adjustment')) r ON true
             WHERE l.company_id = :cid AND p.product_type = 'fabric' AND l.unit_cost IS NOT NULL
               AND COALESCE(l.received_date, l.invoice_date, l.created_at::date) BETWEEN :f AND :t
-            GROUP BY p.name, v.sku ORDER BY p.name, v.sku NULLS FIRST
+            GROUP BY p.name, v.sku, p.code ORDER BY p.name, v.sku NULLS FIRST
         """, cid=cid, f=start, t=end)
         return {
             "columns": [_col("fabric", "Fabric"), _col("sku", "SKU"), _col("made_batches", "Made batches", "int"),
@@ -283,7 +283,7 @@ class FabricReports:
 
     async def fabric_by_lot(self, cid, start, end):
         rows = await self._rows("""
-            SELECT pl.lot_number, s.name AS style, mi.issue_number, mi.issue_date AS day, p.name AS fabric, v.sku,
+            SELECT pl.lot_number, CASE WHEN coalesce(s.code, '') IN ('', s.name) THEN s.name ELSE s.code || ' · ' || s.name END AS style, mi.issue_number, mi.issue_date AS day, p.name AS fabric, COALESCE(v.sku, p.code) AS sku,
                    l.lot_number AS batch, l.source_type, it.issued_qty AS qty, it.unit_cost, it.total_cost,
                    COALESCE(it.returned_qty, 0) AS returned_qty
             FROM material_issue_items it
