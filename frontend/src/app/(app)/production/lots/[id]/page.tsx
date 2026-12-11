@@ -1,7 +1,7 @@
 "use client";
 import { useEffect, useRef, useState } from "react";
 import { useParams, useRouter } from "next/navigation";
-import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { useIsFetching, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import {
   ArrowLeft, Pencil, Plus, X, ChevronRight, Truck, Trash2, RotateCcw, Inbox, Download, FileText,
   Flame, Printer, Shirt, CircleDot, Sparkles, Droplets, CheckCircle2, Wind, Package, MoreHorizontal, Scissors, Flag,
@@ -2589,11 +2589,25 @@ function StageCard({
   const updateStageSizeMut = useMutation({
     mutationFn: ({ sizeId, body }: { sizeId: string; body: Record<string, unknown> }) =>
       api.patch(`/production/stages/${stage.id}/sizes/${sizeId}`, body),
-    onSuccess: (_res, { sizeId }) => {
-      // Keep what was typed until the save is confirmed, then show the saved row.
+    onSuccess: (res, { sizeId }) => {
+      // Keep what was typed until the save is confirmed, then show the saved
+      // row straight from the reply: reloading the whole lot takes seconds on
+      // the live server, and until then the row would fall back to the old
+      // numbers and look unsaved.
+      const saved = res.data?.data as StageSize | undefined;
+      if (saved) {
+        qc.setQueryData<LotDetail>(["production-lot", lotId], (old) => old && {
+          ...old,
+          stages: old.stages.map((st) => st.id !== stage.id ? st : {
+            ...st, sizes: st.sizes.map((z) => z.size_id === sizeId ? { ...z, ...saved } : z),
+          }),
+        });
+      }
       setSizeError(null);
       setSizeDraft((p) => { const n = { ...p }; delete n[sizeId]; return n; });
-      qc.invalidateQueries({ queryKey: ["production-lot", lotId] });
+      // Returned so the save stays "pending" until the lot (stage totals,
+      // completion warnings, the next stage's sizes) has reloaded.
+      return qc.invalidateQueries({ queryKey: ["production-lot", lotId] });
     },
     onError: (e: unknown) => setSizeError(parseApiError(e, "Could not save this size.")),
   });
@@ -2614,6 +2628,10 @@ function StageCard({
   });
   // Only a stage nobody has worked on can be bypassed.
   const untouched = stage.input_qty === 0 && stage.sent_qty === 0 && stage.output_qty === 0;
+  // Completion warnings come from the server, so don't judge them while a
+  // size save or a reload of the lot is still on its way.
+  const lotReloading = useIsFetching({ queryKey: ["production-lot", lotId], exact: true }) > 0;
+  const sizesSettling = updateStageSizeMut.isPending || lotReloading;
   const onMarkComplete = () => {
     setStatusError(null);
     if (stage.completion_warnings.length > 0) setConfirmComplete(true);
@@ -2659,7 +2677,7 @@ function StageCard({
           <Can perm="production.edit">
             <button
               onClick={onMarkComplete}
-              disabled={statusMut.isPending || confirmComplete}
+              disabled={statusMut.isPending || confirmComplete || sizesSettling}
               className="px-2 py-0.5 rounded text-[11px] font-semibold text-white disabled:opacity-40"
               style={{ background: INDIGO }}
               title={nextStageName ? `Complete this stage and move on to ${nextStageName}` : "Complete the final stage"}
@@ -2693,7 +2711,7 @@ function StageCard({
         )}
         <StatusBadge status={stage.status} />
       </div>
-      {confirmComplete && (
+      {confirmComplete && stage.completion_warnings.length > 0 && (
         <div className="px-4 py-3 border-b border-border text-xs" style={{ background: "#F59E0B14" }}>
           <p className="font-semibold" style={{ color: "#B45309" }}>
             Some details for {stage.stage_name} look incomplete:
@@ -2704,7 +2722,7 @@ function StageCard({
           <div className="flex items-center gap-2 mt-3">
             <button
               onClick={() => statusMut.mutate("completed")}
-              disabled={statusMut.isPending}
+              disabled={statusMut.isPending || sizesSettling}
               className="px-3 py-1 rounded text-[11px] font-semibold text-white disabled:opacity-40"
               style={{ background: "#B45309" }}
             >
