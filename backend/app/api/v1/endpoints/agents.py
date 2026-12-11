@@ -2,7 +2,7 @@ import uuid
 from fastapi import APIRouter
 from pydantic import BaseModel
 
-from app.agents.history import load_history, save_history
+from app.agents.history import load_history, owner_of, save_history
 from app.agents.orchestrator import detect_intent
 from app.api.v1.deps import AuthUser, DBSession
 from app.core.config import settings
@@ -82,7 +82,8 @@ async def _dispatch(
 async def chat(body: ChatRequest, user: AuthUser, db: DBSession):
     conversation_id = body.conversation_id or str(uuid.uuid4())
 
-    history = await load_history(conversation_id)
+    owner = owner_of(user.company_id, user.user_id)
+    history = await load_history(owner, conversation_id)
     intent = detect_intent(body.message)
 
     response_text = await _dispatch(
@@ -96,7 +97,7 @@ async def chat(body: ChatRequest, user: AuthUser, db: DBSession):
 
     history.append({"role": "user", "content": body.message})
     history.append({"role": "assistant", "content": response_text})
-    await save_history(conversation_id, history)
+    await save_history(owner, conversation_id, history)
 
     return ChatResponse(
         response=response_text,

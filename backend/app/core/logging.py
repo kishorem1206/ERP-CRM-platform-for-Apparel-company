@@ -40,3 +40,19 @@ def configure_logging() -> None:
 
 
 logger = structlog.get_logger()
+
+
+def bind_request_owner(**ids) -> None:
+    """Record who a request belongs to (company_id + user_id, or
+    platform_admin_id) on every log line it writes and, when Sentry is on, on
+    its error reports, so one tenant's problems can be traced."""
+    values = {k: str(v) for k, v in ids.items() if v is not None}
+    if not values:
+        return
+    structlog.contextvars.bind_contextvars(**values)
+    try:
+        import sentry_sdk
+        for k, v in values.items():
+            sentry_sdk.set_tag(k, v)
+    except Exception:  # Sentry is optional
+        pass

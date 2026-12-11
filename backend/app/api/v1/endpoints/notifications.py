@@ -7,6 +7,7 @@ from sqlalchemy import select
 from app.api.v1.deps import AuthUser, DBSession
 from app.core.security import decode_token
 from app.db.session import AsyncSessionLocal
+from app.services.identity import Identity, load_active_identity
 from app.models.notification import Notification
 from app.models.user import User
 from app.schemas.base import ApiResponse
@@ -59,18 +60,25 @@ async def read_all(user: AuthUser, db: DBSession):
 
 # ─── WebSocket ───────────────────────────────────────────────────────────────
 
+async def ws_identity(db, token: str) -> Identity | None:
+    """Only an access token of an active user in an active company may listen."""
+    payload = decode_token(token)
+    if not payload or payload.get("type") != "access":
+        return None
+    return await load_active_identity(db, payload.get("sub"), payload.get("company_id"))
+
+
 @router.websocket("/ws/notifications")
 async def ws_notifications(websocket: WebSocket, token: str = Query(...)):
     """Real-time notification delivery via Redis pub/sub."""
-    payload = decode_token(token)
-    if not payload:
+    # A short session of its own: the socket stays open for hours and must
+    # not hold a database connection.
+    async with AsyncSessionLocal() as db:
+        ident = await ws_identity(db, token)
+    if ident is None:
         await websocket.close(code=4001)
         return
-
-    company_id = payload.get("company_id")
-    if not company_id:
-        await websocket.close(code=4001)
-        return
+    company_id = str(ident.company_id)
 
     await websocket.accept()
 

@@ -5,7 +5,7 @@ from datetime import datetime, timedelta, timezone
 
 from fastapi import APIRouter, HTTPException, Request, Response, status
 from pydantic import BaseModel, EmailStr
-from sqlalchemy import select, update
+from sqlalchemy import func, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.api.v1.deps import AuthUser, DBSession
@@ -23,13 +23,21 @@ from app.core.security import (
     generate_totp_secret,
     get_totp_provisioning_uri,
     hash_password,
+    normalize_email,
     store_otp,
     store_pending_2fa,
     verify_and_consume_otp,
     verify_password,
     verify_totp,
 )
+from app.models.company import Company
 from app.models.user import RefreshToken, User
+from app.services.identity import (
+    COMPANY_ACTIVE,
+    load_active_identity,
+    load_identity,
+    revoke_all_refresh_tokens,
+)
 from app.schemas.base import ApiResponse
 
 logger = logging.getLogger(__name__)
@@ -94,6 +102,23 @@ async def _get_user_permissions(db: AsyncSession, user_id) -> list[str]:
     return [row[0] for row in result.all()]
 
 
+async def _user_by_email(db: AsyncSession, email: str) -> User | None:
+    """Emails are unique across the platform, ignoring case."""
+    result = await db.execute(select(User).where(func.lower(User.email) == normalize_email(email)))
+    return result.scalar_one_or_none()
+
+
+async def _company_status(db: AsyncSession, company_id) -> str | None:
+    return (await db.execute(select(Company.status).where(Company.id == company_id))).scalar()
+
+
+def _suspended() -> HTTPException:
+    return HTTPException(status_code=403, detail={
+        "code": "COMPANY_SUSPENDED",
+        "message": "This company account is suspended. Contact support.",
+    })
+
+
 async def _issue_tokens(db: AsyncSession, user: User, response: Response) -> str:
     """Issue access + refresh tokens. Stores refresh token hash. Returns access token."""
     permissions = await _get_user_permissions(db, user.id)
@@ -146,8 +171,7 @@ async def login(body: LoginRequest, request: Request, response: Response, db: DB
     if not await check_rate_limit(f"login:{ip}", limit=10, window=60):
         raise HTTPException(status_code=429, detail="Too many login attempts. Wait 1 minute.")
 
-    result = await db.execute(select(User).where(User.email == body.email))
-    user = result.scalar_one_or_none()
+    user = await _user_by_email(db, body.email)
 
     if not user or not user.is_active:
         raise HTTPException(status_code=401, detail={"code": "UNAUTHORIZED", "message": "Invalid credentials"})
@@ -162,6 +186,13 @@ async def login(body: LoginRequest, request: Request, response: Response, db: DB
             updates["locked_until"] = datetime.now(timezone.utc) + timedelta(minutes=LOCKOUT_MINUTES)
         await db.execute(update(User).where(User.id == user.id).values(**updates))
         raise HTTPException(status_code=401, detail={"code": "UNAUTHORIZED", "message": "Invalid credentials"})
+
+    # The password was right; only now say the company is suspended, so this
+    # never reveals which emails exist.
+    if await _company_status(db, user.company_id) != COMPANY_ACTIVE:
+        await db.execute(update(User).where(User.id == user.id).values(failed_login_count=0))
+        await db.commit()
+        raise _suspended()
 
     await db.execute(
         update(User).where(User.id == user.id).values(
@@ -178,7 +209,8 @@ async def login(body: LoginRequest, request: Request, response: Response, db: DB
 
     access_token = await _issue_tokens(db, user, response)
     await db.commit()
-    return ApiResponse(success=True, data=TokenResponse(access_token=access_token))
+    return ApiResponse(success=True, data={"access_token": access_token, "token_type": "bearer",
+                                           "must_change_password": bool(user.must_change_password)})
 
 
 @router.post("/auth/login/verify-2fa")
@@ -189,8 +221,11 @@ async def verify_2fa_login(body: Verify2FARequest, response: Response, db: DBSes
 
     result = await db.execute(select(User).where(User.id == user_id))
     user = result.scalar_one_or_none()
-    if not user or not user.totp_secret:
+    if not user or not user.is_active or not user.totp_secret:
         raise HTTPException(status_code=401, detail="User not found.")
+    if await _company_status(db, user.company_id) != COMPANY_ACTIVE:
+        await clear_pending_2fa(body.session_id)
+        raise _suspended()
 
     if not verify_totp(user.totp_secret, body.code):
         failures = await record_failed_2fa(body.session_id)
@@ -202,7 +237,8 @@ async def verify_2fa_login(body: Verify2FARequest, response: Response, db: DBSes
     await clear_pending_2fa(body.session_id)
     access_token = await _issue_tokens(db, user, response)
     await db.commit()
-    return ApiResponse(success=True, data=TokenResponse(access_token=access_token))
+    return ApiResponse(success=True, data={"access_token": access_token, "token_type": "bearer",
+                                           "must_change_password": bool(user.must_change_password)})
 
 
 # ─── Refresh (token rotation) ────────────────────────────────────────────────
@@ -234,7 +270,8 @@ async def refresh(request: Request, response: Response, db: DBSession):
 
     user_result = await db.execute(select(User).where(User.id == stored.user_id))
     user = user_result.scalar_one_or_none()
-    if not user or not user.is_active:
+    if not user or not await load_active_identity(db, user.id):
+        await db.commit()  # keep the old token revoked
         raise HTTPException(status_code=401, detail={"code": "UNAUTHORIZED", "message": "User not found or inactive"})
 
     access_token = await _issue_tokens(db, user, response)
@@ -258,10 +295,14 @@ async def logout(request: Request, response: Response, user: AuthUser, db: DBSes
 async def me(user: AuthUser, db: DBSession):
     result = await db.execute(select(User).where(User.id == user.user_id))
     u = result.scalar_one_or_none()
+    ident = await load_identity(db, user.user_id)
     return ApiResponse(success=True, data={
         "user_id": str(user.user_id),
         "company_id": str(user.company_id),
-        "email": user.email if hasattr(user, "email") else None,
+        "email": user.email,
+        "company_name": ident.company_name if ident else None,
+        "company_status": ident.company_status if ident else None,
+        "must_change_password": bool(ident and ident.must_change_password),
         "permissions": user.permissions,
         "totp_enabled": bool(u and getattr(u, "totp_enabled", False)),
     })
@@ -270,15 +311,22 @@ async def me(user: AuthUser, db: DBSession):
 # ─── Change Password ─────────────────────────────────────────────────────────
 
 @router.post("/auth/change-password")
-async def change_password(body: ChangePasswordRequest, user: AuthUser, db: DBSession):
+async def change_password(body: ChangePasswordRequest, request: Request, user: AuthUser, db: DBSession):
     result = await db.execute(select(User).where(User.id == user.user_id))
     u = result.scalar_one_or_none()
     if not u or not verify_password(body.current_password, u.hashed_password):
         raise HTTPException(status_code=400, detail="Current password is incorrect.")
     if len(body.new_password) < 8:
         raise HTTPException(status_code=400, detail="Password must be at least 8 characters.")
+    if u.must_change_password and verify_password(body.new_password, u.hashed_password):
+        raise HTTPException(status_code=400, detail="Choose a password different from the temporary one.")
     u.hashed_password = hash_password(body.new_password)
+    u.must_change_password = False
     u.updated_at = datetime.now(timezone.utc)
+    # Sign out every other device; this browser's session stays.
+    raw = request.cookies.get("refresh_token")
+    await revoke_all_refresh_tokens(
+        db, u.id, except_hash=hashlib.sha256(raw.encode()).hexdigest() if raw else None)
     await db.commit()
     return ApiResponse(success=True, message="Password updated.")
 
@@ -291,14 +339,13 @@ async def forgot_password(body: ForgotPasswordRequest, request: Request, db: DBS
     if not await check_rate_limit(f"forgot:{ip}", limit=5, window=300):
         raise HTTPException(status_code=429, detail="Too many requests.")
 
-    result = await db.execute(select(User).where(User.email == body.email))
-    user = result.scalar_one_or_none()
+    user = await _user_by_email(db, body.email)
     # Always return success to prevent email enumeration
     if not user or not user.is_active:
         return ApiResponse(success=True, message="If that email exists, an OTP has been sent.")
 
     otp = generate_otp()
-    await store_otp(body.email, otp)
+    await store_otp(normalize_email(body.email), otp)
 
     if settings.is_development:
         return ApiResponse(success=True, data={"otp": otp}, message="OTP generated (dev mode — not emailed).")
@@ -311,16 +358,18 @@ async def forgot_password(body: ForgotPasswordRequest, request: Request, db: DBS
 
 @router.post("/auth/reset-password")
 async def reset_password(body: ResetPasswordRequest, db: DBSession):
-    if not await verify_and_consume_otp(body.email, body.otp):
+    if not await verify_and_consume_otp(normalize_email(body.email), body.otp):
         raise HTTPException(status_code=400, detail="Invalid or expired OTP.")
     if len(body.new_password) < 8:
         raise HTTPException(status_code=400, detail="Password must be at least 8 characters.")
-    result = await db.execute(select(User).where(User.email == body.email))
-    user = result.scalar_one_or_none()
-    if not user:
-        raise HTTPException(status_code=404, detail="User not found.")
+    user = await _user_by_email(db, body.email)
+    if not user or not user.is_active:
+        raise HTTPException(status_code=400, detail="Invalid or expired OTP.")
     user.hashed_password = hash_password(body.new_password)
     user.updated_at = datetime.now(timezone.utc)
+    user.failed_login_count = 0
+    user.locked_until = None
+    await revoke_all_refresh_tokens(db, user.id)  # every old session ends
     await db.commit()
     return ApiResponse(success=True, message="Password reset successfully. Please log in.")
 

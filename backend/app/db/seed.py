@@ -11,6 +11,7 @@ from sqlalchemy import text
 
 from app.core.config import settings
 from app.core.security import hash_password
+from app.services.company_defaults import SEED_SECTIONS, initialize_company
 from app.services.sku import format_sku
 
 engine = create_async_engine(settings.DATABASE_URL)
@@ -37,6 +38,28 @@ PERMISSIONS = [
     "reports.production", "reports.finance", "reports.gst",
     "admin.users", "admin.roles", "admin.settings", "admin.audit",
 ]
+
+
+async def seed_platform_admin(db) -> bool:
+    """Returns True if the Platform Owner account was created now."""
+    from app.core.security import normalize_email
+    email = normalize_email(settings.PLATFORM_ADMIN_EMAIL)
+    password = settings.PLATFORM_ADMIN_PASSWORD
+    if not email or not password:
+        return False
+    exists = await db.execute(text("SELECT 1 FROM platform_admins WHERE lower(email) = :e"), {"e": email})
+    if exists.scalar():
+        return False
+    await db.execute(
+        text("""
+            INSERT INTO platform_admins (id, email, hashed_password, full_name, is_active)
+            VALUES (:id, :email, :pwd, 'Platform Owner', true)
+            ON CONFLICT DO NOTHING
+        """),
+        {"id": str(uuid.uuid4()), "email": email, "pwd": hash_password(password)},
+    )
+    print(f"Platform admin created: {email}")
+    return True
 
 
 async def seed():
@@ -124,84 +147,19 @@ async def seed():
                 {"u": user_id, "r": role_id},
             )
 
-        # ── Units ─────────────────────────────────────────────────────────────
-        for abbr, name, utype in [
-            ("kg", "Kilogram", "weight"),
-            ("g", "Gram", "weight"),
-            ("m", "Metre", "length"),
-            ("cm", "Centimetre", "length"),
-            ("pcs", "Pieces", "piece"),
-            ("dzn", "Dozen", "piece"),
-            ("grs", "Gross", "piece"),
-            ("roll", "Roll", "piece"),
-            ("set", "Set", "piece"),
-        ]:
-            await db.execute(
-                text("""
-                    INSERT INTO units (id, company_id, name, abbreviation, unit_type)
-                    VALUES (:id, :company_id, :name, :abbr, :utype)
-                    ON CONFLICT (company_id, abbreviation) DO NOTHING
-                """),
-                {"id": str(uuid.uuid4()), "company_id": company_id,
-                 "name": name, "abbr": abbr, "utype": utype},
-            )
+        # ── Platform Owner ────────────────────────────────────────────────────
+        # Created once from PLATFORM_ADMIN_EMAIL / PLATFORM_ADMIN_PASSWORD;
+        # an existing account (and its password) is never touched.
+        await seed_platform_admin(db)
 
-        # ── Process Master ───────────────────────────────────────────────────
-        for i, proc_name in enumerate([
-            "Knitting", "Dyeing", "Compacting", "Printing", "Cutting", "Making",
-            "Fusing", "Stitching", "Trimming", "Checking", "Ironing", "Packing",
-        ]):
-            await db.execute(
-                text("""
-                    INSERT INTO process_masters (id, company_id, name, sort_order)
-                    VALUES (:id, :company_id, :name, :sort_order)
-                    ON CONFLICT (company_id, name) DO NOTHING
-                """),
-                {"id": str(uuid.uuid4()), "company_id": company_id,
-                 "name": proc_name, "sort_order": i},
-            )
-
-        # ── Warehouses ────────────────────────────────────────────────────────
-        for wh_name, wh_code in [
-            ("Main Warehouse", "WH-MAIN"),
-            ("Yarn Store", "WH-YARN"),
-            ("Fabric Store", "WH-FAB"),
-            ("Trim Store", "WH-TRIM"),
-            ("Packing Store", "WH-PACK"),
-            ("Finished Goods Store", "WH-FG"),
-            ("Rejection Store", "WH-REJ"),
-        ]:
-            await db.execute(
-                text("""
-                    INSERT INTO warehouses (id, company_id, name, code, is_active)
-                    VALUES (:id, :company_id, :name, :code, true)
-                    ON CONFLICT (company_id, code) DO NOTHING
-                """),
-                {"id": str(uuid.uuid4()), "company_id": company_id,
-                 "name": wh_name, "code": wh_code},
-            )
-
-        # ── Document sequences ────────────────────────────────────────────────
-        for doc_type, prefix in [
-            ("purchase_order", "PO"), ("purchase_entry", "GRN"), ("purchase_return", "PRN"),
-            ("sales_order", "SO"), ("quotation", "QT"), ("invoice", "INV"),
-            ("delivery", "DEL"), ("credit_note", "CN"), ("stock_transfer", "STT"),
-            ("stock_adjustment", "ADJ"), ("production_lot", "LOT"),
-            ("material_issue", "MIS"), ("production_entry", "PE"),
-            ("job_work_challan", "JWC"),
-        ]:
-            await db.execute(
-                text("""
-                    INSERT INTO document_sequences (company_id, document_type, prefix, separator, year_format, next_number, padding)
-                    VALUES (:c, :dt, :prefix, '/', 'YY', 1, 4)
-                    ON CONFLICT (company_id, document_type) DO NOTHING
-                """),
-                {"c": company_id, "dt": doc_type, "prefix": prefix},
-            )
+        # ── Starter setup ─────────────────────────────────────────────────────
+        # Units, stores, processes, document numbering, categories, colours and
+        # sizes, from the same module the Platform Admin uses for new companies.
+        await initialize_company(db, company_id, SEED_SECTIONS)
 
         await db.commit()
 
-        # ── Phase 0: Categories, Colours, Sizes, Products ─────────────────────
+        # ── Sample products (this local admin company only) ───────────────────
         await _seed_phase0(db, company_id)
 
         await db.commit()
@@ -211,55 +169,8 @@ async def seed():
 
 
 async def _seed_phase0(db: AsyncSession, company_id: str) -> None:
-    """Phase 0 master data: categories, colours, sizes, products."""
-
-    # ── Categories ────────────────────────────────────────────────────────────
-    categories = ["Yarn", "Fabric", "Trim", "Packing Material", "Finished Goods"]
-    for cat_name in categories:
-        await db.execute(
-            text("INSERT INTO categories (id, company_id, name) VALUES (:id, :c, :n) ON CONFLICT (company_id, name) DO NOTHING"),
-            {"id": str(uuid.uuid4()), "c": company_id, "n": cat_name},
-        )
-
-    # ── Sub-categories ────────────────────────────────────────────────────────
-    sub_cats = [
-        ("Yarn", "Viscose Lycra Yarn"), ("Yarn", "Ring Lycra Yarn"),
-        ("Fabric", "Single Jersey"), ("Fabric", "Double Jersey"), ("Fabric", "Rib Fabric"),
-        ("Trim", "Buttons"), ("Trim", "Elastic"), ("Trim", "Zipper"), ("Trim", "Label"),
-        ("Packing Material", "Inner Card"), ("Packing Material", "Poly Bag"), ("Packing Material", "Carton"),
-    ]
-    for cat_name, sub_name in sub_cats:
-        await db.execute(
-            text("""
-                INSERT INTO sub_categories (id, company_id, category_id, name)
-                SELECT :id, :c, cat.id, :sub
-                FROM categories cat WHERE cat.company_id = :c AND cat.name = :cat
-                ON CONFLICT DO NOTHING
-            """),
-            {"id": str(uuid.uuid4()), "c": company_id, "sub": sub_name, "cat": cat_name},
-        )
-
-    # ── Colours ───────────────────────────────────────────────────────────────
-    colours = [
-        ("White", "#FFFFFF"), ("Black", "#000000"), ("Pink", "#FFC0CB"),
-        ("Navy Blue", "#001F5B"), ("Red", "#CC0000"), ("Grey", "#808080"),
-        ("Brown", "#795548"), ("Yellow", "#FFEB3B"), ("Green", "#2E7D32"),
-        ("Orange", "#E65100"),
-    ]
-    for col_name, hex_code in colours:
-        await db.execute(
-            text("INSERT INTO colours (id, company_id, name, hex_code) VALUES (:id, :c, :n, :h) ON CONFLICT (company_id, name) DO NOTHING"),
-            {"id": str(uuid.uuid4()), "c": company_id, "n": col_name, "h": hex_code},
-        )
-
-    # ── Sizes ─────────────────────────────────────────────────────────────────
-    sizes = [("XS", 1), ("S", 2), ("M", 3), ("L", 4), ("XL", 5), ("XXL", 6), ("XXXL", 7),
-             ("3M", 10), ("6M", 11), ("9M", 12), ("12M", 13), ("18M", 14), ("24M", 15)]
-    for sz_name, sort in sizes:
-        await db.execute(
-            text("INSERT INTO sizes (id, company_id, name, sort_order) VALUES (:id, :c, :n, :s) ON CONFLICT (company_id, name) DO NOTHING"),
-            {"id": str(uuid.uuid4()), "c": company_id, "n": sz_name, "s": sort},
-        )
+    """Sample products and style variants (categories, colours and sizes come
+    from initialize_company)."""
 
     await db.flush()
 

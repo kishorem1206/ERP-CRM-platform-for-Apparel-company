@@ -1114,9 +1114,12 @@ async def assign_lead(lead_id: UUID, body: LeadAssignIn, db: DBSession, user: Au
 @router.get("/leads/{lead_id}/assignment-history")
 async def get_assignment_history(lead_id: UUID, db: DBSession, user: AuthUser):
     user.require("crm.view")
+    # Only through a lead of the user's own company (the history rows have no
+    # company of their own).
     result = await db.execute(
         select(CrmLeadAssignmentHistory)
-        .where(CrmLeadAssignmentHistory.lead_id == lead_id)
+        .join(CrmLead, CrmLead.id == CrmLeadAssignmentHistory.lead_id)
+        .where(CrmLeadAssignmentHistory.lead_id == lead_id, CrmLead.company_id == user.company_id)
         .order_by(CrmLeadAssignmentHistory.changed_at)
     )
     return ApiResponse(
@@ -1210,7 +1213,8 @@ async def list_assignable_users(db: DBSession, user: AuthUser):
     )
     return ApiResponse(
         success=True,
-        data=[AssignableUserOut(id=uid, name=name, email=email) for uid, name, email in result.all()],
+        # A user without a full name (e.g. a new Company Admin) is shown by email.
+        data=[AssignableUserOut(id=uid, name=name or email, email=email) for uid, name, email in result.all()],
     )
 
 
@@ -2724,6 +2728,19 @@ async def import_leads_csv(
         a_id = UUID(assigned_to) if assigned_to else None
     except ValueError as exc:
         raise HTTPException(400, f"Invalid UUID in form fields: {exc}") from exc
+
+    # Form fields are not seen by the tenant guard (it reads JSON bodies), so
+    # check here: the pipeline and assignee must be this company's, and the
+    # stage must belong to that pipeline.
+    owns_pipeline = (await db.execute(select(CrmPipeline.id).where(
+        CrmPipeline.id == p_id, CrmPipeline.company_id == user.company_id))).first()
+    owns_stage = (await db.execute(select(CrmPipelineStage.id).where(
+        CrmPipelineStage.id == s_id, CrmPipelineStage.pipeline_id == p_id))).first()
+    if not owns_pipeline or not owns_stage:
+        raise HTTPException(404, {"code": "NOT_FOUND", "message": "Pipeline or stage not found"})
+    if a_id and not (await db.execute(select(User.id).where(
+            User.id == a_id, User.company_id == user.company_id))).first():
+        raise HTTPException(404, {"code": "NOT_FOUND", "message": "Assigned user not found"})
 
     now = _now()
     imported = 0

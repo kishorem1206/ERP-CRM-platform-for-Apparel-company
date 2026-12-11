@@ -23,6 +23,9 @@ class User(BaseModel):
     locked_until: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     totp_secret: Mapped[str | None] = mapped_column(String(64))
     totp_enabled: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
+    # Set for a Company Admin created by the Platform Owner with a temporary
+    # password: every company API is refused until they choose their own.
+    must_change_password: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False, server_default="false")
 
 
 class Role(BaseModel):

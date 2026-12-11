@@ -17,6 +17,7 @@ from sqlalchemy import func, select
 from app.api.v1.deps import AuthUser, DBSession
 from app.models.production import Style, StyleImage
 from app.schemas.base import ApiResponse
+from app.services.storage_quota import ensure_room
 
 router = APIRouter(prefix="/production/styles", tags=["production"])
 
@@ -116,6 +117,7 @@ async def upload_image(
         raise HTTPException(413, "Pictures can be up to 25 MB")
     name = (file.filename or "picture").strip()[:300]
     stored, mime, width, height = _prepare(data, name, (file.content_type or "").lower())
+    await ensure_room(db, user.company_id, len(stored))
 
     img = StyleImage(
         company_id=user.company_id, style_id=style_id, kind=kind, file_name=name, mime_type=mime,

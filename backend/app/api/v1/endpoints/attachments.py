@@ -8,12 +8,30 @@ from app.api.v1.deps import AuthUser, DBSession
 from app.models.master import FileAttachment
 from app.schemas.base import ApiResponse
 from app.core.config import settings
+from app.services.storage_quota import ensure_room
 from app.services.storage import DB_PREFIX, delete_file, get_presigned_url, upload_file
+from app.services.tenant import FIELD_TABLES, foreign_ids
 
 router = APIRouter()
 
 MAX_FILE_SIZE = 20 * 1024 * 1024  # 20 MB
 ALLOWED_MIME_PREFIXES = ("image/", "application/pdf", "application/vnd.", "text/csv", "text/plain")
+
+# Which record an attachment's entity_type points at (tenant guard field name).
+ENTITY_FIELDS = {
+    "fabric_production": "production_id",
+    "production_lot": "production_lot_id",
+    "production_stage": "stage_id",
+}
+
+
+async def _entity_is_own(db, company_id, entity_type: str, entity_id: uuid.UUID) -> bool:
+    """A file may only be attached to the company's own record. (Upload form
+    fields are not seen by the tenant guard, which reads JSON bodies.) For an
+    entity type not listed above, the id must not belong to another company
+    in any table the guard knows."""
+    fields = [ENTITY_FIELDS[entity_type]] if entity_type in ENTITY_FIELDS else sorted(FIELD_TABLES)
+    return not await foreign_ids(db, company_id, [(f, entity_id) for f in fields])
 
 
 @router.post("/attachments/upload")
@@ -24,9 +42,18 @@ async def upload(
     entity_type: str = Form(...),
     entity_id: str = Form(...),
 ):
+    try:
+        entity_uuid = uuid.UUID(entity_id)
+    except ValueError:
+        raise HTTPException(status_code=422, detail="Invalid entity id.")
+    if not await _entity_is_own(db, user.company_id, entity_type, entity_uuid):
+        raise HTTPException(status_code=404, detail={"code": "NOT_FOUND", "message": "Record not found"})
+
     data = await file.read()
     if len(data) > MAX_FILE_SIZE:
         raise HTTPException(status_code=413, detail="File exceeds 20 MB limit.")
+    if settings.STORAGE_BACKEND == "db":
+        await ensure_room(db, user.company_id, len(data))
 
     mime = file.content_type or ""
     if not any(mime.startswith(p) for p in ALLOWED_MIME_PREFIXES):
@@ -47,7 +74,7 @@ async def upload(
     record = FileAttachment(
         company_id=user.company_id,
         entity_type=entity_type,
-        entity_id=uuid.UUID(entity_id),
+        entity_id=entity_uuid,
         file_name=file.filename or "upload",
         file_url=file_url,
         file_size=size,

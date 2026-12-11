@@ -637,7 +637,7 @@ async def add_stage_entry(stage_id: UUID, body: StageEntryCreate, db: DBSession,
     user.require("production.edit")
     svc = ProductionService(db)
     try:
-        entry = await svc.add_stage_entry(stage_id, body, user.user_id)
+        entry = await svc.add_stage_entry(stage_id, body, user.user_id, company_id=user.company_id)
     except QuantityValidationError as exc:
         raise HTTPException(422, str(exc))
     return ApiResponse(success=True, data=StageEntryOut.model_validate(entry))

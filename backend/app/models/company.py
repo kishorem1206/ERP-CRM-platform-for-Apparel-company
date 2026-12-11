@@ -15,6 +15,11 @@ class Company(Base):
 
     id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
     name: Mapped[str] = mapped_column(String(200), nullable=False)
+    # 'active' or 'suspended'; a suspended company's users cannot sign in or
+    # use an existing session.
+    status: Mapped[str] = mapped_column(String(20), nullable=False, default="active", server_default="active")
+    suspended_at: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True))
+    created_by_platform_admin_id: Mapped[Optional[uuid.UUID]] = mapped_column(UUID(as_uuid=True))
     gstin: Mapped[Optional[str]] = mapped_column(String(15))
     pan: Mapped[Optional[str]] = mapped_column(String(10))
     address: Mapped[Optional[str]] = mapped_column(Text)

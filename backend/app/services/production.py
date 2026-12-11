@@ -2193,13 +2193,15 @@ class ProductionService:
             raise BusinessRulesError("fabric_not_ready", blockers[0])
 
     async def add_stage_entry(
-        self, stage_id: UUID, body: StageEntryCreate, user_id: UUID,
+        self, stage_id: UUID, body: StageEntryCreate, user_id: UUID, *, company_id: UUID | None = None,
     ) -> ProductionStageEntry:
-        stage_res = await self.db.execute(
-            select(ProductionStage).where(ProductionStage.id == stage_id)
-            .options(selectinload(ProductionStage.challans))
-        )
-        stage = stage_res.scalar_one_or_none()
+        q = select(ProductionStage).where(ProductionStage.id == stage_id).options(selectinload(ProductionStage.challans))
+        if company_id is not None:
+            # Only a stage of this company's own lot.
+            q = q.join(ProductionLot, ProductionLot.id == ProductionStage.production_lot_id).where(ProductionLot.company_id == company_id)
+        stage = (await self.db.execute(q)).scalar_one_or_none()
+        if company_id is not None and stage is None:
+            raise BusinessRulesError("NOT_FOUND", "Stage not found")
         pieces_in = body.pieces_in
         if stage is not None and stage.stage_type == "cutting":
             # Cutting takes fabric in by weight and gives pieces out, so its

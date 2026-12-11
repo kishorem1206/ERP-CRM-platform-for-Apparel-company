@@ -513,8 +513,10 @@ class SalesService:
             ))
 
             # Update SO item delivered_qty
+            # Only a line of this delivery's own (company-checked) sales order.
             so_item_res = await self.db.execute(
-                select(SalesOrderItem).where(SalesOrderItem.id == item_data.so_item_id)
+                select(SalesOrderItem).where(SalesOrderItem.id == item_data.so_item_id,
+                                             SalesOrderItem.sales_order_id == so.id)
             )
             so_item = so_item_res.scalar_one_or_none()
             if so_item:

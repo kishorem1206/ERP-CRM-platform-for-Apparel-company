@@ -1,0 +1,97 @@
+"use client";
+import { useEffect, useState } from "react";
+import { useRouter } from "next/navigation";
+import { useQueryClient } from "@tanstack/react-query";
+import { useForm } from "react-hook-form";
+import { zodResolver } from "@hookform/resolvers/zod";
+import { z } from "zod";
+import api from "@/lib/api";
+import { AUTH_ME_QUERY_KEY } from "@/lib/permissions";
+
+const schema = z
+  .object({
+    current_password: z.string().min(1, "Enter the temporary password"),
+    new_password: z.string().min(8, "At least 8 characters"),
+    confirm: z.string(),
+  })
+  .refine((d) => d.new_password === d.confirm, { message: "Passwords do not match", path: ["confirm"] });
+type FormData = z.infer<typeof schema>;
+
+const input =
+  "w-full border rounded-md px-3 py-2 text-sm bg-background outline-none focus:ring-2 focus:ring-primary/30";
+
+// Shown after the first sign-in with a temporary password: the user must
+// choose their own before any other page opens.
+export default function ChangePasswordPage() {
+  const router = useRouter();
+  const queryClient = useQueryClient();
+  const [error, setError] = useState<string | null>(null);
+  const { register, handleSubmit, formState: { errors, isSubmitting } } = useForm<FormData>({
+    resolver: zodResolver(schema),
+  });
+
+  useEffect(() => {
+    if (!localStorage.getItem("access_token")) router.replace("/login");
+  }, [router]);
+
+  async function onSubmit(data: FormData) {
+    setError(null);
+    try {
+      await api.post("/auth/change-password", {
+        current_password: data.current_password,
+        new_password: data.new_password,
+      });
+      queryClient.removeQueries({ queryKey: AUTH_ME_QUERY_KEY });
+      router.replace("/dashboard");
+    } catch (err: unknown) {
+      const detail = (err as { response?: { data?: { error?: unknown } } })?.response?.data?.error;
+      setError(
+        typeof detail === "string"
+          ? detail
+          : (detail as { message?: string } | null)?.message ?? "Could not change the password."
+      );
+    }
+  }
+
+  return (
+    <div className="min-h-screen flex items-center justify-center bg-background">
+      <div className="w-full max-w-sm space-y-6">
+        <div className="text-center">
+          <h1 className="text-2xl font-semibold">Set your password</h1>
+          <p className="text-sm text-muted-foreground mt-1">
+            You signed in with a temporary password. Choose your own to continue.
+          </p>
+        </div>
+        <form onSubmit={handleSubmit(onSubmit)} className="space-y-4 bg-card border rounded-xl p-6">
+          <div className="space-y-1">
+            <label className="text-sm font-medium">Temporary password</label>
+            <input {...register("current_password")} type="password" autoComplete="current-password" className={input} />
+            {errors.current_password && <p className="text-xs text-violet-500">{errors.current_password.message}</p>}
+          </div>
+          <div className="space-y-1">
+            <label className="text-sm font-medium">New password</label>
+            <input {...register("new_password")} type="password" autoComplete="new-password" className={input} />
+            {errors.new_password && <p className="text-xs text-violet-500">{errors.new_password.message}</p>}
+          </div>
+          <div className="space-y-1">
+            <label className="text-sm font-medium">Confirm new password</label>
+            <input {...register("confirm")} type="password" autoComplete="new-password" className={input} />
+            {errors.confirm && <p className="text-xs text-violet-500">{errors.confirm.message}</p>}
+          </div>
+          {error && (
+            <p className="text-xs text-violet-500 bg-violet-50 dark:bg-violet-950/30 border border-violet-200 dark:border-violet-800 rounded-md px-3 py-2">
+              {error}
+            </p>
+          )}
+          <button
+            type="submit"
+            disabled={isSubmitting}
+            className="w-full bg-primary text-primary-foreground rounded-md py-2 text-sm font-medium hover:bg-primary/90 transition-colors disabled:opacity-60"
+          >
+            {isSubmitting ? "Saving…" : "Save and continue"}
+          </button>
+        </form>
+      </div>
+    </div>
+  );
+}

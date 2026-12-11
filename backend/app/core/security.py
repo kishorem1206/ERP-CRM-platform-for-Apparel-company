@@ -16,6 +16,11 @@ OTP_TTL = 600        # 10 minutes
 TOTP_ISSUER = "Apparel ERP"
 
 
+def normalize_email(email: str) -> str:
+    """One email = one login across the platform, whatever its case or spacing."""
+    return (email or "").strip().lower()
+
+
 def hash_password(plain: str) -> str:
     return pwd_context.hash(plain)
 
@@ -172,3 +177,12 @@ async def clear_pending_2fa(session_id: str) -> None:
         await r.delete(f"erp:2fa:{session_id}", f"erp:2fa:{session_id}:fails")
     finally:
         await r.aclose()
+
+
+# ─── Platform Owner tokens ───────────────────────────────────────────────────
+# A different token type from company users ("access"), so neither side's
+# token is ever accepted by the other side's endpoints.
+
+def create_platform_token(admin_id, session_id, expires_at: datetime) -> str:
+    data = {"sub": str(admin_id), "sid": str(session_id), "type": "platform", "exp": expires_at}
+    return jwt.encode(data, settings.JWT_SECRET_KEY, algorithm=settings.JWT_ALGORITHM)

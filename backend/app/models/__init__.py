@@ -1,5 +1,6 @@
 from app.models.company import Company
 from app.models.user import User, Role, Permission, RolePermission, UserRole, RefreshToken
+from app.models.platform import PlatformAdmin, PlatformSession, PlatformAuditLog
 from app.models.master import (
     Unit, Category, SubCategory, Brand, Colour, Size,
     HsnCode, Warehouse, WarehouseLocation, Product, ProductVariant, FileAttachment,

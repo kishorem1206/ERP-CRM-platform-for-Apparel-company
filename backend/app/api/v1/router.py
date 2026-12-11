@@ -1,8 +1,12 @@
-from fastapi import APIRouter
+from fastapi import APIRouter, Depends
 
-from app.api.v1.endpoints import cron, documents, admin, attachments, auth, health, agents, crm, notifications, products, master, purchase, sales, production, finance, inventory, reports, materials, whatsapp, retail, style_images, dyeing, fabric, lot_allocations
+from app.api.v1.endpoints import cron, documents, admin, attachments, auth, health, agents, crm, notifications, products, master, purchase, sales, production, finance, inventory, reports, materials, whatsapp, retail, style_images, dyeing, fabric, lot_allocations, platform
 
-api_router = APIRouter()
+from app.api.v1.tenant_guard import tenant_guard
+
+# Every route checks that the record ids it is given (path, query, JSON body)
+# belong to the signed-in user's company; see tenant_guard.py.
+api_router = APIRouter(dependencies=[Depends(tenant_guard)])
 
 api_router.include_router(health.router, tags=["health"])
 # Also under /api/v1 so a host that only exposes the web server (which proxies
@@ -32,3 +36,5 @@ api_router.include_router(whatsapp.router, prefix="/api/v1", tags=["whatsapp"])
 api_router.include_router(documents.router, prefix="/api/v1", tags=["documents"])
 api_router.include_router(retail.router, prefix="/api/v1", tags=["retail"])
 api_router.include_router(cron.router, prefix="/api/v1", tags=["internal"])
+# Platform Owner area: its own login and token type, never a company token.
+api_router.include_router(platform.router, prefix="/api/v1", tags=["platform"])

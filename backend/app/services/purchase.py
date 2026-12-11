@@ -591,10 +591,15 @@ class PurchaseService:
             # against an already-exceeded PO item doesn't double-count.
             excess_qty = None
             if item_data.po_item_id:
+                # Only a line of one of this company's own POs.
                 po_item_result = await self.db.execute(
-                    select(PurchaseOrderItem).where(PurchaseOrderItem.id == item_data.po_item_id)
+                    select(PurchaseOrderItem)
+                    .join(PurchaseOrder, PurchaseOrder.id == PurchaseOrderItem.purchase_order_id)
+                    .where(PurchaseOrderItem.id == item_data.po_item_id, PurchaseOrder.company_id == company_id)
                 )
                 po_item = po_item_result.scalar_one_or_none()
+                if po_item is None:
+                    raise BusinessRulesError("NOT_FOUND", "PO line not found")
                 if po_item:
                     old_cumulative = po_item.received_qty
                     new_cumulative = old_cumulative + item_data.accepted_qty
@@ -777,7 +782,9 @@ class PurchaseService:
 
             if item.po_item_id and delta != 0:
                 po_item = (await self.db.execute(
-                    select(PurchaseOrderItem).where(PurchaseOrderItem.id == item.po_item_id)
+                    select(PurchaseOrderItem)
+                    .join(PurchaseOrder, PurchaseOrder.id == PurchaseOrderItem.purchase_order_id)
+                    .where(PurchaseOrderItem.id == item.po_item_id, PurchaseOrder.company_id == company_id)
                 )).scalar_one_or_none()
                 if po_item:
                     before_this_grn = po_item.received_qty - item.accepted_qty

@@ -40,6 +40,9 @@ class Settings(BaseSettings):
     DATABASE_URL: str
     DB_POOL_SIZE: int = 10
     DB_MAX_OVERFLOW: int = 20
+    # Row-level security backstop (migration 084): company requests run as the
+    # restricted role erp_app, limited to their own company's rows.
+    DB_TENANT_RLS: bool = False
     POSTGRES_HOST: str = "postgres"
     POSTGRES_PORT: int = 5432
     POSTGRES_DB: str = "apparel_erp"
@@ -63,6 +66,12 @@ class Settings(BaseSettings):
     # Scheduled jobs — POST /api/v1/internal/cron/tick must carry this value in
     # the X-Cron-Secret header. Empty disables the endpoint entirely.
     CRON_SECRET: str = ""
+
+    # Platform Owner account, created once by the seed if both are set and no
+    # platform admin with this email exists. Never overwritten afterwards.
+    PLATFORM_ADMIN_EMAIL: str = ""
+    PLATFORM_ADMIN_PASSWORD: str = ""
+    PLATFORM_SESSION_HOURS: int = 8
 
     # AI — OpenAI-compatible endpoint
     LLM_PROVIDER: str = ""
@@ -91,6 +100,8 @@ class Settings(BaseSettings):
     # on hosts whose disk is wiped (Render). s3: AWS S3 / Cloudflare R2.
     # local: a mounted folder (docker-compose dev).
     STORAGE_BACKEND: Literal["db", "local", "s3"] = "db"
+    # Most file storage (MB) one company may keep in the shared database; 0 = no limit.
+    COMPANY_STORAGE_LIMIT_MB: int = 200
     STORAGE_LOCAL_PATH: str = "/media"
     AWS_ACCESS_KEY_ID: str = ""
     AWS_SECRET_ACCESS_KEY: str = ""

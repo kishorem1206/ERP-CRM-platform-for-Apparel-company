@@ -49,6 +49,15 @@ api.interceptors.response.use(
     const isStalePermission =
       status === 403 && errMsg.startsWith("Permission required:");
 
+    // A temporary password must be replaced before anything else works.
+    const errCode = (error.response?.data as { error?: { code?: string } } | undefined)?.error?.code;
+    if (status === 403 && errCode === "PASSWORD_CHANGE_REQUIRED") {
+      if (typeof window !== "undefined" && window.location.pathname !== "/change-password") {
+        window.location.href = "/change-password";
+      }
+      return Promise.reject(error);
+    }
+
     if ((status === 401 || isStalePermission) && original && !original._retry) {
       original._retry = true;
       try {

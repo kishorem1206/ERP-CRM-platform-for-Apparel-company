@@ -49,7 +49,7 @@ export default function LoginPage() {
       if (token) {
         localStorage.setItem("access_token", token);
         queryClient.removeQueries({ queryKey: AUTH_ME_QUERY_KEY });
-        router.push("/dashboard");
+        router.push(payload?.must_change_password ? "/change-password" : "/dashboard");
       }
     } catch (err: unknown) {
       const detail = (err as { response?: { data?: { error?: unknown } } })?.response?.data?.error;
@@ -68,15 +68,17 @@ export default function LoginPage() {
       if (token) {
         localStorage.setItem("access_token", token);
         queryClient.removeQueries({ queryKey: AUTH_ME_QUERY_KEY });
-        router.push("/dashboard");
+        router.push(res.data?.data?.must_change_password ? "/change-password" : "/dashboard");
       }
     } catch (err: unknown) {
       // App error envelope: { success: false, error: "<str>" }
       const detail = (err as { response?: { data?: { error?: unknown } } })?.response?.data?.error;
-      const message = typeof detail === "string" ? detail : "Invalid 2FA code. Please try again.";
+      const message = typeof detail === "string"
+        ? detail
+        : (detail as { message?: string } | null)?.message ?? "Invalid 2FA code. Please try again.";
       setError(message);
       // The 2FA session has ended (expired or too many wrong codes): restart from the password step.
-      if (/session|too many/i.test(message)) setSessionId(null);
+      if (/session|too many|suspended/i.test(message)) setSessionId(null);
     }
   }
 

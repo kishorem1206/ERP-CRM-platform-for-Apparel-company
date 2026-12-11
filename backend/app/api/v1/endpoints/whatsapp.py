@@ -1,3 +1,4 @@
+import logging
 from datetime import datetime, timezone
 from typing import Any
 from uuid import UUID
@@ -11,6 +12,7 @@ from app.api.v1.deps import AuthUser, DBSession
 from app.core.config import settings
 from app.db.session import AsyncSessionLocal
 from app.models.company import Company
+from app.models.user import User
 from app.models.whatsapp import (
     WhatsappAutomationLog,
     WhatsappAutomationRule,
@@ -32,6 +34,7 @@ from app.schemas.whatsapp import (
     TemplateOut,
 )
 
+logger = logging.getLogger(__name__)
 router = APIRouter(prefix="/whatsapp", tags=["whatsapp"])
 
 _META_API = "https://graph.facebook.com/v19.0"
@@ -87,10 +90,19 @@ async def verify_webhook(
 async def _process_inbound_messages(payload: dict[str, Any]) -> None:
     async with AsyncSessionLocal() as db:
         try:
-            company_row = await db.execute(select(Company).limit(1))
-            company = company_row.scalar_one_or_none()
-            if not company:
+            # The WhatsApp number is one app-wide setting, not per company, so
+            # an inbound message can only be filed safely while exactly one
+            # company is actually in use (has active users). With more than
+            # one, it is dropped rather than put into the wrong company's
+            # inbox, until each company gets its own WhatsApp settings.
+            in_use = (await db.execute(
+                select(Company).where(Company.id.in_(select(User.company_id).where(User.is_active.is_(True)))).limit(2)
+            )).scalars().all()
+            if len(in_use) != 1:
+                if in_use:
+                    logger.warning("WhatsApp inbound message dropped: more than one company is in use and WhatsApp settings are not per company yet")
                 return
+            company = in_use[0]
 
             for entry in payload.get("entry", []):
                 for change in entry.get("changes", []):

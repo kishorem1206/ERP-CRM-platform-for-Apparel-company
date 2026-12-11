@@ -2,12 +2,14 @@ from datetime import datetime, timezone
 from uuid import UUID
 
 from fastapi import APIRouter, HTTPException, status
-from sqlalchemy import delete, select
+from sqlalchemy import delete, func, select
+from sqlalchemy.exc import IntegrityError
 
 from app.api.v1.deps import AuthUser, DBSession
-from app.core.security import hash_password
+from app.core.security import hash_password, normalize_email
 from app.models.company import Company
 from app.models.user import Permission, Role, RolePermission, User, UserRole
+from app.services.identity import revoke_all_refresh_tokens
 from app.schemas.admin import (
     AssignRoleBody,
     CompanyOut,
@@ -79,13 +81,15 @@ async def list_users(user: AuthUser, db: DBSession):
 @router.post("/admin/users", response_model=ApiResponse, status_code=201)
 async def create_user(body: UserCreate, user: AuthUser, db: DBSession):
     user.require("admin.users")
-    exists = await db.execute(select(User).where(User.email == body.email))
-    if exists.scalar_one_or_none():
+    # One email = one login across every company, whatever its case.
+    email = normalize_email(body.email)
+    exists = await db.execute(select(User.id).where(func.lower(User.email) == email))
+    if exists.first():
         raise HTTPException(status_code=409, detail="Email already in use")
     now = datetime.now(timezone.utc)
     new_user = User(
         company_id=user.company_id,
-        email=body.email,
+        email=email,
         hashed_password=hash_password(body.password),
         full_name=body.full_name,
         phone=body.phone,
@@ -95,7 +99,12 @@ async def create_user(body: UserCreate, user: AuthUser, db: DBSession):
         updated_at=now,
     )
     db.add(new_user)
-    await db.flush()
+    try:
+        await db.flush()
+    except IntegrityError:
+        # Lost a race with another request creating the same email.
+        await db.rollback()
+        raise HTTPException(status_code=409, detail="Email already in use")
     for rid in body.role_ids:
         db.add(UserRole(user_id=new_user.id, role_id=rid))
     await db.commit()
@@ -119,6 +128,8 @@ async def update_user(user_id: UUID, body: UserUpdate, user: AuthUser, db: DBSes
     if body.phone is not None:
         target.phone = body.phone
     if body.is_active is not None:
+        if target.is_active and not body.is_active:
+            await revoke_all_refresh_tokens(db, target.id)  # signs them out everywhere
         target.is_active = body.is_active
     target.updated_at = datetime.now(timezone.utc)
     await db.commit()
