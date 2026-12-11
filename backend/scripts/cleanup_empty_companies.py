@@ -24,6 +24,7 @@ from __future__ import annotations
 
 import argparse
 import asyncio
+import os
 import sys
 from urllib.parse import urlsplit
 
@@ -45,10 +46,16 @@ LOCAL_HOSTS = {"postgres", "localhost", "127.0.0.1"}
 def assert_local() -> None:
     # The database host decides: only the local docker container or this
     # machine. (APP_ENV alone is not enough; the local stack may run with
-    # APP_ENV=production.)
+    # APP_ENV=production.) A remote database is allowed only for an explicit,
+    # owner-approved run: CLEANUP_CONFIRM_HOST must name that exact host, and
+    # --expect must match how many companies qualify.
     host = urlsplit(settings.DATABASE_URL).hostname or ""
-    if host not in LOCAL_HOSTS:
-        sys.exit(f"Refusing to run: database host {host!r} is not local. Local development only.")
+    if host in LOCAL_HOSTS:
+        return
+    if os.environ.get("CLEANUP_CONFIRM_HOST") != host:
+        sys.exit(f"Refusing to run: database host {host!r} is not local. "
+                 "Set CLEANUP_CONFIRM_HOST to that host for an approved run.")
+    print(f"Running against remote host {host} (confirmed).")
 
 
 async def _company_tables(conn: AsyncConnection) -> list[str]:
@@ -108,8 +115,11 @@ async def delete_companies(conn: AsyncConnection, candidates: list[dict]) -> lis
     return deleted
 
 
-async def main(apply: bool) -> None:
+async def main(apply: bool, expect: int | None) -> None:
     assert_local()
+    host = urlsplit(settings.DATABASE_URL).hostname or ""
+    if apply and host not in LOCAL_HOSTS and expect is None:
+        sys.exit("Refusing to delete on a remote database without --expect N.")
     async with engine.connect() as conn:
         total = (await conn.execute(text("SELECT count(*) FROM companies"))).scalar()
         found = await find_empty_companies(conn)
@@ -123,12 +133,18 @@ async def main(apply: bool) -> None:
         if not apply:
             print("Dry run: nothing deleted. Re-run with --apply to delete.")
             return
+        if expect is not None and len(found) != expect:
+            sys.exit(f"Refusing to delete: expected {expect} to qualify, found {len(found)}. Nothing deleted.")
         async with conn.begin():  # one transaction: all deleted, or none
             deleted = await delete_companies(conn, found)
+            if expect is not None and len(deleted) != expect:
+                raise RuntimeError(f"Expected to delete {expect}, would delete {len(deleted)}; rolled back.")
         print(f"Deleted {len(deleted)} companies.")
 
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     parser.add_argument("--apply", action="store_true", help="delete (default is a dry run)")
-    asyncio.run(main(parser.parse_args().apply))
+    parser.add_argument("--expect", type=int, help="exact number that must qualify (required to delete remotely)")
+    args = parser.parse_args()
+    asyncio.run(main(args.apply, args.expect))
