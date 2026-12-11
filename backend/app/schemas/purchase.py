@@ -132,6 +132,7 @@ class POItemOut(BaseModel):
     variant_id: UUID | None
     unit_id: UUID
     product_name: str | None = None
+    product_code: str | None = None
     unit_name: str | None = None
     ordered_qty: Decimal
     received_qty: Decimal

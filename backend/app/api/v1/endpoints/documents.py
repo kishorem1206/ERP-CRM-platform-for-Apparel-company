@@ -58,6 +58,21 @@ def _item_name(item, products, variants) -> tuple[str, str | None]:
     return name, (f"SKU {sku}" if sku else None)
 
 
+async def _product_codes(db, product_ids) -> dict:
+    if not product_ids:
+        return {}
+    return dict((await db.execute(select(Product.id, Product.code).where(Product.id.in_(product_ids)))).all())
+
+
+def _purchase_item_name(item, products, variants, codes) -> tuple[str, str | None]:
+    """Purchase lines are mostly raw materials with no variant: their product
+    code is their SKU, so print it so the vendor can match the line."""
+    name, sub = _item_name(item, products, variants)
+    if sub is None and not getattr(item, "description", None) and codes.get(item.product_id):
+        sub = f"SKU {codes[item.product_id]}"
+    return name, sub
+
+
 def _tax_totals(taxable, cgst, sgst, igst, total) -> list[tuple[str, str]]:
     rows = [("Taxable value", inr(taxable))]
     if cgst:
@@ -280,9 +295,11 @@ async def purchase_order_pdf(po_id: UUID, db: DBSession, user: AuthUser, hide: s
         db, {i.product_id for i in po.items}, {i.variant_id for i in po.items if i.variant_id},
         {i.unit_id for i in po.items},
     )
+    codes = await _product_codes(db, {i.product_id for i in po.items})
     items = [
         {
-            "description": _item_name(i, products, variants)[0], "sub": _item_name(i, products, variants)[1],
+            "description": _purchase_item_name(i, products, variants, codes)[0],
+            "sub": _purchase_item_name(i, products, variants, codes)[1],
             "hsn": None, "qty": qty(i.ordered_qty), "unit": units.get(i.unit_id),
             "rate": inr(i.unit_price), "discount": qty(i.discount_pct) if i.discount_pct else None,
             "amount": inr(i.taxable_amount),
@@ -311,12 +328,14 @@ async def goods_receipt_pdf(entry_id: UUID, db: DBSession, user: AuthUser, hide:
         db, {i.product_id for i in e.items}, {i.variant_id for i in e.items if i.variant_id},
         {i.unit_id for i in e.items},
     )
+    codes = await _product_codes(db, {i.product_id for i in e.items})
     po_number = None
     if e.purchase_order_id:
         po_number = (await db.execute(select(PurchaseOrder.po_number).where(PurchaseOrder.id == e.purchase_order_id))).scalar()
     items = [
         {
-            "description": _item_name(i, products, variants)[0], "sub": _item_name(i, products, variants)[1],
+            "description": _purchase_item_name(i, products, variants, codes)[0],
+            "sub": _purchase_item_name(i, products, variants, codes)[1],
             "hsn": None,
             "qty": f"{qty(i.accepted_qty)} / {qty(i.received_qty)}",
             "unit": units.get(i.unit_id),

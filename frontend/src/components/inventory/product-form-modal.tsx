@@ -214,7 +214,7 @@ export function ProductFormModal({ productId, onClose }: { productId?: string; o
 
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
             <div className="space-y-1">
-              <label className="text-xs font-medium">Code {!isEdit && <span className="text-[#1D0DB0]">*</span>}</label>
+              <label className="text-xs font-medium">SKU {!isEdit && <span className="text-[#1D0DB0]">*</span>}</label>
               {isEdit ? (
                 <input value={form.code} disabled className={`${inputCls} bg-muted text-muted-foreground`} />
               ) : (

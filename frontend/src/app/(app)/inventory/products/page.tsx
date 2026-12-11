@@ -45,7 +45,7 @@ function getColumns(
   onMerge: (id: string) => void,
   mergeTargetNames: Record<string, string>,
 ): Column<Record<string, unknown>>[] { return [
-  { key: "code", header: "Code", sortable: true },
+  { key: "code", header: "SKU", sortable: true },
   { key: "name", header: "Name", sortable: true },
   {
     key: "product_type",
@@ -58,7 +58,7 @@ function getColumns(
   },
   { key: "category_name", header: "Sub-category", sortable: true },
   {
-    key: "variants", header: "SKUs", className: "text-right",
+    key: "variants", header: "Variants", className: "text-right",
     render: (row) => {
       const n = (row.variants as unknown[] | undefined)?.length ?? 0;
       return <span className="text-xs text-muted-foreground">{n || "—"}</span>;
@@ -346,7 +346,7 @@ export default function ProductsPage() {
           <input
             value={search}
             onChange={(e) => setSearch(e.target.value)}
-            placeholder="Search code or name..."
+            placeholder="Search SKU or name..."
             className="text-sm bg-transparent outline-none w-full"
           />
         </div>

@@ -19,6 +19,7 @@ interface POItem {
   id: string;
   product_id: string;
   product_name: string | null;
+  product_code: string | null;
   unit_id: string;
   unit_name: string | null;
   ordered_qty: string;
@@ -178,7 +179,10 @@ function ReceiptPanel({ po, onChanged }: { po: PO; onChanged: () => void }) {
           <tbody>
             {lines.map(({ it, ordered, received, state }) => (
               <tr key={it.id} className="border-b border-border last:border-0">
-                <td className="py-2 pr-3">{it.product_name ?? "—"}</td>
+                <td className="py-2 pr-3">
+                  {it.product_name ?? "—"}
+                  {it.product_code && <div className="text-[11px] text-muted-foreground">SKU {it.product_code}</div>}
+                </td>
                 <td className="py-2 pr-3 text-right tabular-nums">{fmtQty(ordered)} {it.unit_name ?? ""}</td>
                 <td className="py-2 pr-3 text-right tabular-nums">{fmtQty(received)}</td>
                 <td className="py-2 pr-3 text-right tabular-nums">{Number(it.tolerance_pct) ? `±${Number(it.tolerance_pct)}%` : "—"}</td>

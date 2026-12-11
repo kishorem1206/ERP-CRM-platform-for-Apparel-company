@@ -88,7 +88,7 @@ function AddPOModal({ onClose }: { onClose: () => void }) {
   });
   const { data: products } = useQuery({
     queryKey: ["products-list"],
-    queryFn: async () => (await api.get("/products?page_size=200")).data.data as { id: string; name: string; product_type: string; unit_id: string | null; gst_rate?: number | string | null }[],
+    queryFn: async () => (await api.get("/products?page_size=200")).data.data as { id: string; code: string; name: string; product_type: string; unit_id: string | null; gst_rate?: number | string | null }[],
   });
   const selectedVendor = (vendors ?? []).find((v) => v.id === vendorId);
   const availableProducts = selectedVendor?.supplies_product_types?.length
@@ -228,11 +228,12 @@ function AddPOModal({ onClose }: { onClose: () => void }) {
                         <SearchableSelect
                           value={it.product_id}
                           onChange={(v) => pickProduct(i, v)}
-                          placeholder="Select…"
+                          placeholder="Search SKU or name…"
                           accent={BLUE}
                           options={availableProducts.map((p) => ({
                             value: p.id,
                             label: p.name,
+                            meta: p.code,
                           }))}
                         />
                       </td>

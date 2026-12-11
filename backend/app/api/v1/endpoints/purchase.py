@@ -55,14 +55,16 @@ async def _po_detail(db, po: PurchaseOrder) -> PurchaseOrderOut:
     """The PO with its lines' product and unit names, and who asked to close
     it and who closed it — so the PO page needs no other lists to read it."""
     out = _po_out(po)
-    products = dict((await db.execute(
-        select(Product.id, Product.name).where(Product.id.in_({i.product_id for i in out.items}))
-    )).all()) if out.items else {}
+    products = {r.id: r for r in (await db.execute(
+        select(Product.id, Product.name, Product.code).where(Product.id.in_({i.product_id for i in out.items}))
+    )).all()} if out.items else {}
     units = dict((await db.execute(
         select(Unit.id, Unit.abbreviation).where(Unit.id.in_({i.unit_id for i in out.items}))
     )).all()) if out.items else {}
     for item in out.items:
-        item.product_name = products.get(item.product_id)
+        product = products.get(item.product_id)
+        item.product_name = product.name if product else None
+        item.product_code = product.code if product else None
         item.unit_name = units.get(item.unit_id)
     ids = {i for i in (po.close_requested_by, po.closed_by) if i}
     if ids:
