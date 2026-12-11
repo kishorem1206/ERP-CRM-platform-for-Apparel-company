@@ -62,6 +62,12 @@ const baseColumns: Column<Record<string, unknown>>[] = [
   },
 ];
 
+// How PO line items are shown in the item picker; remembered per browser.
+type PickBy = "name" | "sku";
+const PICK_BY_KEY = "po-pick-by";
+const initialPickBy = (): PickBy =>
+  typeof window !== "undefined" && localStorage.getItem(PICK_BY_KEY) === "sku" ? "sku" : "name";
+
 const emptyLine = (): LineItem => ({ product_id: "", unit_id: "", ordered_qty: "1", unit_price: "0", gst_rate: "0", tolerance_pct: "" });
 
 const inr = (v: number) => new Intl.NumberFormat("en-IN", { style: "currency", currency: "INR" }).format(v);
@@ -79,6 +85,8 @@ function AddPOModal({ onClose }: { onClose: () => void }) {
   const [items, setItems] = useState<LineItem[]>([emptyLine()]);
   const [error, setError] = useState("");
   const [tolFocus, setTolFocus] = useState<number | null>(null);
+  const [pickBy, setPickBy] = useState<PickBy>(initialPickBy);
+  const choosePickBy = (v: PickBy) => { setPickBy(v); localStorage.setItem(PICK_BY_KEY, v); };
   const { can } = usePermissions();
   const canApprove = can("purchase.approve");
 
@@ -202,7 +210,21 @@ function AddPOModal({ onClose }: { onClose: () => void }) {
 
           <div>
             <div className="flex items-center justify-between mb-2">
-              <span className="text-xs font-medium text-muted-foreground">Line Items *</span>
+              <div className="flex items-center gap-3">
+                <span className="text-xs font-medium text-muted-foreground">Line Items *</span>
+                <div className="flex items-center gap-1.5 text-[11px] text-muted-foreground">
+                  <span>Show items by</span>
+                  <div className="inline-flex rounded-md border border-border p-0.5">
+                    {([["name", "Style name"], ["sku", "SKU"]] as const).map(([v, label]) => (
+                      <button key={v} type="button" onClick={() => choosePickBy(v)}
+                        className={`px-2 py-0.5 rounded font-semibold ${pickBy === v ? "text-white" : "hover:bg-muted"}`}
+                        style={pickBy === v ? { background: BLUE } : undefined}>
+                        {label}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+              </div>
               <button type="button" onClick={() => setItems((p) => [...p, emptyLine()])}
                 className="text-xs text-primary hover:underline">+ Add item</button>
             </div>
@@ -228,13 +250,11 @@ function AddPOModal({ onClose }: { onClose: () => void }) {
                         <SearchableSelect
                           value={it.product_id}
                           onChange={(v) => pickProduct(i, v)}
-                          placeholder="Search SKU or name…"
+                          placeholder={pickBy === "sku" ? "Search SKU…" : "Search style name…"}
                           accent={BLUE}
-                          options={availableProducts.map((p) => ({
-                            value: p.id,
-                            label: p.name,
-                            meta: p.code,
-                          }))}
+                          options={availableProducts.map((p) => (pickBy === "sku"
+                            ? { value: p.id, label: p.code, meta: p.name }
+                            : { value: p.id, label: p.name, meta: p.code }))}
                         />
                       </td>
                       <td className="px-2 py-1 min-w-[100px]">
