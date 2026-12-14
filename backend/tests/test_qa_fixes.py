@@ -131,3 +131,50 @@ def test_new_companies_get_default_categories_with_a_kind():
     from app.services.company_defaults import CATEGORIES
     assert dict(CATEGORIES) == {"Yarn": "yarn", "Fabric": "fabric", "Trim": "trim",
                                 "Packing Material": "packing", "Finished Goods": "finished_good"}
+
+
+def test_transaction_log_pages_searches_and_names_its_documents():
+    """D-023 / D-025 / D-026 / D-027 / D-028: the Transaction Log API."""
+    from datetime import date
+    async def check(c, conn, w):
+        today = date.today().isoformat()
+        po = (await c.post(f"{API}/purchase/orders", headers=w.B, json={
+            "vendor_id": str(w.b.vendor), "warehouse_id": str(w.b.wh), "order_date": today,
+            "items": [{"product_id": str(w.b.yarn), "unit_id": str(w.b.kg), "ordered_qty": 9, "unit_price": 10}]})).json()["data"]
+        await c.post(f"{API}/purchase/orders/{po['id']}/approve", headers=w.B)
+        tag = f"QA%_{uuid4().hex[:6]}"
+        grn = (await c.post(f"{API}/purchase/entries", headers=w.B, json={
+            "purchase_order_id": po["id"], "vendor_id": str(w.b.vendor), "warehouse_id": str(w.b.wh), "entry_date": today,
+            "items": [{"po_item_id": po["items"][0]["id"], "product_id": str(w.b.yarn), "unit_id": str(w.b.kg),
+                       "received_qty": 9, "accepted_qty": 9, "unit_price": 10}]})).json()["data"]
+        for i in range(3):
+            r = await c.post(f"{API}/inventory/stock-in", headers=w.B, json={
+                "product_id": str(w.b.yarn), "warehouse_id": str(w.b.wh), "quantity": 1, "unit_id": str(w.b.kg),
+                "transaction_date": today, "notes": f"{tag} {i}"})
+            assert r.status_code == 201, r.text
+
+        # The true total, and pages that together hold every row exactly once.
+        everything = (await c.get(f"{API}/inventory/transactions?page_size=500", headers=w.B)).json()
+        total = everything["meta"]["total"]
+        assert total == len(everything["data"]) >= 4
+        seen = []
+        for page in range(1, total // 2 + 2):
+            seen += [r["id"] for r in (await c.get(f"{API}/inventory/transactions?page={page}&page_size=2", headers=w.B)).json()["data"]]
+        assert sorted(seen) == sorted(r["id"] for r in everything["data"])
+
+        # Search: literal % and _, matching notes; the total follows the search.
+        found = (await c.get(f"{API}/inventory/transactions", params={"q": tag}, headers=w.B)).json()
+        assert found["meta"]["total"] == 3 and all(tag in r["notes"] for r in found["data"])
+        assert (await c.get(f"{API}/inventory/transactions", params={"q": "QA%_zzz-none"}, headers=w.B)).json()["meta"]["total"] == 0
+
+        # The GRN row names its document and links to it, with the unit.
+        row = next(r for r in everything["data"] if r["reference_type"] == "purchase_entry" and r["reference_id"] == grn["id"])
+        assert row["reference_number"] == grn["entry_number"] and row["reference_link"] == f"/purchase/grn/{grn['id']}"
+        assert row["unit_name"]
+
+        # Every kind of movement the company has is listed for the tabs; A sees none of B's.
+        kinds = (await c.get(f"{API}/inventory/transaction-types", headers=w.B)).json()["data"]
+        assert set(kinds) == {r["transaction_type"] for r in everything["data"]}
+        a_rows = (await c.get(f"{API}/inventory/transactions", params={"q": tag}, headers=w.A)).json()
+        assert a_rows["meta"]["total"] == 0
+    _run(check, http=True)

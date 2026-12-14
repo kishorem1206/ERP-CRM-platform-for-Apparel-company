@@ -21,6 +21,7 @@ from app.schemas.inventory import (
     TransferParams, TransferRequest,
 )
 from app.services.sku import attach_skus
+from app.services.stock_references import attach_references
 from app.services.inventory import InventoryService
 
 router = APIRouter(prefix="/inventory", tags=["inventory"])
@@ -167,10 +168,13 @@ async def list_transactions(
     transaction_type: str | None = None,
     from_date: date | None = None,
     to_date: date | None = None,
+    q: str | None = None,
     page: int = 1,
     page_size: int = 50,
 ):
     user.require("inventory.view")
+    page = max(page, 1)
+    page_size = min(max(page_size, 1), 500)
     can_see_value = user.has_permission("inventory.value")
     svc = InventoryService(db)
     rows, total = await svc.list_transactions(
@@ -182,24 +186,37 @@ async def list_transactions(
         to_date=to_date,
         page=page,
         page_size=page_size,
+        search=q,
     )
     data = []
-    for tx, product_name, sku, warehouse_name, created_by_name in rows:
+    for tx, product_name, sku, warehouse_name, created_by_name, unit_name in rows:
         out = TransactionOut.model_validate(tx)
         out.product_name = product_name
         out.sku = sku
         out.warehouse_name = warehouse_name
         out.created_by_name = created_by_name
+        out.unit_name = unit_name
         if not can_see_value:
             out.unit_cost = None
             out.total_cost = None
         data.append(out)
     await attach_skus(db, data)  # raw materials with no variant: their code is the SKU
+    await attach_references(db, data)
     return ApiResponse(
         success=True,
         data=data,
         meta=PaginatedMeta(page=page, page_size=page_size, total=total),
     )
+
+
+@router.get("/transaction-types")
+async def transaction_types(db: DBSession, user: AuthUser):
+    """The kinds of movement this company has, for the Transaction Log tabs."""
+    user.require("inventory.view")
+    rows = (await db.execute(
+        select(InventoryTransaction.transaction_type).where(InventoryTransaction.company_id == user.company_id).distinct()
+    )).scalars().all()
+    return ApiResponse(success=True, data=sorted(rows))
 
 
 # ── Manual Date Correction (inventory ageing) ──────────────────────────────────

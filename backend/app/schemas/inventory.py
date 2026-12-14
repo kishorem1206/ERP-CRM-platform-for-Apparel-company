@@ -124,6 +124,9 @@ class TransactionOut(BaseModel):
     id: UUID
     transaction_type: str
     reference_type: str | None
+    reference_id: UUID | None = None
+    reference_number: str | None = None   # e.g. GRN00001, the document it came from
+    reference_link: str | None = None     # app page of that document
     product_id: UUID
     product_name: str | None = None
     product_code: str | None = None
@@ -132,6 +135,7 @@ class TransactionOut(BaseModel):
     warehouse_id: UUID
     warehouse_name: str | None = None
     quantity: Decimal
+    unit_name: str | None = None
     unit_cost: Decimal | None = None
     total_cost: Decimal | None = None
     direction: int

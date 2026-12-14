@@ -506,51 +506,51 @@ class InventoryService:
         to_date: date | None = None,
         page: int = 1,
         page_size: int = 50,
+        search: str | None = None,
     ) -> tuple[list, int]:
         """Returns (InventoryTransaction, product_name, sku, warehouse_name,
-        created_by_name) tuples - ERP Upgrade §12 needs the Transaction Log
-        to show real names, not raw UUIDs (confirmed the frontend was
-        literally rendering product_id/warehouse_id as text)."""
-        base = select(InventoryTransaction).where(InventoryTransaction.company_id == company_id)
-        if product_id:
-            base = base.where(InventoryTransaction.product_id == product_id)
-        if warehouse_id:
-            base = base.where(InventoryTransaction.warehouse_id == warehouse_id)
-        if transaction_type:
-            base = base.where(InventoryTransaction.transaction_type == transaction_type)
-        if from_date:
-            base = base.where(InventoryTransaction.transaction_date >= from_date)
-        if to_date:
-            base = base.where(InventoryTransaction.transaction_date <= to_date)
-        total = (await self.db.execute(select(func.count()).select_from(base.subquery()))).scalar() or 0
+        created_by_name, unit_name) tuples, newest first, and the total.
+        `search` matches product name / code, variant SKU and notes."""
+        from app.models.master import Unit
+        from app.utils.search import like_contains
 
-        q = (
-            select(
-                InventoryTransaction,
-                Product.name,
-                ProductVariant.sku,
-                Warehouse.name,
-                User.full_name,
-            )
-            .select_from(InventoryTransaction)
-            .join(Product, Product.id == InventoryTransaction.product_id)
-            .outerjoin(ProductVariant, ProductVariant.id == InventoryTransaction.variant_id)
-            .join(Warehouse, Warehouse.id == InventoryTransaction.warehouse_id)
-            .outerjoin(User, User.id == InventoryTransaction.created_by)
-            .where(InventoryTransaction.company_id == company_id)
-        )
+        conds = [InventoryTransaction.company_id == company_id]
         if product_id:
-            q = q.where(InventoryTransaction.product_id == product_id)
+            conds.append(InventoryTransaction.product_id == product_id)
         if warehouse_id:
-            q = q.where(InventoryTransaction.warehouse_id == warehouse_id)
+            conds.append(InventoryTransaction.warehouse_id == warehouse_id)
         if transaction_type:
-            q = q.where(InventoryTransaction.transaction_type == transaction_type)
+            conds.append(InventoryTransaction.transaction_type == transaction_type)
         if from_date:
-            q = q.where(InventoryTransaction.transaction_date >= from_date)
+            conds.append(InventoryTransaction.transaction_date >= from_date)
         if to_date:
-            q = q.where(InventoryTransaction.transaction_date <= to_date)
-        q = q.order_by(InventoryTransaction.transaction_date.desc(), InventoryTransaction.created_at.desc())
-        q = q.offset((page - 1) * page_size).limit(page_size)
+            conds.append(InventoryTransaction.transaction_date <= to_date)
+        if search and search.strip():
+            pat = like_contains(search.strip())
+            conds.append(
+                Product.name.ilike(pat, escape="\\") | Product.code.ilike(pat, escape="\\")
+                | ProductVariant.sku.ilike(pat, escape="\\") | InventoryTransaction.notes.ilike(pat, escape="\\")
+            )
+
+        def joined(cols):
+            return (
+                select(*cols)
+                .select_from(InventoryTransaction)
+                .join(Product, Product.id == InventoryTransaction.product_id)
+                .outerjoin(ProductVariant, ProductVariant.id == InventoryTransaction.variant_id)
+                .join(Warehouse, Warehouse.id == InventoryTransaction.warehouse_id)
+                .where(*conds)
+            )
+
+        total = (await self.db.execute(joined([func.count()]))).scalar() or 0
+        q = (
+            joined([InventoryTransaction, Product.name, ProductVariant.sku, Warehouse.name, User.full_name, Unit.abbreviation])
+            .outerjoin(User, User.id == InventoryTransaction.created_by)
+            .outerjoin(Unit, Unit.id == InventoryTransaction.unit_id)
+            .order_by(InventoryTransaction.transaction_date.desc(), InventoryTransaction.created_at.desc(),
+                      InventoryTransaction.id)
+            .offset((page - 1) * page_size).limit(page_size)
+        )
         rows = (await self.db.execute(q)).all()
         return rows, total
 

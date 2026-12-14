@@ -222,9 +222,9 @@ The counts are taken from each page's own files (buttons, pickers, inputs or tex
 |---|---|
 | Pages discovered | 151 |
 | Pages to test | 147 |
-| Pages tested | 3 |
-| Test cases run | 72 |
-| Passed / Failed / Blocked | 54 / 18 / 0 |
+| Pages tested | 4 |
+| Test cases run | 90 |
+| Passed / Failed / Blocked | 64 / 26 / 0 |
 
 **0. Access & platform**
 
@@ -286,7 +286,7 @@ The counts are taken from each page's own files (buttons, pickers, inputs or tex
 | 34 | `/inventory/lots` | 5 | 0 | 1 | 0 | 1 | 0 | Pending | Pending | Pending | Pending |
 | 35 | `/inventory/lots/[id]` | 2 | 1 | 0 | 0 | 2 | 0 | Pending | Pending | Pending | Pending |
 | 36 | `/inventory/balance` | 3 | 4 | 1 | 0 | 1 | 0 | Failed | Failed | Passed | Fixed, retest passed (was 1 High, 1 Medium, 1 Low) |
-| 37 | `/inventory/transactions` | 1 | 0 | 0 | 0 | 1 | 0 | Pending | Pending | Pending | Pending |
+| 37 | `/inventory/transactions` | 6+ (tabs), pager | 2 | 1 | 2 | 1 | 0 | Passed | Passed | Passed | Fixed, retest passed (was 3 Medium, 4 Low) |
 | 38 | `/inventory/stock-movement` | 3 | 6 | 3 | 1 | 0 | 0 | Pending | Pending | Pending | Pending |
 | 39 | `/inventory/fabric-stock` | 4 | 1 | 4 | 0 | 3 | 0 | Pending | Pending | Pending | Pending |
 | 40 | `/inventory/dyeing` | 6 | 5 | 4 | 1 | 1 | 0 | Pending | Pending | Pending | Pending |
@@ -629,6 +629,53 @@ Company B received 10 kg of its own QA-FAB-001 at ₹99.
 - **HSN 99887:** the first dropdown run changed the GST rate of the old local HSN code 99887 ("Test trims") to 28%; it was put back to 5%. Later runs use a fresh QA-only HSN code.
 - **Change made on request (not an audit fix):** the New GRN form got the "Show items by: Style name | SKU" switch (commit abbd711, pushed to main). It was checked in the browser, 8 of 8 passing: free picker and PO-line picker in both modes, a locked PO line shows name and SKU, the choice is shared with the PO form, and the GRN saved under the PO line's SKU.
 
+### 11.4 `/inventory/transactions` (tested 14 Dec 2026)
+
+**Elements:**
+- **Type tabs:** All, Stock In, Stock Out, Transfer In, Transfer Out, Adjustment.
+- **Table:** Date, Type, Ref Type, Product (with SKU), Warehouse, Qty, Unit Cost, Total, Account, Notes; client pages of 20.
+- **Count.**
+- **No dropdowns, search or date filter** on this page (see D-025), so there were no dropdown cases to run.
+
+**Test data (Company A, by API):** the 7 movements already there, plus 50 manual stock-ins of 1 pc of QA-TRM-001 at ₹1 (notes "QA p4 bulk …", "QA p4 fresh…") to take the log past 50 rows.
+
+**Results:** 18 cases; 10 passed, 8 failed.
+
+| ID | Area | Case | Result |
+|---|---|---|---|
+| T01 | UI | Page loads with its 10 columns | Pass |
+| T02 | Data | Count equals the server total (7) | Pass |
+| T03a–d | Data | Stock In (5), Stock Out (2), Transfer In (0), Adjustment (0) tabs show exactly that type | Pass (4) |
+| T04 | Data | Every transaction type has a tab | **Fail** (D-026) |
+| T05 | UI | Date in the app's format ("14 Dec 2026") | **Fail** (D-028) |
+| T06 | UI | Reference readable and linked to its document | **Fail** (D-027) |
+| T07 | UI | Quantity shows its unit | **Fail** (D-028) |
+| T08 | Data | All 56 movements reachable | **Fail** (D-023) |
+| T09 | Data | A new movement shows when you come back to the page | Pass |
+| T10 | Filters | Product, warehouse and date filters (the API supports them) | **Fail** (D-025) |
+| T11 | Isolation | Company B's movements never appear for A | Pass |
+| T12 | Errors | A failed load is reported | **Fail** (D-024) |
+| T13 | Phone | 390 px: no sideways page overflow; the table scrolls inside its card | Pass |
+| T14 | Permissions | Viewer (inventory.view only) sees movements; costs withheld by the server | Pass |
+| T15 | Permissions | Viewer: cost columns hidden instead of all "—" | **Fail** (D-029) |
+
+**Defects:**
+
+| ID | Severity | Element | Expected | Actual | Root cause | Evidence | Recommended fix |
+|---|---|---|---|---|---|---|---|
+| D-023 | Medium | Table / count | Every movement can be reached; the count is the true total | With 56 movements the page says "50 records" and the 6 oldest can't be reached at all. On live data (hundreds of movements) most of the history is hidden. | The page calls `/inventory/transactions` with no `page` / `page_size` (`frontend/src/app/(app)/inventory/transactions/page.tsx:96`); the API defaults to 50 (`backend/app/api/v1/endpoints/inventory.py:171`); the count uses the rows received, not `meta.total` (`page.tsx:141`) | `02-over-50.png` | Page through the server (or load with a date range) and show `meta.total` |
+| D-024 | Medium | Table | If the log can't load, say so | The count stays "Loading…" for ever and the table says "No records found." | The page ignores the query's error state (`page.tsx:91-99,141,146`); the DataTable `error` / `onRetry` added for D-021 isn't used here | `03-error.png` | Pass `error` and `refetch` to DataTable; show "—" for the count |
+| D-025 | Medium | Filters | Trace one product, warehouse or period | Only the type tabs. No product, warehouse or date filter and no search, though the API already accepts `product_id`, `warehouse_id`, `from_date`, `to_date` (`inventory.py:165-169`) | Not built on the page | T10 | Add Product, Warehouse (SearchableSelect) and From/To date filters, plus search |
+| D-026 | Low | Type tabs | Every kind of movement has a tab | "batch split" (104 rows in the local data, written by migration 079 when older stock was split into FIFO batches) and "receipt" (11 old demo rows) show only under All | `TYPE_TABS` lists 5 fixed types (`page.tsx:32-39`) | T04 | Add "Batch split" (and any other type in use), or build the tabs from the types present |
+| D-027 | Low | Ref Type | Readable reference, e.g. "GRN GRN00001", linked to it | Raw codes: "manual", "purchase_entry", "batch_split"; no document number or link | The API sends only `reference_type` / `reference_id`; the page prints the code (`page.tsx:58`) | `01-loaded.png` | Map codes to labels and return the document number with a link |
+| D-028 | Low | Date / Qty | Date as elsewhere ("14 Dec 2026"); quantity with its unit | "2026-12-14"; "+30.00" with no unit; the "Account" heading is the person who made it | Raw values printed (`page.tsx:42,75,84`) | `01-loaded.png` | Use `fmtDate`, add the unit, rename "Account" to "By" |
+| D-029 | Low | Cost columns | A user who can't see values doesn't get two columns of "—" | Viewer sees Unit Cost and Total full of "—" | Columns are fixed; the page doesn't check `inventory.value` | T15 | Hide the two columns without `inventory.value` |
+
+**Notes:**
+- Rows are newest first (date, then time entered). The columns can't be sorted; not logged.
+- `/reports/inventory/stock-movement` reads the same API, so D-023 may affect that report too. It will be checked on its own page.
+- Manual stock-in, stock-out and the dyeing page require `inventory.create`, which is not in the seed permission list (`backend/app/db/seed.py:31` lists `inventory.receive` / `inventory.issue`). It exists in the database, so it works today. Logged here as an observation to check on the Stock Movement page.
+
 ## 12. Fixes for pages 1–3 (approved 14 Dec 2026)
 
 All 22 defects from pages 1–3 are fixed. Each was retested in the browser (`qa-evidence/fix-verification/`, 18 of 18 checks; D-012 is checked by the tests below), and the backend suite passes (120 of 120, including 8 new tests in `backend/tests/test_qa_fixes.py`). Not yet committed or deployed.
@@ -683,3 +730,20 @@ Not a QA defect: added on request ("Give options to Edit/Delete GRN, PO as well 
 **Where the buttons are:** PO list rows (Edit, Delete), PO page (Edit PO, Delete PO), GRN list rows (Edit opens the GRN page with its edit form, Delete), GRN page (Delete GRN next to Edit GRN). The buttons show only to users with the permission, and only while the action is allowed.
 
 **Checks:** 6 backend tests (`tests/test_purchase_edit_delete.py`) and a browser run (`qa-evidence/harness/po-grn-edit-delete.mjs`, 14 of 14 passed, on local QA Co A data).
+
+
+## 14. Fixes for page 4, `/inventory/transactions` (approved 14 Dec 2026)
+
+| Defect | Fix |
+|---|---|
+| D-023 | The page asks the server for one page of 50 at a time and shows the true total, "Showing 51–58 of 58" and Previous / Next. Filters and search run on the server, so they cover every movement, not just the loaded ones. |
+| D-024 | A failed load shows the error with Try again; the count shows "—". |
+| D-025 | New Product and Warehouse dropdowns (SearchableSelect), From / To dates and a search box (product name, SKU or notes; `%` and `_` taken literally). A "Clear filters" link resets them. API: new `q` parameter. |
+| D-026 | Tabs: the five base kinds plus any other kind the company has (new `GET /inventory/transaction-types`), e.g. "Batch Split". |
+| D-027 | Reference column: a readable label ("GRN", "Manual entry", "Material issue"…) and the document number linked to its page. API: `reference_id`, `reference_number`, `reference_link` (`backend/app/services/stock_references.py`, 13 kinds of document). |
+| D-028 | Dates as "14 Dec 2026", quantity with its unit ("+1 pcs"), heading "By". |
+| D-029 | Unit Cost and Total columns are hidden for users without `inventory.value`. |
+
+**Retest (14 Dec 2026):** 23 of 23 passed (`qa-evidence/harness/transactions-retest.mjs`): 17 page cases and 6 dropdown cases (product list and SKU search, filtering by product, no other company's products, warehouse combined with product, clearing, date range). Backend test `test_transaction_log_pages_searches_and_names_its_documents` checks paging, search, the GRN reference and link, the unit, the kinds list and company isolation.
+
+**Not changed:** `/reports/inventory/stock-movement` reads the same API without paging, so it also stops at 50 rows. It is left for its own page test.
