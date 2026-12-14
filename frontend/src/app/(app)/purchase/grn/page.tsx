@@ -13,6 +13,7 @@ import { Can, usePermissions } from "@/lib/permissions";
 import { parseApiError } from "@/lib/api-error";
 import { fetchLastRate, lastRateNote } from "@/lib/last-rate";
 import { fmtQty, rangeText, toleranceRange } from "@/lib/po-tolerance";
+import { ProductWithSkus, productSkuOptions, skuValue, splitSkuValue } from "@/lib/product-sku-options";
 
 const TEAL = "#8174F5";
 
@@ -30,6 +31,7 @@ interface PurchaseEntry {
 interface POLine {
   id: string;
   product_id: string;
+  variant_id?: string | null;
   product_name?: string | null;
   sku?: string | null;
   unit_id: string;
@@ -43,6 +45,7 @@ interface GRNItem {
   purchase_order_id?: string;
   po_item_id?: string;
   product_id: string;
+  variant_id?: string | null;
   unit_id: string;
   received_qty: string;
   rejected_qty: string;
@@ -102,6 +105,7 @@ const poLineToItem = (purchaseOrderId: string, line: POLine): GRNItem => ({
   purchase_order_id: purchaseOrderId,
   po_item_id: line.id,
   product_id: line.product_id,
+  variant_id: line.variant_id ?? null,
   unit_id: line.unit_id,
   received_qty: String(pendingQty(line)),
   rejected_qty: "0",
@@ -161,7 +165,7 @@ function AddGRNModal({ onClose }: { onClose: () => void }) {
   });
   const { data: products } = useQuery({
     queryKey: ["products-list"],
-    queryFn: async () => (await api.get("/products?page_size=200")).data.data ?? [],
+    queryFn: async () => ((await api.get("/products?page_size=200")).data.data ?? []) as (ProductWithSkus & { unit_id?: string | null })[],
   });
   const { data: units } = useQuery({
     queryKey: ["units-list"],
@@ -187,6 +191,7 @@ function AddGRNModal({ onClose }: { onClose: () => void }) {
         items: items.map((it) => ({
           po_item_id: it.po_item_id || null,
           product_id: it.product_id,
+          variant_id: it.variant_id || null,
           unit_id: it.unit_id,
           received_qty: parseFloat(it.received_qty),
           accepted_qty: acceptedOf(it),
@@ -210,9 +215,10 @@ function AddGRNModal({ onClose }: { onClose: () => void }) {
     setItems((prev) => prev.map((it, idx) => (idx === i ? { ...it, [k]: v } : it)));
 
   // Picking a product fills its unit and the latest rate paid for it.
-  const pickProduct = async (i: number, productId: string) => {
+  const pickProduct = async (i: number, value: string) => {
+    const { product_id: productId, variant_id } = splitSkuValue(value);
     const unit = (products ?? []).find((p: { id: string; unit_id?: string | null }) => p.id === productId)?.unit_id;
-    setItems((prev) => prev.map((it, idx) => (idx === i ? { ...it, product_id: productId, unit_id: unit ?? it.unit_id, rate_note: undefined } : it)));
+    setItems((prev) => prev.map((it, idx) => (idx === i ? { ...it, product_id: productId, variant_id, unit_id: unit ?? it.unit_id, rate_note: undefined } : it)));
     if (!productId) return;
     const rate = await fetchLastRate(productId, vendorId);
     if (!rate) return;
@@ -401,15 +407,11 @@ function AddGRNModal({ onClose }: { onClose: () => void }) {
                           />
                         ) : (
                           <SearchableSelect
-                            value={it.product_id}
+                            value={skuValue(it.product_id, it.variant_id)}
                             onChange={(v) => pickProduct(i, v)}
-                            placeholder="Select…"
+                            placeholder="Search SKU or name…"
                             accent={TEAL}
-                            options={(products ?? []).map((p: { id: string; name: string; code?: string }) => ({
-                              value: p.id,
-                              label: p.name,
-                              meta: p.code ? `SKU ${p.code}` : undefined,
-                            }))}
+                            options={productSkuOptions(products ?? [], "name")}
                           />
                         )}
                       </td>

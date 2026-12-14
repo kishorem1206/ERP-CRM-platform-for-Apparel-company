@@ -185,3 +185,48 @@ def test_a_style_can_only_be_linked_to_a_finished_good():
                                                 w.b.company, w.b.user) == fg.id
         await db.close()
     _run(check)
+
+
+def test_a_colour_sku_can_be_ordered_and_received():
+    """A PO line can be one colour SKU of a product; goods received against it
+    land under that SKU, and a SKU of another product is refused."""
+    async def check(c, conn, w):
+        b = w.b
+        from sqlalchemy.ext.asyncio import AsyncSession
+        db = AsyncSession(bind=conn, join_transaction_mode="create_savepoint", expire_on_commit=False)
+        colour = uuid4()
+        await conn.execute(text("INSERT INTO colours (id, company_id, name) VALUES (:i, :c, :n)"),
+                           {"i": colour, "c": b.company, "n": f"Navy {colour.hex[:4]}"})
+        fabric = (await db.execute(select(Product).where(Product.id == b.fabric))).scalar_one()
+        navy = await ensure_variant(db, fabric, colour_id=colour)
+        await db.commit()
+
+        line = {"product_id": str(b.fabric), "variant_id": str(navy.id), "unit_id": str(b.kg),
+                "ordered_qty": 5, "unit_price": 200}
+        r = await c.post(f"{API}/purchase/orders", headers=w.B, json={
+            "vendor_id": str(b.vendor), "warehouse_id": str(b.wh), "order_date": str(date.today()), "items": [line]})
+        assert r.status_code == 201, r.text
+        po = r.json()["data"]
+        assert po["items"][0]["variant_id"] == str(navy.id)
+        assert po["items"][0]["sku"] == navy.sku
+        assert (await c.post(f"{API}/purchase/orders/{po['id']}/approve", headers=w.B)).status_code == 200
+
+        # The GRN form only sends the PO line and product: the SKU comes from the line.
+        r = await c.post(f"{API}/purchase/entries", headers=w.B, json={
+            "purchase_order_id": po["id"], "vendor_id": str(b.vendor), "warehouse_id": str(b.wh),
+            "entry_date": str(date.today()), "items": [{
+                "po_item_id": po["items"][0]["id"], "product_id": str(b.fabric), "unit_id": str(b.kg),
+                "received_qty": 5, "accepted_qty": 5, "unit_price": 200}]})
+        assert r.status_code == 201, r.text
+        assert r.json()["data"]["items"][0]["sku"] == navy.sku
+        stock = (await conn.execute(text(
+            "SELECT variant_id FROM inventory_transactions WHERE reference_id = :e"), {"e": r.json()["data"]["id"]})).scalars().all()
+        assert stock == [navy.id]
+
+        # A SKU of another product is refused.
+        r = await c.post(f"{API}/purchase/orders", headers=w.B, json={
+            "vendor_id": str(b.vendor), "warehouse_id": str(b.wh), "order_date": str(date.today()),
+            "items": [{**line, "product_id": str(b.yarn)}]})
+        assert r.status_code in (400, 409, 422), r.text
+        assert "does not belong" in r.text
+    _run(check, http=True)

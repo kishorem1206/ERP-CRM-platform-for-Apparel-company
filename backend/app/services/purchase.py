@@ -311,6 +311,39 @@ class PurchaseService:
         )
         return result.scalar_one_or_none()
 
+    async def _check_variants(self, items) -> None:
+        """A line's SKU (variant) must be one of its own product's."""
+        wanted = {(i.variant_id, i.product_id) for i in items if i.variant_id}
+        if not wanted:
+            return
+        owners = dict((await self.db.execute(
+            select(ProductVariant.id, ProductVariant.product_id).where(ProductVariant.id.in_({v for v, _ in wanted}))
+        )).all())
+        for variant_id, product_id in wanted:
+            if owners.get(variant_id) != product_id:
+                raise BusinessRulesError("VARIANT_MISMATCH", "That SKU does not belong to the chosen product.")
+
+    async def _take_sku_from_po_lines(self, items, company_id: UUID) -> None:
+        """Goods received against a PO line are that line's SKU: its product
+        and colour / size / dia variant, so stock lands under the right SKU
+        even when the form only sent the product."""
+        po_item_ids = {i.po_item_id for i in items if i.po_item_id}
+        if not po_item_ids:
+            return
+        lines = {r.id: r for r in (await self.db.execute(
+            select(PurchaseOrderItem.id, PurchaseOrderItem.product_id, PurchaseOrderItem.variant_id)
+            .join(PurchaseOrder, PurchaseOrder.id == PurchaseOrderItem.purchase_order_id)
+            .where(PurchaseOrderItem.id.in_(po_item_ids), PurchaseOrder.company_id == company_id)
+        )).all()}
+        for i in items:
+            line = lines.get(i.po_item_id) if i.po_item_id else None
+            if line is None:
+                continue
+            if i.product_id != line.product_id or (i.variant_id and line.variant_id and i.variant_id != line.variant_id):
+                raise BusinessRulesError("PO_LINE_MISMATCH", "A received line must be the same SKU as its PO line.")
+            if i.variant_id is None:
+                i.variant_id = line.variant_id
+
     async def create_purchase_order(
         self,
         body: PurchaseOrderCreate,
@@ -342,6 +375,7 @@ class PurchaseService:
         total_igst = Decimal("0")
         total_amount = Decimal("0")
 
+        await self._check_variants(body.items)
         for item_data in body.items:
             amounts = _compute_item_amounts(
                 item_data.unit_price,
@@ -553,6 +587,8 @@ class PurchaseService:
         # One GRN can receive lines from several POs of the same vendor.
         received_po_ids = {body.purchase_order_id} if body.purchase_order_id else set()
 
+        await self._take_sku_from_po_lines(body.items, company_id)
+        await self._check_variants(body.items)
         for item_data in body.items:
             item_total = (item_data.accepted_qty * item_data.unit_price).quantize(Decimal("0.01"))
 

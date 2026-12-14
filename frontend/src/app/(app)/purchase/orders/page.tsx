@@ -13,6 +13,7 @@ import { Can, usePermissions } from "@/lib/permissions";
 import { parseApiError } from "@/lib/api-error";
 import { fetchLastRate, lastRateNote } from "@/lib/last-rate";
 import { PO_STATUS_LABEL, rangeText } from "@/lib/po-tolerance";
+import { PickBy, ProductWithSkus, productSkuOptions, skuValue, splitSkuValue } from "@/lib/product-sku-options";
 
 const BLUE = "#0049A7";
 
@@ -28,6 +29,7 @@ interface PurchaseOrder {
 
 interface LineItem {
   product_id: string;
+  variant_id?: string | null;
   unit_id: string;
   ordered_qty: string;
   unit_price: string;
@@ -63,7 +65,6 @@ const baseColumns: Column<Record<string, unknown>>[] = [
 ];
 
 // How PO line items are shown in the item picker; remembered per browser.
-type PickBy = "name" | "sku";
 const PICK_BY_KEY = "po-pick-by";
 const initialPickBy = (): PickBy =>
   typeof window !== "undefined" && localStorage.getItem(PICK_BY_KEY) === "sku" ? "sku" : "name";
@@ -96,12 +97,13 @@ function AddPOModal({ onClose }: { onClose: () => void }) {
   });
   const { data: products } = useQuery({
     queryKey: ["products-list"],
-    queryFn: async () => (await api.get("/products?page_size=200")).data.data as { id: string; code: string; name: string; product_type: string; unit_id: string | null; gst_rate?: number | string | null }[],
+    queryFn: async () => (await api.get("/products?page_size=200")).data.data as (ProductWithSkus & { product_type: string; unit_id: string | null; gst_rate?: number | string | null })[],
   });
   const selectedVendor = (vendors ?? []).find((v) => v.id === vendorId);
   const availableProducts = selectedVendor?.supplies_product_types?.length
     ? (products ?? []).filter((p) => selectedVendor.supplies_product_types!.includes(p.product_type))
     : (products ?? []);
+  const skuOptions = productSkuOptions(availableProducts, pickBy);
   const { data: units } = useQuery({
     queryKey: ["units-list"],
     queryFn: async () => (await api.get("/master/units")).data.data ?? [],
@@ -119,6 +121,7 @@ function AddPOModal({ onClose }: { onClose: () => void }) {
         intrastate,
         items: items.map((it) => ({
           product_id: it.product_id,
+          variant_id: it.variant_id || null,
           unit_id: it.unit_id,
           ordered_qty: parseFloat(it.ordered_qty),
           unit_price: parseFloat(it.unit_price),
@@ -144,11 +147,13 @@ function AddPOModal({ onClose }: { onClose: () => void }) {
   const updateItem = (i: number, k: keyof LineItem, v: string) =>
     setItems((prev) => prev.map((it, idx) => (idx === i ? { ...it, [k]: v } : it)));
 
-  // Picking a product fills its unit, GST and the latest rate paid for it.
-  const pickProduct = async (i: number, productId: string) => {
+  // Picking a SKU (a product, or one colour / size / dia of it) fills its
+  // unit, GST and the latest rate paid for the product.
+  const pickProduct = async (i: number, value: string) => {
+    const { product_id: productId, variant_id } = splitSkuValue(value);
     const product = (products ?? []).find((p) => p.id === productId);
     setItems((prev) => prev.map((it, idx) => (idx === i ? {
-      ...it, product_id: productId, unit_id: product?.unit_id ?? it.unit_id, rate_note: undefined,
+      ...it, product_id: productId, variant_id, unit_id: product?.unit_id ?? it.unit_id, rate_note: undefined,
       gst_rate: product?.gst_rate != null ? String(Number(product.gst_rate)) : it.gst_rate,
     } : it)));
     if (!productId) return;
@@ -248,13 +253,11 @@ function AddPOModal({ onClose }: { onClose: () => void }) {
                     <tr className="border-t">
                       <td className="px-2 py-1 min-w-[220px]">
                         <SearchableSelect
-                          value={it.product_id}
+                          value={skuValue(it.product_id, it.variant_id)}
                           onChange={(v) => pickProduct(i, v)}
                           placeholder={pickBy === "sku" ? "Search SKU…" : "Search style name…"}
                           accent={BLUE}
-                          options={availableProducts.map((p) => (pickBy === "sku"
-                            ? { value: p.id, label: p.code, meta: p.name }
-                            : { value: p.id, label: p.name, meta: p.code }))}
+                          options={skuOptions}
                         />
                       </td>
                       <td className="px-2 py-1 min-w-[100px]">
