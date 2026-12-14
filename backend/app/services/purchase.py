@@ -4,7 +4,8 @@ from datetime import date, datetime, timezone
 from decimal import Decimal
 from uuid import UUID
 
-from sqlalchemy import delete, func, select, text
+from sqlalchemy import Numeric, cast, delete, func, or_, select, text
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
@@ -17,7 +18,7 @@ from app.models.purchase import (
 )
 from app.schemas.inventory import ReceiveParams
 from app.schemas.purchase import (
-    GRNItemCreate, POItemCreate, PurchaseEntryCreate, PurchaseEntryUpdate, PurchaseOrderCreate,
+    GRNItemCreate, POItemCreate, PurchaseEntryCreate, PurchaseEntryUpdate, PurchaseOrderCreate, PurchaseOrderEdit,
     PurchaseOrderUpdate, VendorCreate, VendorUpdate,
 )
 from app.services.inventory import InventoryService
@@ -91,10 +92,16 @@ def _receipt_status(po: PurchaseOrder) -> str:
 
 
 async def _next_sequence(db: AsyncSession, prefix: str, company_id: UUID, model_cls, number_field) -> str:
-    result = await db.execute(
+    """Next number after the highest one used, so a deleted record never
+    makes a number come round again."""
+    count = (await db.execute(
         select(func.count()).where(getattr(model_cls, "company_id") == company_id)
-    )
-    seq = (result.scalar() or 0) + 1
+    )).scalar() or 0
+    highest = (await db.execute(
+        select(func.max(cast(func.substring(number_field, f"^{prefix}([0-9]+)$"), Numeric)))
+        .where(getattr(model_cls, "company_id") == company_id)
+    )).scalar() or 0
+    seq = max(count, int(highest)) + 1
     return f"{prefix}{seq:05d}"
 
 
@@ -520,6 +527,139 @@ class PurchaseService:
         await self.db.flush()
         return po
 
+    # ── Editing / deleting a PO ────────────────────────────────────────────
+
+    async def _po_blocker(self, po: PurchaseOrder, action: str, statuses: tuple[str, ...]) -> str | None:
+        """Why this PO can't be edited / deleted now, or None. Once goods have
+        been received against it, or its yarn has gone to a knitter, the PO
+        is part of the stock and costing record and stays as it is."""
+        if po.status not in statuses:
+            return f"A PO that is {po.status.replace('_', ' ')} can't be {action}."
+        if any((i.received_qty or 0) > 0 for i in po.items):
+            return f"Goods have been received against this PO, so it can't be {action}. Cancel or close it instead."
+        item_ids = [i.id for i in po.items]
+        grn = (await self.db.execute(
+            select(PurchaseEntry.entry_number)
+            .outerjoin(PurchaseEntryItem, PurchaseEntryItem.purchase_entry_id == PurchaseEntry.id)
+            .where(or_(PurchaseEntry.purchase_order_id == po.id, PurchaseEntryItem.po_item_id.in_(item_ids)))
+            .limit(1)
+        )).scalar_one_or_none()
+        if grn:
+            return f"GRN {grn} was made against this PO, so it can't be {action}. Delete that GRN first."
+        from app.models.inventory import FabricProductionPoYarn
+        yarn = (await self.db.execute(
+            select(FabricProductionPoYarn.id).where(FabricProductionPoYarn.purchase_order_id == po.id).limit(1)
+        )).scalar_one_or_none()
+        if yarn:
+            return f"Yarn on this PO has been sent to a knitter in fabric production, so it can't be {action}."
+        return None
+
+    @staticmethod
+    def _po_snapshot(po: PurchaseOrder) -> dict:
+        return {
+            "vendor_id": po.vendor_id, "warehouse_id": po.warehouse_id, "order_date": po.order_date,
+            "expected_date": po.expected_date, "notes": po.notes, "terms": po.terms, "status": po.status,
+            "total_amount": po.total_amount,
+            "items": "; ".join(
+                f"{i.product_id}/{i.variant_id or '-'} {i.ordered_qty.normalize():f} @ {i.unit_price.normalize():f}"
+                f" gst {i.gst_rate.normalize():f} disc {(i.discount_pct or 0):f}"
+                for i in sorted(po.items, key=lambda i: str(i.id))
+            ),
+        }
+
+    async def edit_purchase_order(
+        self, po_id: UUID, body: PurchaseOrderEdit, company_id: UUID, user_id: UUID, can_approve: bool,
+    ) -> PurchaseOrder | None:
+        """Change any part of a PO (vendor, dates, lines) while nothing has
+        been received against it. An approved PO edited by someone who can't
+        approve goes back to draft for approval again."""
+        from app.services.audit import record_audit
+        po = await self.get_purchase_order(po_id, company_id)
+        if not po:
+            return None
+        blocker = await self._po_blocker(po, "edited", ("draft", "approved"))
+        if blocker:
+            raise BusinessRulesError("PO_LOCKED", blocker)
+        if not body.items:
+            raise BusinessRulesError("PO_NO_ITEMS", "A purchase order needs at least one item.")
+        for d in body.items:
+            if d.ordered_qty <= 0 or d.unit_price < 0:
+                raise BusinessRulesError("INVALID_QTY", "Each line needs a quantity above 0 and a rate of 0 or more.")
+        await self._check_variants(body.items)
+        before = self._po_snapshot(po)
+
+        intrastate = body.intrastate if body.intrastate is not None else not (po.igst_amount or 0) > 0
+        existing = {i.id: i for i in po.items}
+        kept: set[UUID] = set()
+        totals = dict(taxable_amount=Decimal("0"), cgst_amount=Decimal("0"), sgst_amount=Decimal("0"),
+                      igst_amount=Decimal("0"), total_amount=Decimal("0"))
+        for d in body.items:
+            amounts = _compute_item_amounts(d.unit_price, d.ordered_qty, d.discount_pct, d.gst_rate, intrastate)
+            fields = dict(
+                product_id=d.product_id, variant_id=d.variant_id, unit_id=d.unit_id, ordered_qty=d.ordered_qty,
+                unit_price=d.unit_price, discount_pct=d.discount_pct, gst_rate=d.gst_rate,
+                tolerance_pct=d.tolerance_pct, notes=d.notes, **amounts,
+            )
+            if d.id is not None:
+                item = existing.get(d.id)
+                if item is None or d.id in kept:
+                    raise BusinessRulesError("PO_ITEM_NOT_FOUND", "That line isn't on this PO.")
+                for k, v in fields.items():
+                    setattr(item, k, v)
+                kept.add(d.id)
+            else:
+                po.items.append(PurchaseOrderItem(purchase_order_id=po.id, received_qty=Decimal("0"), **fields))
+            for k in totals:
+                totals[k] += amounts[k]
+        for item_id, item in existing.items():
+            if item_id not in kept:
+                po.items.remove(item)   # delete-orphan removes the line
+
+        po.vendor_id = body.vendor_id
+        po.warehouse_id = body.warehouse_id
+        po.order_date = body.order_date
+        po.expected_date = body.expected_date
+        po.notes = body.notes
+        po.terms = body.terms
+        for k, v in totals.items():
+            setattr(po, k, v)
+        if po.status == "approved" and not can_approve:
+            po.status = "draft"
+            po.approved_by = po.approved_at = None
+        po.updated_at = datetime.now(timezone.utc)
+        await self.db.flush()
+
+        po = await self._reload_po(po.id)
+        await record_audit(self.db, company_id=company_id, user_id=user_id, entity_type="purchase_order",
+                           entity_id=po.id, action="update", old=before, new=self._po_snapshot(po))
+        return po
+
+    async def _reload_po(self, po_id: UUID) -> PurchaseOrder:
+        self.db.expire_all()
+        return (await self.db.execute(
+            select(PurchaseOrder).where(PurchaseOrder.id == po_id)
+            .options(selectinload(PurchaseOrder.vendor), selectinload(PurchaseOrder.items))
+        )).scalar_one()
+
+    async def delete_purchase_order(self, po_id: UUID, company_id: UUID, user_id: UUID) -> bool | None:
+        """Remove a draft, approved or cancelled PO that nothing was received
+        against. It is kept in the database (deleted_at) for the audit trail
+        and so its number is never given out again, but no longer listed."""
+        from app.services.audit import record_audit
+        po = await self.get_purchase_order(po_id, company_id)
+        if not po:
+            return None
+        blocker = await self._po_blocker(po, "deleted", ("draft", "approved", "cancelled"))
+        if blocker:
+            raise BusinessRulesError("PO_LOCKED", blocker)
+        snapshot = self._po_snapshot(po)
+        snapshot["po_number"] = po.po_number
+        po.deleted_at = po.updated_at = datetime.now(timezone.utc)
+        await self.db.flush()
+        await record_audit(self.db, company_id=company_id, user_id=user_id, entity_type="purchase_order",
+                           entity_id=po.id, action="delete", old=snapshot)
+        return True
+
     # ── Purchase Entries (GRN) ─────────────────────────────────────────────
 
     async def list_purchase_entries(
@@ -868,6 +1008,110 @@ class PurchaseService:
             await self.db.flush()
 
         return await self.get_purchase_entry(entry.id, company_id)
+
+    async def delete_purchase_entry(self, entry_id: UUID, company_id: UUID, user_id: UUID) -> bool | None:
+        """Take a GRN back out completely: its stock-in rows and batches go,
+        and its PO lines count the goods as not received. Only while none of
+        that stock has been issued, moved, reserved or paid for."""
+        from app.models.finance import DebitNote, VendorPaymentAllocation
+        from app.models.inventory import InventoryLot, LotMaterialAllocation
+        from app.services.audit import record_audit
+
+        entry = (await self.db.execute(
+            select(PurchaseEntry)
+            .where(PurchaseEntry.id == entry_id, PurchaseEntry.company_id == company_id)
+            .options(selectinload(PurchaseEntry.items))
+        )).scalar_one_or_none()
+        if not entry:
+            return None
+        n = entry.entry_number
+        if (entry.paid_amount or 0) > 0 or (await self.db.execute(
+            select(VendorPaymentAllocation.id).where(VendorPaymentAllocation.purchase_entry_id == entry.id).limit(1)
+        )).first():
+            raise BusinessRulesError("GRN_IN_USE", f"A payment is recorded against GRN {n}. Remove the payment first.")
+        if (await self.db.execute(select(DebitNote.id).where(DebitNote.purchase_entry_id == entry.id).limit(1))).first():
+            raise BusinessRulesError("GRN_IN_USE", f"A debit note was raised against GRN {n}. Remove it first.")
+
+        own_txns = (await self.db.execute(
+            select(InventoryTransaction).where(
+                InventoryTransaction.company_id == company_id,
+                (InventoryTransaction.id.in_([i.inv_transaction_id for i in entry.items if i.inv_transaction_id]))
+                | ((InventoryTransaction.reference_type == "purchase_entry") & (InventoryTransaction.reference_id == entry.id)),
+            )
+        )).scalars().all()
+        own_ids = {t.id for t in own_txns}
+        lot_ids = {t.lot_id for t in own_txns if t.lot_id} | {i.lot_id for i in entry.items if i.lot_id}
+        if lot_ids:
+            other = (await self.db.execute(
+                select(func.count()).select_from(InventoryTransaction)
+                .where(InventoryTransaction.lot_id.in_(lot_ids),
+                       *([InventoryTransaction.id.notin_(own_ids)] if own_ids else []))
+            )).scalar() or 0
+            if other:
+                raise BusinessRulesError(
+                    "GRN_IN_USE", f"Stock from GRN {n} has already been issued, moved or adjusted, so it can't be deleted.")
+            if (await self.db.execute(
+                select(LotMaterialAllocation.id).where(LotMaterialAllocation.inventory_lot_id.in_(lot_ids)).limit(1)
+            )).first():
+                raise BusinessRulesError(
+                    "GRN_IN_USE", f"Stock from GRN {n} is reserved for a production lot. Release it first.")
+        for t in own_txns:
+            if t.lot_id is None:
+                left = await self.inv.get_balance(company_id, t.product_id, t.warehouse_id, t.variant_id)
+                if left < t.quantity:
+                    raise BusinessRulesError(
+                        "GRN_IN_USE", f"Stock from GRN {n} has already been issued or sold, so it can't be deleted.")
+
+        snapshot = {
+            "entry_number": n, "purchase_order_id": entry.purchase_order_id, "vendor_id": entry.vendor_id,
+            "warehouse_id": entry.warehouse_id, "entry_date": entry.entry_date,
+            "invoice_number": entry.invoice_number, "total_amount": entry.total_amount,
+            "items": "; ".join(
+                f"{i.product_id}/{i.variant_id or '-'} accepted {i.accepted_qty.normalize():f} @ {i.unit_price.normalize():f}"
+                for i in entry.items
+            ),
+        }
+        received = {}   # PO line -> accepted quantity this GRN gave it
+        for i in entry.items:
+            if i.po_item_id and i.accepted_qty:
+                received[i.po_item_id] = received.get(i.po_item_id, Decimal("0")) + i.accepted_qty
+
+        try:
+            async with self.db.begin_nested():
+                await self.db.delete(entry)          # its lines go with it
+                await self.db.flush()
+                if own_ids:
+                    await self.db.execute(delete(InventoryTransaction).where(InventoryTransaction.id.in_(own_ids)))
+                if lot_ids:
+                    await self.db.execute(delete(InventoryLot).where(
+                        InventoryLot.id.in_(lot_ids), InventoryLot.company_id == company_id))
+        except IntegrityError:
+            raise BusinessRulesError(
+                "GRN_IN_USE", f"Something else already uses the stock from GRN {n}, so it can't be deleted.")
+
+        now = datetime.now(timezone.utc)
+        if received:
+            po_items = (await self.db.execute(
+                select(PurchaseOrderItem)
+                .join(PurchaseOrder, PurchaseOrder.id == PurchaseOrderItem.purchase_order_id)
+                .where(PurchaseOrderItem.id.in_(received.keys()), PurchaseOrder.company_id == company_id)
+            )).scalars().all()
+            for pi in po_items:
+                pi.received_qty = max(Decimal("0"), (pi.received_qty or 0) - received[pi.id])
+            await self.db.flush()
+            pos = (await self.db.execute(
+                select(PurchaseOrder).where(PurchaseOrder.id.in_({pi.purchase_order_id for pi in po_items}))
+                .options(selectinload(PurchaseOrder.items))
+            )).scalars().all()
+            for po in pos:
+                await self.db.refresh(po, ["items"])
+                if po.status in ("partial", "received", "close_requested"):
+                    self._apply_receipt_status(po, user_id, now)
+            await self.db.flush()
+
+        await record_audit(self.db, company_id=company_id, user_id=user_id, entity_type="purchase_entry",
+                           entity_id=entry_id, action="delete", old=snapshot)
+        return True
 
     async def last_rate(self, company_id: UUID, product_id: UUID, vendor_id: UUID | None) -> dict | None:
         """The rate to suggest for a product: its latest PO or GRN rate from

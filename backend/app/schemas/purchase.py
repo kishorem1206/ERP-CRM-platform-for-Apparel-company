@@ -163,6 +163,22 @@ class PurchaseOrderCreate(BaseModel):
     intrastate: bool = True
 
 
+class POItemEdit(POItemCreate):
+    id: UUID | None = None   # an existing line of this PO; None = a new line
+
+
+class PurchaseOrderEdit(BaseModel):
+    """Full edit of a PO that nothing has been received against yet."""
+    vendor_id: UUID
+    warehouse_id: UUID | None = None
+    order_date: date
+    expected_date: date | None = None
+    notes: str | None = None
+    terms: str | None = None
+    items: list[POItemEdit]
+    intrastate: bool | None = None   # None = keep the PO's current tax split
+
+
 class PurchaseOrderUpdate(BaseModel):
     warehouse_id: UUID | None = None
     expected_date: date | None = None

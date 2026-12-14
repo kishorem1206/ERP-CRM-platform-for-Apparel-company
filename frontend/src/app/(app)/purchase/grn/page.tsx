@@ -2,7 +2,7 @@
 import { useRouter } from "next/navigation";
 import { useState, useEffect, Fragment } from "react";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
-import { Plus, Trash2, X } from "lucide-react";
+import { Pencil, Plus, Trash2, X } from "lucide-react";
 import api from "@/lib/api";
 import { DataTable, Column } from "@/components/shared/data-table";
 import { StatusBadge } from "@/components/shared/status-badge";
@@ -558,6 +558,52 @@ export default function GRNPage() {
   const [statusFilter, setStatusFilter] = useState("");
   const [page, setPage] = useState(1);
   const [showAdd, setShowAdd] = useState(false);
+  const [rowError, setRowError] = useState("");
+  const qc = useQueryClient();
+  const { can } = usePermissions();
+
+  const remove = useMutation({
+    mutationFn: (id: string) => api.delete(`/purchase/entries/${id}`),
+    onSuccess: () => {
+      setRowError("");
+      qc.invalidateQueries({ queryKey: ["purchase-entries"] });
+      qc.invalidateQueries({ queryKey: ["purchase-orders"] });
+    },
+    onError: (e: unknown) => setRowError(parseApiError(e, "Could not delete this GRN.")),
+  });
+
+  const rowBtn =
+    "inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-xs font-semibold border border-border hover:bg-muted disabled:opacity-50";
+  const tableColumns: Column<Record<string, unknown>>[] = can("purchase.grn_edit") || can("purchase.delete")
+    ? [
+        ...columns,
+        {
+          key: "actions",
+          header: "",
+          className: "text-right",
+          render: (row) => row.status === "cancelled" ? null : (
+            <div className="flex justify-end gap-1.5" onClick={(e) => e.stopPropagation()}>
+              {can("purchase.grn_edit") && (
+                <button className={rowBtn} onClick={() => router.push(`/purchase/grn/${row.id as string}?edit=1`)}
+                  title="Edit this GRN" aria-label={`Edit ${row.entry_number as string}`}>
+                  <Pencil className="h-3.5 w-3.5" /> Edit
+                </button>
+              )}
+              {can("purchase.delete") && (
+                <button className={`${rowBtn} text-destructive`} disabled={remove.isPending}
+                  title="Delete this GRN" aria-label={`Delete ${row.entry_number as string}`}
+                  onClick={() => {
+                    if (confirm(`Delete ${row.entry_number as string}? Its stock is taken back out and its PO lines count it as not received. This can't be undone.`))
+                      remove.mutate(row.id as string);
+                  }}>
+                  <Trash2 className="h-3.5 w-3.5" />
+                </button>
+              )}
+            </div>
+          ),
+        },
+      ]
+    : columns;
 
   const { data, isLoading } = useQuery({
     queryKey: ["purchase-entries", statusFilter, page],
@@ -617,8 +663,9 @@ export default function GRNPage() {
             <p className="text-sm font-medium mt-0.5">{total} receipts total</p>
           </div>
         </div>
+        {rowError && <p className="px-6 py-2 text-xs text-destructive border-b border-border">{rowError}</p>}
         <DataTable
-          columns={columns}
+          columns={tableColumns}
           data={entries as unknown as Record<string, unknown>[]}
           loading={isLoading}
           onRowClick={(row) => router.push(`/purchase/grn/${row.id as string}`)}

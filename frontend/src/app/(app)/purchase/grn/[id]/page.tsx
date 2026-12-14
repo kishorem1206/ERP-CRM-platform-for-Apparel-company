@@ -1,8 +1,8 @@
 "use client";
-import { useState } from "react";
-import { useParams } from "next/navigation";
+import { useEffect, useState } from "react";
+import { useParams, useRouter } from "next/navigation";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { Pencil, X } from "lucide-react";
+import { Pencil, Trash2, X } from "lucide-react";
 import api from "@/lib/api";
 import { parseApiError } from "@/lib/api-error";
 import { Can } from "@/lib/permissions";
@@ -176,6 +176,24 @@ export default function Page() {
   const qc = useQueryClient();
   const [editing, setEditing] = useState(false);
   const [pdfVersion, setPdfVersion] = useState(0);
+  const [actionError, setActionError] = useState("");
+  const router = useRouter();
+  // The list's "Edit" opens this page with ?edit=1.
+  useEffect(() => {
+    if (new URLSearchParams(window.location.search).get("edit") === "1") {
+      setEditing(true);
+      window.history.replaceState(null, "", window.location.pathname);
+    }
+  }, []);
+  const remove = useMutation({
+    mutationFn: () => api.delete(`/purchase/entries/${id}`),
+    onSuccess: () => {
+      qc.invalidateQueries({ queryKey: ["purchase-entries"] });
+      qc.invalidateQueries({ queryKey: ["purchase-orders"] });
+      router.push("/purchase/grn");
+    },
+    onError: (e: unknown) => setActionError(parseApiError(e, "Could not delete this GRN.")),
+  });
   const { data, isLoading, isError } = useQuery({
     queryKey: ["doc-grn", id],
     queryFn: () => api.get(`/purchase/entries/${id}`).then((r) => r.data.data as GRN),
@@ -213,13 +231,25 @@ export default function Page() {
         ]}
         actions={
           data && data.status !== "cancelled" ? (
-            <Can perm="purchase.grn_edit">
-              <button className={actionCls} onClick={() => setEditing(true)}>
-                <Pencil className="h-4 w-4" /> Edit GRN
-              </button>
-            </Can>
+            <>
+              <Can perm="purchase.grn_edit">
+                <button className={actionCls} onClick={() => setEditing(true)}>
+                  <Pencil className="h-4 w-4" /> Edit GRN
+                </button>
+              </Can>
+              <Can perm="purchase.delete">
+                <button className={`${actionCls} text-destructive`} disabled={remove.isPending}
+                  onClick={() => {
+                    if (confirm(`Delete ${data.entry_number}? Its stock is taken back out and its PO lines count it as not received. This can't be undone.`))
+                      remove.mutate();
+                  }}>
+                  <Trash2 className="h-4 w-4" /> Delete GRN
+                </button>
+              </Can>
+            </>
           ) : undefined
         }
+        extra={actionError ? <p className="text-sm text-destructive">{actionError}</p> : undefined}
       />
     </>
   );

@@ -1,14 +1,15 @@
 "use client";
 import Link from "next/link";
 import { useState } from "react";
-import { useParams } from "next/navigation";
+import { useParams, useRouter } from "next/navigation";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { CheckCircle2, Lock, PackageCheck, XCircle } from "lucide-react";
+import { CheckCircle2, Lock, PackageCheck, Pencil, Trash2, XCircle } from "lucide-react";
 import api from "@/lib/api";
 import { parseApiError } from "@/lib/api-error";
 import { Can, usePermissions } from "@/lib/permissions";
 import { PdfDocumentPage, fmtDate, money } from "@/components/documents/pdf-document-page";
 import { PO_STATUS_LABEL, fmtQty, lineState, rangeText, type LineState } from "@/lib/po-tolerance";
+import { POFormModal, poDeletable, poEditable } from "@/components/purchase/po-form-modal";
 
 const actionCls =
   "inline-flex items-center gap-2 rounded-xl border border-border bg-card px-4 py-2 text-sm font-semibold hover:bg-muted disabled:opacity-50";
@@ -204,6 +205,8 @@ export default function Page() {
   const qc = useQueryClient();
   const [actionError, setActionError] = useState("");
   const [pdfVersion, setPdfVersion] = useState(0);
+  const [editing, setEditing] = useState(false);
+  const router = useRouter();
   const { data, isLoading, isError } = useQuery({
     queryKey: ["doc-purchase-order", id],
     queryFn: () => api.get(`/purchase/orders/${id}`).then((r) => r.data.data as PO),
@@ -223,6 +226,15 @@ export default function Page() {
       refresh();
     },
     onError: (e: unknown) => setActionError(parseApiError(e, "Could not update this PO.")),
+  });
+
+  const remove = useMutation({
+    mutationFn: () => api.delete(`/purchase/orders/${id}`),
+    onSuccess: () => {
+      qc.invalidateQueries({ queryKey: ["purchase-orders"] });
+      router.push("/purchase/orders");
+    },
+    onError: (e: unknown) => setActionError(parseApiError(e, "Could not delete this PO.")),
   });
 
   const status: string | undefined = data?.status;
@@ -261,6 +273,13 @@ export default function Page() {
               </Link>
             </Can>
           )}
+          {data && poEditable(data) && (
+            <Can perm="purchase.edit">
+              <button className={actionCls} onClick={() => setEditing(true)}>
+                <Pencil className="h-4 w-4" /> Edit PO
+              </button>
+            </Can>
+          )}
           {(status === "draft" || status === "approved") && (
             <Can perm="purchase.edit">
               <button className={`${actionCls} text-destructive`} disabled={statusAction.isPending}
@@ -269,10 +288,19 @@ export default function Page() {
               </button>
             </Can>
           )}
+          {data && poDeletable(data) && (
+            <Can perm="purchase.delete">
+              <button className={`${actionCls} text-destructive`} disabled={remove.isPending}
+                onClick={() => { if (confirm(`Delete ${data.po_number}? This can't be undone.`)) remove.mutate(); }}>
+                <Trash2 className="h-4 w-4" /> Delete PO
+              </button>
+            </Can>
+          )}
         </>
       }
       extra={
         <>
+          {editing && <POFormModal editId={id} onClose={() => setEditing(false)} onSaved={refresh} />}
           {actionError && <p className="text-sm text-destructive">{actionError}</p>}
           {data && <ReceiptPanel po={data} onChanged={refresh} />}
         </>

@@ -12,7 +12,7 @@ from app.schemas.base import ApiResponse, PaginatedMeta
 from app.schemas.purchase import (
     PurchaseEntryUpdate,
     PurchaseEntryCreate, PurchaseEntryOut,
-    POCloseRequest, PurchaseOrderCreate, PurchaseOrderOut, PurchaseOrderUpdate,
+    POCloseRequest, PurchaseOrderCreate, PurchaseOrderEdit, PurchaseOrderOut, PurchaseOrderUpdate,
     VendorCreate, VendorOut, VendorTypeCreate, VendorUpdate,
     GRNItemOut, POItemOut,
 )
@@ -242,6 +242,26 @@ async def update_purchase_order(po_id: UUID, body: PurchaseOrderUpdate, db: DBSe
     return ApiResponse(success=True, data=await _po_detail(db, po))
 
 
+@router.put("/orders/{po_id}")
+async def edit_purchase_order(po_id: UUID, body: PurchaseOrderEdit, db: DBSession, user: AuthUser):
+    """Edit a whole PO (vendor, dates, lines) while nothing is received against it."""
+    user.require("purchase.edit")
+    po = await PurchaseService(db).edit_purchase_order(
+        po_id, body, user.company_id, user.user_id, user.has_permission("purchase.approve"))
+    if not po:
+        raise HTTPException(404, "Purchase order not found")
+    message = "PO updated" if po.status != "draft" else "PO updated — it needs approval again"
+    return ApiResponse(success=True, data=await _po_detail(db, po), message=message)
+
+
+@router.delete("/orders/{po_id}")
+async def delete_purchase_order(po_id: UUID, db: DBSession, user: AuthUser):
+    user.require("purchase.delete")
+    if not await PurchaseService(db).delete_purchase_order(po_id, user.company_id, user.user_id):
+        raise HTTPException(404, "Purchase order not found")
+    return ApiResponse(success=True, data=None, message="PO deleted")
+
+
 @router.post("/orders/{po_id}/approve")
 async def approve_purchase_order(po_id: UUID, db: DBSession, user: AuthUser):
     user.require("purchase.approve")
@@ -338,6 +358,15 @@ async def update_purchase_entry(entry_id: UUID, body: PurchaseEntryUpdate, db: D
     if not entry:
         raise HTTPException(404, "Purchase entry not found")
     return ApiResponse(success=True, data=await _entry_detail(db, entry), message="GRN updated")
+
+
+@router.delete("/entries/{entry_id}")
+async def delete_purchase_entry(entry_id: UUID, db: DBSession, user: AuthUser):
+    """Delete a GRN whose stock hasn't been used, paid for or reserved yet."""
+    user.require("purchase.delete")
+    if not await PurchaseService(db).delete_purchase_entry(entry_id, user.company_id, user.user_id):
+        raise HTTPException(404, "Purchase entry not found")
+    return ApiResponse(success=True, data=None, message="GRN deleted")
 
 
 @router.get("/entries/{entry_id}")
