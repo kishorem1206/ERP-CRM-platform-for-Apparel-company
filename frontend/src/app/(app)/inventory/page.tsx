@@ -8,6 +8,9 @@ import {
   ArrowLeftRight,
   Warehouse,
   ChevronRight,
+  Boxes,
+  Droplets,
+  FileBarChart,
 } from "lucide-react";
 
 const INDIGO   = "#0049A7";
@@ -30,6 +33,13 @@ const MATERIALS = [
     description: "Current stock per product per warehouse",
     accent: BLUE,
   },
+  {
+    href: "/inventory/fabric-stock",
+    icon: Boxes,
+    title: "Fabric Stock",
+    description: "Stock by batch, each at its own cost (FIFO)",
+    accent: LAVENDER,
+  },
 ];
 
 const OPERATIONS = [
@@ -44,7 +54,7 @@ const OPERATIONS = [
     href: "/inventory/products",
     icon: Package,
     title: "Products",
-    description: "Styles, yarns, fabrics, trims, packing",
+    description: "Raw materials, and the finished goods saved Styles create",
     accent: LAVENDER,
   },
   {
@@ -53,6 +63,20 @@ const OPERATIONS = [
     title: "Transaction Log",
     description: "All inventory movements",
     accent: INDIGO,
+  },
+  {
+    href: "/inventory/dyeing",
+    icon: Droplets,
+    title: "Fabric Dyeing",
+    description: "Send grey fabric for dyeing and receive it in colours",
+    accent: TEAL,
+  },
+  {
+    href: "/inventory/fabric-reports",
+    icon: FileBarChart,
+    title: "Fabric Reports",
+    description: "Yarn and fabric reports, exportable to Excel and PDF",
+    accent: BLUE,
   },
 ];
 
@@ -114,7 +138,7 @@ export default function InventoryPage() {
           </p>
           <p className="text-sm font-medium mt-0.5">Lots and stock visibility</p>
         </div>
-        <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
           {MATERIALS.map((card) => (
             <NavCard key={card.href} {...card} />
           ))}

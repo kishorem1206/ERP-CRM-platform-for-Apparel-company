@@ -31,6 +31,24 @@ export function WarehouseSummary() {
     byWarehouse.set(r.warehouse_id, agg);
   }
   const loading = warehouses.isLoading || balance.isLoading;
+  const failed = warehouses.isError || balance.isError;
+
+  if (failed) {
+    return (
+      <p className="text-sm text-destructive">
+        Couldn&rsquo;t load stock by warehouse.{" "}
+        <button type="button" className="underline text-foreground"
+          onClick={() => { warehouses.refetch(); balance.refetch(); }}>Try again</button>
+      </p>
+    );
+  }
+  if (!loading && (warehouses.data ?? []).length === 0) {
+    return (
+      <p className="text-sm text-muted-foreground">
+        No warehouses yet. Add one under <Link href="/admin/master-data" className="underline">Master Data</Link> to start keeping stock.
+      </p>
+    );
+  }
 
   return (
     <div className="grid grid-cols-2 md:grid-cols-3 xl:grid-cols-6 gap-3">
@@ -38,7 +56,7 @@ export function WarehouseSummary() {
       {(warehouses.data ?? []).map((wh) => {
         const agg = byWarehouse.get(wh.id) ?? { value: 0, items: 0, unpriced: 0 };
         return (
-          <Link key={wh.id} href="/inventory/balance"
+          <Link key={wh.id} href={`/inventory/balance?warehouse_id=${wh.id}`}
             className="bg-background border border-border rounded-xl p-3 space-y-1 hover:border-primary/30 transition-colors">
             <p className="text-xs font-medium truncate">{wh.name}</p>
             <p className="text-xs text-muted-foreground">{wh.code ?? "—"}</p>

@@ -79,6 +79,11 @@ class HsnCode(Base):
     description: Mapped[Optional[str]] = mapped_column(String(500))
     gst_rate: Mapped[Decimal] = mapped_column(Numeric(5, 2), nullable=False, default=5)
     cess_rate: Mapped[Optional[Decimal]] = mapped_column(Numeric(5, 2), default=0)
+    # HSN codes are shared by every company. A code a company added itself can
+    # be changed by that company while nobody else uses it; the rest (NULL here)
+    # are read-only for companies.
+    added_by_company_id: Mapped[Optional[uuid.UUID]] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("companies.id", ondelete="SET NULL"))
 
 
 class Warehouse(Base):

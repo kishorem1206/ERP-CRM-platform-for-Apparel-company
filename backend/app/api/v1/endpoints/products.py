@@ -16,9 +16,20 @@ from app.schemas.product import (
     ProductMergeRequest, ProductMergeLogOut,
 )
 from app.services.product_merge import MergeService, ProductMergeError
+from app.services.audit import record_audit
 from app.services.sku import build_variant_sku, refresh_product_skus
+from app.utils.search import like_contains
 
 router = APIRouter(prefix="/products", tags=["products"])
+
+# Fields kept in the audit trail when a product is added or changed.
+_AUDITED = ("code", "name", "product_type", "category_id", "brand_id", "unit_id", "hsn_id", "mrp", "dealer_price",
+            "cost_price", "wholesale_price", "description", "fabric_type", "fabric_composition", "gsm",
+            "construction", "fit", "season", "gender", "is_active")
+
+
+def _snapshot(p: Product) -> dict:
+    return {f: getattr(p, f) for f in _AUDITED}
 
 
 def _to_product_out(p: Product) -> ProductOut:
@@ -78,6 +89,7 @@ async def list_products(
     group: str | None = None,   # raw = every raw-material kind, finished = finished goods
     category_id: UUID | None = None,
     active_only: bool = True,
+    status: str | None = None,  # active | inactive | all; overrides active_only when given
     search: str | None = None,
     page: int = 1,
     page_size: int = 50,
@@ -105,11 +117,16 @@ async def list_products(
         q = q.where(Product.product_type == "finished_good")
     if category_id:
         q = q.where(Product.category_id == category_id)
-    if active_only:
+    if status == "inactive":
+        q = q.where(Product.is_active.is_(False))
+    elif status == "all":
+        pass
+    elif status == "active" or active_only:
         q = q.where(Product.is_active.is_(True))
     if search:
+        pattern = like_contains(search)
         q = q.where(
-            Product.name.ilike(f"%{search}%") | Product.code.ilike(f"%{search}%")
+            Product.name.ilike(pattern, escape="\\") | Product.code.ilike(pattern, escape="\\")
         )
 
     total_result = await db.execute(select(func.count()).select_from(q.subquery()))
@@ -136,20 +153,31 @@ async def create_product(
     if body.product_type == "finished_good":
         raise HTTPException(400, "Finished goods come from production: create a Style (Production > Styles) and its product is made for you.")
 
-    # Check code uniqueness within company
+    # A SKU is unique within the company, ignoring case and spaces at the ends.
+    fields = body.model_dump()
+    fields["code"] = body.code.strip()
+    fields["name"] = body.name.strip()
+    if not fields["code"]:
+        raise HTTPException(422, "SKU is required")
     existing = await db.execute(
-        select(Product).where(Product.company_id == user.company_id, Product.code == body.code)
+        select(Product.code).where(
+            Product.company_id == user.company_id,
+            func.lower(func.trim(Product.code)) == fields["code"].lower(),
+        ).limit(1)
     )
-    if existing.scalar_one_or_none():
-        raise HTTPException(409, f"Product code '{body.code}' already exists")
+    clash = existing.scalar_one_or_none()
+    if clash is not None:
+        raise HTTPException(409, f"SKU '{clash.strip()}' already exists")
 
     product = Product(
         company_id=user.company_id,
         created_by=user.user_id,
-        **body.model_dump(),
+        **fields,
     )
     db.add(product)
     await db.flush()  # get the generated id; session commits at request teardown
+    await record_audit(db, company_id=user.company_id, user_id=user.user_id, entity_type="product",
+                       entity_id=product.id, action="create", new=_snapshot(product))
 
     # Fetch with relationships for the response
     result = await db.execute(
@@ -263,6 +291,9 @@ async def update_product(product_id: UUID, body: ProductUpdate, db: DBSession, u
         raise HTTPException(404, "Product not found")
 
     updates = body.model_dump(exclude_unset=True)
+    if isinstance(updates.get("name"), str):
+        updates["name"] = updates["name"].strip()
+    before = _snapshot(p)
     if "product_type" in updates and p.product_type == "finished_good" and updates["product_type"] != "finished_good":
         raise HTTPException(400, "A finished good can't be turned into a raw material")
     renamed = "name" in updates and updates["name"] != p.name
@@ -273,6 +304,8 @@ async def update_product(product_id: UUID, body: ProductUpdate, db: DBSession, u
     if renamed:
         await refresh_product_skus(db, p)
         await db.flush()
+    await record_audit(db, company_id=user.company_id, user_id=user.user_id, entity_type="product",
+                       entity_id=p.id, action="update", old=before, new=_snapshot(p))
 
     # Re-fetch with relationships so _to_product_out can access category/unit/hsn/variants
     result = await db.execute(
@@ -302,7 +335,10 @@ async def deactivate_product(product_id: UUID, db: DBSession, user: AuthUser):
     if not p:
         raise HTTPException(404, "Product not found")
 
-    p.is_active = False
+    if p.is_active:
+        p.is_active = False
+        await record_audit(db, company_id=user.company_id, user_id=user.user_id, entity_type="product",
+                           entity_id=p.id, action="deactivate", old={"is_active": True}, new={"is_active": False})
     await db.commit()
 
 

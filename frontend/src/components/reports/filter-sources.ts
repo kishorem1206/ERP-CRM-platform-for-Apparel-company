@@ -28,7 +28,11 @@ export const useVendorOptions = () =>
   useOptions("filter-vendors", "/purchase/vendors", (v) => ({ value: String(v.id), label: String(v.name) }), { active_only: false });
 
 export const useProductOptions = () =>
-  useOptions("filter-products", "/products", (p) => ({ value: String(p.id), label: String(p.name), meta: p.code ? String(p.code) : undefined }));
+  useOptions("filter-products", "/products", (p) => ({
+    value: String(p.id),
+    label: String(p.name),
+    meta: [p.code ? String(p.code) : null, p.is_active === false ? "inactive" : null].filter(Boolean).join(" · ") || undefined,
+  }), { status: "all", page_size: 1000 });
 
 export const useWarehouseOptions = () =>
   useOptions("filter-warehouses", "/master/warehouses", (w) => ({ value: String(w.id), label: String(w.name) }));

@@ -63,6 +63,8 @@ export function ProductFormModal({ productId, onClose }: { productId?: string; o
   const hsnCreate = useQuickHsn();
   const createBrand = useCreateMaster("brand");
   const { can } = usePermissions();
+  // Without edit rights an existing product opens read-only.
+  const readOnly = isEdit && !can("master_data.edit");
 
   const { data: product } = useQuery<ProductDetail>({
     queryKey: ["product", productId],
@@ -171,7 +173,7 @@ export function ProductFormModal({ productId, onClose }: { productId?: string; o
     <ModalShell onClose={onClose} maxWidth="max-w-2xl">
       {hsnCreate.modal}
       <div className="flex items-center justify-between px-6 py-4 border-b">
-        <h2 className="text-base font-semibold">{isEdit ? "Edit Product" : "Add Raw Material"}</h2>
+        <h2 className="text-base font-semibold">{readOnly ? "Product Details" : isEdit ? "Edit Product" : "Add Raw Material"}</h2>
         <button onClick={onClose} className="text-muted-foreground hover:text-foreground transition-colors"><X className="h-4 w-4" /></button>
       </div>
 
@@ -179,6 +181,7 @@ export function ProductFormModal({ productId, onClose }: { productId?: string; o
         <div className="px-6 py-10 text-sm text-muted-foreground">Loading…</div>
       ) : (
         <form onSubmit={handleSubmit} className="px-6 py-5 space-y-5">
+          <fieldset disabled={readOnly} className="space-y-5 min-w-0">
           {/* What it is */}
           <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
             <div className="space-y-1">
@@ -192,13 +195,13 @@ export function ProductFormModal({ productId, onClose }: { productId?: string; o
               {isFinished ? (
                 <div className="h-[38px] flex items-center px-3 rounded-xl border bg-muted text-sm text-muted-foreground">{KIND_LABELS.finished_good}</div>
               ) : (
-                <SearchableSelect value={kind} onChange={setKind} accent={ACCENT} clearable={false}
+                <SearchableSelect disabled={readOnly} value={kind} onChange={setKind} accent={ACCENT} clearable={false}
                   options={RAW_KINDS.map((k) => ({ value: k.value, label: k.label }))} />
               )}
             </div>
             <div className="space-y-1">
               <label className="text-xs font-medium">Sub-category</label>
-              <SearchableSelect
+              <SearchableSelect disabled={readOnly}
                 value={form.category_id} onChange={(v) => set("category_id", v)}
                 placeholder={`— ${KIND_LABELS[kind].toLowerCase()} sub-category —`} accent={ACCENT}
                 onCreate={createCategory} createNoun={`${KIND_LABELS[kind].toLowerCase()} sub-category`}
@@ -231,12 +234,12 @@ export function ProductFormModal({ productId, onClose }: { productId?: string; o
           <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
             <div className="space-y-1">
               <label className="text-xs font-medium">Unit</label>
-              <SearchableSelect value={form.unit_id} onChange={(v) => set("unit_id", v)} placeholder="— select —" accent={ACCENT}
+              <SearchableSelect disabled={readOnly} value={form.unit_id} onChange={(v) => set("unit_id", v)} placeholder="— select —" accent={ACCENT}
                 options={[{ value: "", label: "— select —" }, ...(units ?? []).map((u) => ({ value: u.id, label: u.name }))]} />
             </div>
             <div className="space-y-1">
               <label className="text-xs font-medium">HSN Code</label>
-              <SearchableSelect value={form.hsn_id} onChange={(v) => set("hsn_id", v)} placeholder="— select —" accent={ACCENT}
+              <SearchableSelect disabled={readOnly} value={form.hsn_id} onChange={(v) => set("hsn_id", v)} placeholder="— select —" accent={ACCENT}
                 onCreate={hsnCreate.onCreate} createNoun="HSN code"
                 options={[{ value: "", label: "— select —" }, ...(hsnList ?? []).map((h) => ({
                   value: h.id, label: `${h.hsn} — ${h.description ?? ""}`, meta: `${Number(h.gst_rate)}% GST`,
@@ -244,7 +247,7 @@ export function ProductFormModal({ productId, onClose }: { productId?: string; o
             </div>
             <div className="space-y-1">
               <label className="text-xs font-medium">Brand</label>
-              <SearchableSelect value={form.brand_id} onChange={(v) => set("brand_id", v)} placeholder="— select —" accent={ACCENT}
+              <SearchableSelect disabled={readOnly} value={form.brand_id} onChange={(v) => set("brand_id", v)} placeholder="— select —" accent={ACCENT}
                 onCreate={createBrand} createNoun="brand"
                 options={[{ value: "", label: "— select —" }, ...(brands ?? []).map((b) => ({ value: b.id, label: b.name }))]} />
             </div>
@@ -311,16 +314,17 @@ export function ProductFormModal({ productId, onClose }: { productId?: string; o
             </div>
           )}
 
+          </fieldset>
           {error && (
             <p className="text-xs rounded-xl px-3 py-2 border" style={{ background: "#1D0DB00D", borderColor: "#1D0DB04D", color: "#1D0DB0" }}>{error}</p>
           )}
 
           <div className="flex justify-end gap-2 pt-1">
-            <button type="button" onClick={onClose} className="border rounded-xl px-4 py-2 text-sm font-medium hover:bg-muted transition-colors">Cancel</button>
-            <button type="submit" disabled={mutation.isPending}
+            <button type="button" onClick={onClose} className="border rounded-xl px-4 py-2 text-sm font-medium hover:bg-muted transition-colors">{readOnly ? "Close" : "Cancel"}</button>
+            {!readOnly && <button type="submit" disabled={mutation.isPending}
               className="text-white rounded-xl px-4 py-2 text-sm font-semibold transition-all hover:opacity-90 active:scale-95 disabled:opacity-60" style={{ background: ACCENT }}>
               {mutation.isPending ? "Saving…" : isEdit ? "Save Changes" : "Save Product"}
-            </button>
+            </button>}
           </div>
         </form>
       )}

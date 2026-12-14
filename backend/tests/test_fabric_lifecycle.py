@@ -39,7 +39,7 @@ D = Decimal
 
 
 async def _setup(db):
-    user_id, company_id = (await db.execute(select(User.id, User.company_id).limit(1))).one()
+    user_id, company_id = (await db.execute(select(User.id, User.company_id).order_by(User.created_at).limit(1))).one()
     vendor = (await db.execute(select(Vendor.id).where(Vendor.company_id == company_id).limit(1))).scalar_one()
     warehouse = (await db.execute(select(Warehouse.id).where(Warehouse.company_id == company_id).limit(1))).scalar_one()
     kg = (await db.execute(select(Unit.id).where(Unit.company_id == company_id).limit(1))).scalar_one()

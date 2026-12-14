@@ -217,6 +217,9 @@ class HsnOut(BaseModel):
     description: Optional[str] = None
     gst_rate: Decimal
     cess_rate: Optional[Decimal] = None
+    # True when this company may change or delete the code (it added it and
+    # no other company uses it).
+    editable: bool = False
     model_config = {"from_attributes": True}
 
 

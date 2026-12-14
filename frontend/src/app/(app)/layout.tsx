@@ -1,5 +1,5 @@
 "use client";
-import { useEffect } from "react";
+import { useEffect, useState } from "react";
 import { useRouter, usePathname } from "next/navigation";
 import { AppSidebar } from "@/components/layout/app-sidebar";
 import { Topbar } from "@/components/layout/topbar";
@@ -11,6 +11,9 @@ export default function AppLayout({ children }: { children: React.ReactNode }) {
   const pathname = usePathname() ?? "";
   const { ready, can } = usePermissions();
   const activeModule = findActiveModule(pathname);
+  const [navOpen, setNavOpen] = useState(false);
+  // Close the phone menu whenever the page changes.
+  useEffect(() => setNavOpen(false), [pathname]);
   const blocked = ready && (!can(activeModule.permission) || !can(requiredPathPermission(pathname)));
 
   // A module the user cannot use is not shown: send them to the dashboard.
@@ -27,9 +30,9 @@ export default function AppLayout({ children }: { children: React.ReactNode }) {
 
   return (
     <div className="flex h-screen bg-background">
-      <AppSidebar />
-      <div className="flex flex-col flex-1 overflow-hidden">
-        <Topbar />
+      <AppSidebar open={navOpen} onClose={() => setNavOpen(false)} />
+      <div className="flex flex-col flex-1 min-w-0 overflow-hidden">
+        <Topbar onMenu={() => setNavOpen(true)} />
         <main className="flex-1 overflow-y-auto">
           {ready && !blocked ? children : null}
         </main>

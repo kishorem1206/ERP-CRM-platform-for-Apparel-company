@@ -66,6 +66,11 @@ class MergeService:
             raise ProductMergeError(f"'{source.name}' was already merged into another product and cannot be merged again.")
         if not target.is_active:
             raise ProductMergeError(f"'{target.name}' is inactive (or itself merged away) and cannot be a merge target.")
+        if source.product_type != target.product_type:
+            # Merging moves all stock and order history; a yarn's history must
+            # never land on a fabric (or any other kind).
+            raise ProductMergeError(
+                f"'{source.name}' and '{target.name}' are different kinds of product, so they can't be merged.")
 
         source_code, source_name = source.code, source.name
         target_code, target_name = target.code, target.name

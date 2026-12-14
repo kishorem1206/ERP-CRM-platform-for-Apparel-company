@@ -20,6 +20,10 @@ interface DataTableProps<T extends Record<string, unknown>> {
   emptyMessage?: string;
   rowKey?: (row: T) => string;
   onRowClick?: (row: T) => void;
+  /** Set when the data failed to load: shown instead of the empty message,
+   *  so a failure never reads as "nothing here". */
+  error?: string | null;
+  onRetry?: () => void;
 }
 
 type SortDir = "asc" | "desc" | null;
@@ -32,6 +36,8 @@ export function DataTable<T extends Record<string, unknown>>({
   emptyMessage = "No records found.",
   rowKey,
   onRowClick,
+  error,
+  onRetry,
 }: DataTableProps<T>) {
   const [sortKey, setSortKey] = useState<string | null>(null);
   const [sortDir, setSortDir] = useState<SortDir>(null);
@@ -59,7 +65,11 @@ export function DataTable<T extends Record<string, unknown>>({
   });
 
   const totalPages = Math.max(1, Math.ceil(sorted.length / pageSize));
-  const paginated = sorted.slice((page - 1) * pageSize, page * pageSize);
+  // When a search or filter shrinks the data, don't stay on a page that no
+  // longer exists (it would look empty, with the pager hidden).
+  const current = Math.min(page, totalPages);
+  if (current !== page) setPage(current);
+  const paginated = sorted.slice((current - 1) * pageSize, current * pageSize);
 
   function SortIcon({ col }: { col: Column<T> }) {
     if (!col.sortable) return null;
@@ -101,6 +111,15 @@ export function DataTable<T extends Record<string, unknown>>({
                   Loading…
                 </td>
               </tr>
+            ) : error ? (
+              <tr>
+                <td colSpan={columns.length} className="text-center py-10 text-destructive">
+                  {error}
+                  {onRetry && (
+                    <button type="button" onClick={onRetry} className="ml-2 underline text-foreground">Try again</button>
+                  )}
+                </td>
+              </tr>
             ) : paginated.length === 0 ? (
               <tr>
                 <td colSpan={columns.length} className="text-center py-10 text-muted-foreground">
@@ -135,22 +154,22 @@ export function DataTable<T extends Record<string, unknown>>({
       {totalPages > 1 && (
         <div className="flex items-center justify-between px-4 py-2 border-t bg-muted/20 text-xs text-muted-foreground">
           <span>
-            {(page - 1) * pageSize + 1}–{Math.min(page * pageSize, sorted.length)} of {sorted.length}
+            {(current - 1) * pageSize + 1}–{Math.min(current * pageSize, sorted.length)} of {sorted.length}
           </span>
           <div className="flex items-center gap-1">
             <button
               onClick={() => setPage((p) => Math.max(1, p - 1))}
-              disabled={page === 1}
+              disabled={current === 1}
               className="p-1 rounded hover:bg-muted disabled:opacity-40 transition-colors"
             >
               <ChevronLeft className="h-4 w-4" />
             </button>
             <span className="px-2">
-              {page} / {totalPages}
+              {current} / {totalPages}
             </span>
             <button
               onClick={() => setPage((p) => Math.min(totalPages, p + 1))}
-              disabled={page === totalPages}
+              disabled={current === totalPages}
               className="p-1 rounded hover:bg-muted disabled:opacity-40 transition-colors"
             >
               <ChevronRight className="h-4 w-4" />

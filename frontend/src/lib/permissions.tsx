@@ -12,15 +12,28 @@ export const AUTH_ME_QUERY_KEY = ["auth-me"] as const;
  * The signed-in user's permissions, from /auth/me. Matches the backend's exact
  * permission check, so a module hidden here is also blocked by the API.
  */
-export function usePermissions() {
-  const { data, isSuccess } = useQuery({
+export interface Me {
+  user_id: string;
+  email: string;
+  full_name: string | null;
+  company_name: string | null;
+  permissions: string[];
+}
+
+/** The signed-in user (/auth/me): who they are, their company, their permissions. */
+export function useMe() {
+  return useQuery({
     queryKey: AUTH_ME_QUERY_KEY,
     queryFn: async () => {
       const res = await api.get("/auth/me");
-      return res.data.data as { permissions: string[] };
+      return res.data.data as Me;
     },
     staleTime: 5 * 60_000,
   });
+}
+
+export function usePermissions() {
+  const { data, isSuccess } = useMe();
 
   const granted = new Set<string>(data?.permissions ?? []);
 

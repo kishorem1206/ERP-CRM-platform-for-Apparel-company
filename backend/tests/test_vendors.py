@@ -17,7 +17,7 @@ from app.services.purchase import PurchaseService
 async def _run_vendor_scenario():
     async with AsyncSessionLocal() as db:
         try:
-            user_id, company_id = (await db.execute(select(User.id, User.company_id).limit(1))).one()
+            user_id, company_id = (await db.execute(select(User.id, User.company_id).order_by(User.created_at).limit(1))).one()
             svc = PurchaseService(db)
             r = {}
 

@@ -300,6 +300,7 @@ async def me(user: AuthUser, db: DBSession):
         "user_id": str(user.user_id),
         "company_id": str(user.company_id),
         "email": user.email,
+        "full_name": u.full_name if u else None,
         "company_name": ident.company_name if ident else None,
         "company_status": ident.company_status if ident else None,
         "must_change_password": bool(ident and ident.must_change_password),

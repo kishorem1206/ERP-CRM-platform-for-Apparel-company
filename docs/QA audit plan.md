@@ -1,0 +1,685 @@
+# ERP/CRM QA audit: Phase 1 findings and Phase 2 plan
+
+Prepared 14 Dec 2026, following `docs/Frontend & backend testing.md`.
+
+Phase 1 was read-only: no code or data was changed.
+
+**Approved 14 Dec 2026.** Your decisions:
+1. **Plan approved.** The local QA companies `QA Test Co A` and `QA Test Co B` exist. Each has an owner and a limited "QA Viewer" user (view-only on inventory, production, purchase and masters).
+2. **Evidence** goes in `qa-evidence/`, which is git-ignored.
+3. **Gaps G1–G7 are unfinished features to fix later.** Each is logged as a defect on its page.
+4. **Element lists** are written per page, at the time that page is tested.
+5. **Phones: the app is not built for them.** The sidebar is a fixed 268px with no phone menu. This is logged once as gap G12 rather than failed on every page; testing is at desktop widths (1440px and 1024px).
+6. **Order changed:** Inventory and Production are tested first, before the order in §7. Their prerequisite data (masters, products, vendors, purchases) is set up through the API as test data. It is not itself being tested.
+
+## 1. Architecture findings
+
+**Frontend**
+- Next.js 14 app router, in `frontend/src/app`. 151 routes:
+  - 4 sign-in pages, in `(auth)`;
+  - the company app, in `(app)`;
+  - the Platform Admin, in `platform/`.
+- Shared building blocks are reused across pages:
+  - `DataTable` (sorting, pagination);
+  - `SearchableSelect`, the only dropdown;
+  - `DatePicker`, `ModalPortal`;
+  - `ReportPage` (filters, CSV, PDF);
+  - `PdfDocumentPage` (document view and PDF);
+  - the `create/*` modals.
+- Server data goes through TanStack Query, with axios in `lib/api.ts`.
+- The access token is kept in localStorage. A refresh cookie renews it automatically.
+- Sidebar: `components/layout/module-nav-config.tsx`. Every non-detail page is reachable from it or from the Reports hub.
+- Permission gates: the `<Can perm>` component and `usePermissions().can`. There are 24 distinct gates in the UI.
+- There are no frontend tests: vitest is installed but has no test files.
+
+**Backend**
+- FastAPI with async SQLAlchemy 2.0, Postgres, Alembic (head `085`), Redis and Celery.
+- 505 routes under `/api/v1`.
+- The response envelope is `{success, data, message, meta}`.
+- Business rules live in `app/services/*`. PDFs are rendered server-side from `app/templates`.
+
+**Authentication**
+- JWT access tokens, with a refresh token in an httpOnly cookie.
+- Optional two-factor authentication for users, and separately for the Platform Admin.
+- Rate-limited login. Forgot and reset password, which needs SMTP.
+- Roles carry permissions (83 permission codes). Endpoints check them with `user.require(...)`.
+
+**Company data isolation**
+There are three layers:
+1. `tenant_guard`: every id in the path, query or body is checked against the caller's company.
+2. Each service filters its queries by company.
+3. Postgres row-level security, behind `DB_TENANT_RLS`: 90 tables. It is on locally and off in production.
+
+The backend test suite (112 tests) already covers cross-company access at the API level.
+
+**Local environment**
+- docker compose: Postgres on 5433, Redis, backend on 8000, frontend on 3000, nginx on 80, cron.
+- The local database holds one company, PERFECT APPAREL. Its data is a copy of real company data.
+- No email, WhatsApp or AI keys are configured, so nothing can be sent to real people from local testing.
+
+**Testing tools available**
+- Playwright 1.63 with Chromium is installed on this Mac. It is not part of the repo.
+- psql access to the local database, to check what was saved.
+- The backend pytest suite.
+
+## 2. Inventory
+
+- **Pages:** 151 routes. 147 have their own screen; 4 only redirect. The full tracker with per-page counts is in §10.
+- **Interactive elements in page files:** about 673 buttons, 172 dropdowns, 463 inputs or text areas, 45 date pickers and 94 tables. There are also 156 modal or dialog definitions and 149 save/update actions.
+- **Not yet counted:** elements inside shared components (create modals, bill editor, style images, document page).
+- **Per-element lists:** these counts come from the code. The full element-by-element list for each page is written as the first step of testing that page, and kept in the page's results.
+  - **Why:** listing about 1,400 elements up front would go stale as pages are fixed.
+  - **Your decision:** say if you want the full list for every page before any testing starts.
+
+## 3. Gaps found before testing (to be confirmed during testing)
+
+| # | Gap | Where | Severity (provisional) | Business impact |
+|---|---|---|---|---|
+| G1 | **Quotations cannot be sent, approved or converted to a sales order from the screen.** The backend supports all three (`/sales/quotations/{id}/send`, `/approve`, `/convert`), and the list even filters by Approved and Converted. The quotation page only shows the PDF. | `/sales/quotations`, `/sales/quotations/[id]` | High | The quote-to-order flow can't be completed in the app; orders have to be re-entered by hand. |
+| G2 | **A sales order can't be cancelled from the screen** (`/sales/orders/{id}/cancel` has no button). | `/sales/orders`, `/sales/orders/[id]` | Medium | Wrong orders stay open and count in the order book. |
+| G3 | **Stock date correction has no screen.** The permission `inventory.correct_dates` and the endpoint exist; the stock-ageing report depends on corrected dates. | Inventory | Medium | Ageing stays wrong for back-dated stock. |
+| G4 | **Customer and vendor ledgers have no screen** (`/finance/ledger/customer/{id}`, `/finance/ledger/vendor/{id}`). | Finance | Medium | Statement of account isn't available to users. |
+| G5 | CRM back-end features with no screen: tags, service areas, duplicate-lead check, lead stage and assignment history, email detail, lead-import history, response-time report. | CRM | Medium (to confirm) | Either unfinished features or dead code. **I need you to say which.** |
+| G6 | WhatsApp "send template" and retail "find customer by mobile" endpoints are unused. | CRM WhatsApp, Retail | Low (to confirm) | Possibly superseded by other calls. |
+| G7 | Lot fabric and yarn edit endpoints (`PATCH /production/lots/fabrics/{id}`, `/yarns/{id}`) are unused. | Production lots | Low (to confirm) | Possibly superseded by the fabric-processing screens. |
+| G8 | **CRM Reports "Export" is a placeholder.** It only shows "Export coming soon". | `/crm/reports` | Low | The button looks real but does nothing. |
+| G9 | One native `<select>` remains, against the project rule to always use SearchableSelect. | `/sales/returns` | Low | Inconsistent look and behaviour. |
+| G10 | A browser `window.alert` is used for picture-upload failures. | Style form | Low | Inconsistent with the rest of the error handling. |
+| G12 | **No phone layout.** The sidebar is a fixed 268px with no way to collapse it and no phone menu; at 390px wide the sidebar takes about 70% of the screen. | Whole app | Medium | The app can't be used from a phone (e.g. on the factory floor). |
+| G11 | **Live data (from the SKU check):** 12 styles with no product, 10 finished goods with no style, 2 styles whose name differs from the product's. | Data | Medium | Lots from those styles can't post stock under a style SKU. Already reported to you; awaiting your decision. |
+
+Phase 1 found no buttons without an action and no empty click handlers. The search for "coming soon", TODO and similar markers found only G8.
+
+## 4. How the tests are run
+
+- **Where:** the local docker stack only. **Production is never touched.**
+- **Whose data:**
+  - **What I create:** two QA companies, made through the local Platform Admin (onboarding): `QA Test Co A` and `QA Test Co B`.
+  - **Users:** each company gets an owner, plus one limited-role user for permission tests.
+  - **Never touched:** the local PERFECT APPAREL data is never edited.
+  - **Test records:** all are created inside the QA companies and named with a `QA-` prefix, so they're easy to find and remove.
+- **The real UI:** a Playwright script drives Chromium against `http://localhost`, clicking and typing like a user. For every action it records:
+  - the API requests and responses (network log);
+  - console errors and failed requests;
+  - a screenshot before and after.
+- **Checking what was saved:** after each create, edit or delete:
+  1. a read-only psql query on the local database confirms the row was written, changed or archived;
+  2. the page is reloaded to confirm the change is still there.
+- **Company isolation:** for each page with records, as Company B:
+  - open Company A's record URLs directly;
+  - send Company A's ids through the API;
+  - check search and export don't include Company A's rows.
+
+  Expected result: 404 or an empty result, never Company A's data.
+- **Permissions:** the limited-role user must not see gated buttons. Calling the same API directly must return 403.
+- **Evidence:** screenshots and network logs go to `qa-evidence/<page>/`, a git-ignored folder that is not committed.
+- **Defects:** recorded with the doc's fields (Page, Element, Expected, Actual, Severity, Root cause, Evidence, Recommended fix). **No fixes are made during the audit without your approval.**
+
+## 5. Standard test cases by page type
+
+Every page gets the cases for its type. Page-specific cases are added on top (see §6).
+
+**A. List page** (e.g. `/purchase/orders`, `/inventory/products`)
+1. Loads with data, shows an empty state when there's nothing, and shows an error state when the API fails (simulated by blocking the request).
+2. Every column shows readable values: no raw ids, "undefined" or NaN. Dates and money are formatted.
+3. Sorting works on each sortable column, both ways.
+4. Pagination: next, previous, last page, and a page beyond the data.
+5. Search finds by each searchable field, including SKU where relevant. Search with no match shows the empty state.
+6. Each filter and status tab narrows the results correctly, and matches the API parameters sent.
+7. Each row action (view, edit, delete, print, PDF, status change) runs and is checked on the server.
+8. Create button opens the form; the result appears in the list without a manual refresh.
+9. Layout at 1440px and 1024px wide: no overlap or cut-off text. The table scrolls horizontally when needed.
+10. Isolation and permission checks.
+
+**B. Create or edit form / modal**
+1. Required fields block saving, with a clear message. The backend rejects the same empty values (sent through the API directly).
+2. Invalid formats, negative numbers, too many decimals and out-of-range values are rejected. Duplicate codes or names are rejected (where they must be unique).
+3. Each dropdown loads options from the right company only, and searching it works.
+4. Linked fields update correctly (e.g. picking a product fills unit, GST and last rate).
+5. Valid save: correct request, success response, database row written, visible after reload.
+6. Edit: changed values saved in the database and shown after reload. Unchanged values are untouched.
+7. Cancel and close (Esc, the X, clicking outside) discard changes and write nothing.
+8. Double-clicking Save doesn't create two records.
+9. A server error is shown to the user and the form keeps what was typed.
+
+**C. Detail page**
+1. Loads the right record from the URL. A wrong or other company's id shows "not found", not someone else's data.
+2. Every action button runs its workflow (approve, close, complete, cancel, add line, etc.) and the server state changes accordingly. Actions not allowed in the current status are hidden or refused.
+3. PDF preview and download open the right document, with the expected content (number, party, lines, SKUs, totals).
+4. Attachments: upload (size and type limits), download, delete.
+5. Totals and computed figures match a manual calculation.
+
+**D. Report page**
+1. Each filter changes the rows as expected. Totals equal the sum of the rows.
+2. Figures match a direct database query for the same period.
+3. CSV and PDF export open and hold the same rows and columns as the screen.
+4. Empty period shows an empty state, not an error.
+
+**E. Delete or archive** (wherever offered)
+1. A confirmation step appears.
+2. The row is deleted or archived as intended.
+3. Records that depend on it are protected: refused with a clear message, or handled correctly.
+
+## 6. Page-specific cases (beyond the standard ones)
+
+| Page | Extra cases |
+|---|---|
+| Login, forgot and reset password, change password, security | Wrong password; lock-out after repeated failures; 2FA set-up, sign-in with a code, and turning it off; session expiry and silent refresh; sign-out clears the session; reset email (blocked locally without SMTP: the UI and the error are checked). |
+| Platform Admin | Create a company (onboarding), suspend and reactivate it (users of a suspended company are signed out and refused), initialise setup data, Platform Owner 2FA. |
+| Roles and users | Create a role with selected permissions. A user with that role sees only allowed menus and buttons, and the API refuses the rest. Deactivating a user ends their access. |
+| Master data | Every master (units, warehouses, sizes, colours, categories, HSN, processes, brands, style parts): add, rename, deactivate, delete when unused, refuse delete when used. Renaming a size or colour updates the SKUs that use it. |
+| Products | Raw materials only (finished goods come from styles). Add variants by dia and colour. Merge two products. The SKU is unique. |
+| Styles | Create with sizes, colours, parts, fabrics, trims, packing, processes and pictures. Its product and size/colour SKUs are created. Edit and rename keep the SKUs in step. Copy a style. Linking is limited to a finished-goods product. |
+| Purchase orders | Pick by Style name or by SKU, including colour SKUs. Last-rate fill. Vendor filter. Create, approve, cancel. Close with tolerance and the close-approval flow. PDF shows the SKUs. |
+| GRN | Receive against PO lines (stock lands under the right SKU), receive free lines, partial receipts, excess and tolerance, rejected quantity, extra cost. The batch is created and the stock ledger is posted. Admin edit of a GRN. |
+| Production lot detail (largest page: 116 buttons) | Stages (start, complete with warnings, skip, reopen), size-wise accept/reject/rework (the earlier save bug), entries, vendor challans out and in, trims, fabric allocation and processing, material issue, output to stock by size and colour SKU, costing and the PDF report. |
+| Fabric production | Staged flow from a style; yarn issue from a PO; knitting, dyeing and compacting; rolls; completion posts stock. |
+| Dyeing | Grey SKU out; colour SKUs in; cost spread. |
+| Sales | Quotation to order (G1), delivery against stock, invoice, return. Stock and balances move correctly. PDFs. |
+| Finance | Customer payment allocation to invoices, vendor payment allocation to GRNs, credit and debit notes, GST summary figures. |
+| Retail | Settings; bill with discounts, coupons, loyalty points and store credit; estimate to bill; returns; receipt print; birthday list; reports. |
+| CRM | Lead create, import and assignment rules; pipeline stages; activities, tasks and follow-ups; quotes; WhatsApp and email screens (sending blocked locally: UI and error handling only); automation rules; dashboard and report figures against the database. |
+| AI assistant | Blocked locally (no AI key): the UI and the error message are checked only. |
+
+## 7. Testing order and why
+
+1. **Access and platform.** Nothing can be tested without signing in, and the QA companies are created here.
+2. **Company admin and masters.** Every other screen picks from users, roles, units, warehouses, sizes, colours and categories.
+3. **Products, vendors, customers, size charts.** Purchasing, production and sales all need them.
+4. **Styles.** They depend on the masters and products, and production lots are made from them.
+5. **Purchasing and stock.** Material must be bought and received before production can use it.
+6. **Production.** It consumes stock and produces finished-goods stock.
+7. **Sales (B2B).** It needs finished-goods stock and customers.
+8. **Finance.** Payments and notes need invoices and GRNs.
+9. **Retail.** It needs finished-goods stock and prices.
+10. **CRM.** It's largely separate, but links to customers and products.
+11. **Reports and dashboards, last.** They are only meaningful once the earlier steps have created data to report on.
+
+## 8. Risks and dependencies
+
+- **Size of the job:** 147 pages, one page per session, with a stop after each. A full pass will take many sessions. The production lot page alone is likely to take one whole session.
+- **Docker Desktop on this Mac has stopped twice in recent sessions.** A run may pause until it's restarted.
+- **Blocked without external services:** sending email (forgot and reset password, CRM email), WhatsApp sending and the AI assistant. Their screens and error handling are still tested.
+- **Real data:** the local database holds a copy of real company data. Testing stays inside the QA companies; PERFECT APPAREL is only read.
+- **Row security:** it is on locally but off in production. Isolation results apply to the code. Production adds the same protection once you switch row security on.
+- **Not tested:** mobile phone layouts below 1024px, unless you want them; browsers other than Chromium.
+
+## 9. Decisions I need from you
+
+1. **Approve this plan,** including creating the two QA companies and their users in the **local** database.
+2. **Evidence folder:** may I add `qa-evidence/` to `.gitignore`?
+3. **Gaps G1–G7:** are these unfinished features to fix later, or code to remove? This decides whether each is logged as a defect or as dead code.
+4. **Element lists:** per page at test time (my recommendation), or all up front?
+5. **Mobile:** should mobile widths be included?
+
+## 10. Application-wide coverage tracker
+
+Status values: Pending, In Progress, Passed, Failed, Blocked, Not Applicable.
+
+The counts are taken from each page's own files (buttons, pickers, inputs or text areas, date pickers, tables, modal or dialog definitions). Elements inside shared components are added when the page is tested.
+
+| Summary | Count |
+|---|---|
+| Pages discovered | 151 |
+| Pages to test | 147 |
+| Pages tested | 3 |
+| Test cases run | 72 |
+| Passed / Failed / Blocked | 54 / 18 / 0 |
+
+**0. Access & platform**
+
+| # | Page | Buttons | Pickers | Inputs | Dates | Tables | Modals | UI Audit | Interaction | Backend | Overall |
+|---|---|---|---|---|---|---|---|---|---|---|---|
+| 1 | `/login` | 3 | 0 | 3 | 0 | 0 | 0 | Pending | Pending | Pending | Pending |
+| 2 | `/forgot-password` | 1 | 0 | 1 | 0 | 0 | 0 | Pending | Pending | Pending | Pending |
+| 3 | `/reset-password` | 1 | 0 | 4 | 0 | 0 | 0 | Pending | Pending | Pending | Pending |
+| 4 | `/change-password` | 1 | 0 | 3 | 0 | 0 | 0 | Pending | Pending | Pending | Pending |
+| 5 | `/settings/security` | 7 | 0 | 3 | 0 | 0 | 0 | Pending | Pending | Pending | Pending |
+| 6 | `/platform/login` | 2 | 0 | 3 | 0 | 0 | 0 | Pending | Pending | Pending | Pending |
+| 7 | `/platform/companies` | 0 | 1 | 1 | 0 | 1 | 0 | Pending | Pending | Pending | Pending |
+| 8 | `/platform/companies/new` | 2 | 0 | 4 | 0 | 0 | 0 | Pending | Pending | Pending | Pending |
+| 9 | `/platform/companies/[id]` | 10 | 0 | 2 | 0 | 1 | 0 | Pending | Pending | Pending | Pending |
+| 10 | `/platform/account` | 3 | 0 | 2 | 0 | 0 | 0 | Pending | Pending | Pending | Pending |
+
+**1. Company administration & masters**
+
+| # | Page | Buttons | Pickers | Inputs | Dates | Tables | Modals | UI Audit | Interaction | Backend | Overall |
+|---|---|---|---|---|---|---|---|---|---|---|---|
+| 11 | `/admin` | 0 | 0 | 0 | 0 | 0 | 0 | Pending | Pending | Pending | Pending |
+| 12 | `/admin/company` | 1 | 0 | 5 | 0 | 0 | 0 | Pending | Pending | Pending | Pending |
+| 13 | `/admin/users` | 9 | 0 | 3 | 0 | 1 | 3 | Pending | Pending | Pending | Pending |
+| 14 | `/admin/roles` | 5 | 0 | 2 | 0 | 1 | 1 | Pending | Pending | Pending | Pending |
+| 15 | `/admin/roles/[id]` | 1 | 0 | 2 | 0 | 0 | 0 | Pending | Pending | Pending | Pending |
+| 16 | `/admin/master-data` | 11 | 1 | 3 | 0 | 1 | 0 | Pending | Pending | Pending | Pending |
+
+**2. Product, partner & size masters**
+
+| # | Page | Buttons | Pickers | Inputs | Dates | Tables | Modals | UI Audit | Interaction | Backend | Overall |
+|---|---|---|---|---|---|---|---|---|---|---|---|
+| 17 | `/inventory/products` | 26 | 8 | 17 | 0 | 2 | 3 | Failed | Failed | Failed | Fixed, retest passed (was 1 High, 4 Medium, 7 Low) |
+| 18 | `/purchase/vendors` | 9 | 1 | 23 | 0 | 1 | 3 | Pending | Pending | Pending | Pending |
+| 19 | `/purchase/vendors/[id]` | 4 | 1 | 4 | 0 | 0 | 3 | Pending | Pending | Pending | Pending |
+| 20 | `/sales/customers` | 0 | 0 | 0 | 0 | 0 | 0 | Pending | Pending | Pending | Pending |
+| 21 | `/sales/customers/new` | 0 | 0 | 0 | 0 | 0 | 0 | Pending | Pending | Pending | Pending |
+| 22 | `/sales/customers/[id]` | 0 | 0 | 0 | 0 | 0 | 0 | Pending | Pending | Pending | Pending |
+| 23 | `/production/size-charts` | 8 | 1 | 2 | 0 | 1 | 0 | Pending | Pending | Pending | Pending |
+
+**3. Styles**
+
+| # | Page | Buttons | Pickers | Inputs | Dates | Tables | Modals | UI Audit | Interaction | Backend | Overall |
+|---|---|---|---|---|---|---|---|---|---|---|---|
+| 24 | `/production/styles` | 18 | 27 | 4 | 0 | 1 | 1 | Pending | Pending | Pending | Pending |
+| 25 | `/production/styles/new` | 0 | 0 | 0 | 0 | 0 | 0 | Pending | Pending | Pending | Pending |
+| 26 | `/production/styles/[id]` | 3 | 0 | 0 | 0 | 1 | 0 | Pending | Pending | Pending | Pending |
+| 27 | `/production/styles/[id]/edit` | 0 | 0 | 0 | 0 | 0 | 0 | Pending | Pending | Pending | Pending |
+
+**4. Purchasing & stock**
+
+| # | Page | Buttons | Pickers | Inputs | Dates | Tables | Modals | UI Audit | Interaction | Backend | Overall |
+|---|---|---|---|---|---|---|---|---|---|---|---|
+| 28 | `/purchase` | 0 | 0 | 0 | 0 | 0 | 0 | Pending | Pending | Pending | Pending |
+| 29 | `/purchase/orders` | 10 | 3 | 6 | 2 | 2 | 3 | Pending | Pending | Pending | Pending |
+| 30 | `/purchase/orders/[id]` | 7 | 0 | 2 | 0 | 1 | 0 | Pending | Pending | Pending | Pending |
+| 31 | `/purchase/grn` | 8 | 6 | 8 | 2 | 2 | 3 | Pending | Pending | Pending | Pending |
+| 32 | `/purchase/grn/[id]` | 4 | 0 | 5 | 2 | 1 | 2 | Pending | Pending | Pending | Pending |
+| 33 | `/inventory` | 0 (12 links) | 0 | 0 | 0 | 0 | 0 | Failed | Failed | Passed | Fixed, retest passed (was 1 Medium, 3 Low) |
+| 34 | `/inventory/lots` | 5 | 0 | 1 | 0 | 1 | 0 | Pending | Pending | Pending | Pending |
+| 35 | `/inventory/lots/[id]` | 2 | 1 | 0 | 0 | 2 | 0 | Pending | Pending | Pending | Pending |
+| 36 | `/inventory/balance` | 3 | 4 | 1 | 0 | 1 | 0 | Failed | Failed | Passed | Fixed, retest passed (was 1 High, 1 Medium, 1 Low) |
+| 37 | `/inventory/transactions` | 1 | 0 | 0 | 0 | 1 | 0 | Pending | Pending | Pending | Pending |
+| 38 | `/inventory/stock-movement` | 3 | 6 | 3 | 1 | 0 | 0 | Pending | Pending | Pending | Pending |
+| 39 | `/inventory/fabric-stock` | 4 | 1 | 4 | 0 | 3 | 0 | Pending | Pending | Pending | Pending |
+| 40 | `/inventory/dyeing` | 6 | 5 | 4 | 1 | 1 | 0 | Pending | Pending | Pending | Pending |
+| 41 | `/inventory/fabric-reports` | 3 | 0 | 0 | 0 | 1 | 0 | Pending | Pending | Pending | Pending |
+
+**5. Production**
+
+| # | Page | Buttons | Pickers | Inputs | Dates | Tables | Modals | UI Audit | Interaction | Backend | Overall |
+|---|---|---|---|---|---|---|---|---|---|---|---|
+| 42 | `/production` | 0 | 0 | 0 | 0 | 0 | 0 | Pending | Pending | Pending | Pending |
+| 43 | `/production/fabric-production` | 10 | 5 | 9 | 0 | 2 | 0 | Pending | Pending | Pending | Pending |
+| 44 | `/production/fabric-production/[id]` | 4 | 6 | 8 | 3 | 0 | 0 | Pending | Pending | Pending | Pending |
+| 45 | `/production/lots` | 7 | 5 | 8 | 1 | 1 | 3 | Pending | Pending | Pending | Pending |
+| 46 | `/production/lots/[id]` | 116 | 22 | 75 | 11 | 8 | 38 | Pending | Pending | Pending | Pending |
+| 47 | `/production/mis` | 0 | 0 | 0 | 0 | 1 | 0 | Pending | Pending | Pending | Pending |
+| 48 | `/production/mis/[id]` | 3 | 0 | 4 | 0 | 1 | 2 | Pending | Pending | Pending | Pending |
+| 49 | `/production/outputs` | 0 | 0 | 0 | 0 | 1 | 0 | Pending | Pending | Pending | Pending |
+| 50 | `/production/outputs/[id]` | 0 | 0 | 0 | 0 | 0 | 0 | Pending | Pending | Pending | Pending |
+| 51 | `/production/dashboard` | 0 | 0 | 0 | 0 | 1 | 0 | Pending | Pending | Pending | Pending |
+
+**6. Sales (B2B)**
+
+| # | Page | Buttons | Pickers | Inputs | Dates | Tables | Modals | UI Audit | Interaction | Backend | Overall |
+|---|---|---|---|---|---|---|---|---|---|---|---|
+| 52 | `/sales` | 0 | 0 | 0 | 0 | 0 | 0 | Pending | Pending | Pending | Pending |
+| 53 | `/sales/price-lists` | 13 | 0 | 2 | 2 | 0 | 9 | Pending | Pending | Pending | Pending |
+| 54 | `/sales/price-lists/[id]` | 0 | 0 | 0 | 0 | 1 | 0 | Pending | Pending | Pending | Pending |
+| 55 | `/sales/quotations` | 7 | 3 | 6 | 2 | 2 | 3 | Pending | Pending | Pending | Pending |
+| 56 | `/sales/quotations/[id]` | 0 | 0 | 0 | 0 | 0 | 0 | Pending | Pending | Pending | Pending |
+| 57 | `/sales/orders` | 7 | 3 | 9 | 2 | 2 | 3 | Pending | Pending | Pending | Pending |
+| 58 | `/sales/orders/[id]` | 0 | 0 | 0 | 0 | 0 | 0 | Pending | Pending | Pending | Pending |
+| 59 | `/sales/deliveries` | 6 | 3 | 11 | 1 | 2 | 3 | Pending | Pending | Pending | Pending |
+| 60 | `/sales/deliveries/[id]` | 0 | 0 | 0 | 0 | 1 | 0 | Pending | Pending | Pending | Pending |
+| 61 | `/sales/invoices` | 5 | 3 | 1 | 2 | 1 | 3 | Pending | Pending | Pending | Pending |
+| 62 | `/sales/invoices/[id]` | 0 | 0 | 0 | 0 | 0 | 0 | Pending | Pending | Pending | Pending |
+| 63 | `/sales/returns` | 5 | 2 | 3 | 1 | 2 | 3 | Pending | Pending | Pending | Pending |
+| 64 | `/sales/returns/[id]` | 0 | 0 | 0 | 0 | 1 | 0 | Pending | Pending | Pending | Pending |
+
+**7. Finance**
+
+| # | Page | Buttons | Pickers | Inputs | Dates | Tables | Modals | UI Audit | Interaction | Backend | Overall |
+|---|---|---|---|---|---|---|---|---|---|---|---|
+| 65 | `/finance` | 0 | 0 | 0 | 0 | 0 | 0 | Pending | Pending | Pending | Pending |
+| 66 | `/finance/payments` | 0 | 0 | 0 | 0 | 1 | 0 | Pending | Pending | Pending | Pending |
+| 67 | `/finance/payments/[id]` | 0 | 0 | 0 | 0 | 0 | 0 | Pending | Pending | Pending | Pending |
+| 68 | `/finance/vendor-payments` | 0 | 0 | 0 | 0 | 1 | 0 | Pending | Pending | Pending | Pending |
+| 69 | `/finance/vendor-payments/[id]` | 0 | 0 | 0 | 0 | 0 | 0 | Pending | Pending | Pending | Pending |
+| 70 | `/finance/credit-notes` | 0 | 0 | 0 | 0 | 1 | 0 | Pending | Pending | Pending | Pending |
+| 71 | `/finance/credit-notes/[id]` | 0 | 0 | 0 | 0 | 0 | 0 | Pending | Pending | Pending | Pending |
+| 72 | `/finance/debit-notes` | 0 | 0 | 0 | 0 | 1 | 0 | Pending | Pending | Pending | Pending |
+| 73 | `/finance/debit-notes/[id]` | 0 | 0 | 0 | 0 | 0 | 0 | Pending | Pending | Pending | Pending |
+| 74 | `/finance/gst` | 1 | 0 | 0 | 0 | 2 | 0 | Pending | Pending | Pending | Pending |
+
+**8. Retail (POS)**
+
+| # | Page | Buttons | Pickers | Inputs | Dates | Tables | Modals | UI Audit | Interaction | Backend | Overall |
+|---|---|---|---|---|---|---|---|---|---|---|---|
+| 75 | `/sales/retail/settings` | 1 | 1 | 6 | 0 | 1 | 0 | Pending | Pending | Pending | Pending |
+| 76 | `/sales/retail/customers` | 1 | 2 | 2 | 0 | 1 | 1 | Pending | Pending | Pending | Pending |
+| 77 | `/sales/retail/customers/[id]` | 4 | 0 | 2 | 0 | 2 | 1 | Pending | Pending | Pending | Pending |
+| 78 | `/sales/retail/bill` | 0 | 0 | 0 | 0 | 0 | 0 | Pending | Pending | Pending | Pending |
+| 79 | `/sales/retail/estimates` | 1 | 0 | 1 | 0 | 1 | 0 | Pending | Pending | Pending | Pending |
+| 80 | `/sales/retail/estimates/create` | 0 | 0 | 0 | 0 | 0 | 0 | Pending | Pending | Pending | Pending |
+| 81 | `/sales/retail/estimates/[id]` | 8 | 1 | 1 | 0 | 0 | 2 | Pending | Pending | Pending | Pending |
+| 82 | `/sales/retail/invoices` | 3 | 0 | 1 | 0 | 1 | 0 | Pending | Pending | Pending | Pending |
+| 83 | `/sales/retail/invoices/[id]` | 7 | 1 | 3 | 0 | 1 | 3 | Pending | Pending | Pending | Pending |
+| 84 | `/sales/retail/receipts/[batch]` | 0 | 0 | 0 | 0 | 0 | 0 | Pending | Pending | Pending | Pending |
+| 85 | `/sales/retail/returns` | 0 | 0 | 1 | 0 | 1 | 0 | Pending | Pending | Pending | Pending |
+| 86 | `/sales/retail/returns/[id]` | 0 | 0 | 0 | 0 | 0 | 0 | Pending | Pending | Pending | Pending |
+| 87 | `/sales/retail/coupons` | 5 | 0 | 1 | 0 | 2 | 1 | Pending | Pending | Pending | Pending |
+| 88 | `/sales/retail/loyalty` | 1 | 1 | 7 | 0 | 0 | 0 | Pending | Pending | Pending | Pending |
+| 89 | `/sales/retail/credit` | 7 | 2 | 6 | 0 | 3 | 1 | Pending | Pending | Pending | Pending |
+| 90 | `/sales/retail/birthdays` | 1 | 2 | 5 | 0 | 0 | 0 | Pending | Pending | Pending | Pending |
+| 91 | `/sales/retail/reports` | 3 | 1 | 1 | 0 | 1 | 0 | Pending | Pending | Pending | Pending |
+| 92 | `/sales/retail/dashboard` | 1 | 0 | 0 | 0 | 2 | 0 | Pending | Pending | Pending | Pending |
+
+**9. CRM**
+
+| # | Page | Buttons | Pickers | Inputs | Dates | Tables | Modals | UI Audit | Interaction | Backend | Overall |
+|---|---|---|---|---|---|---|---|---|---|---|---|
+| 93 | `/crm/settings` | 29 | 5 | 20 | 0 | 0 | 17 | Pending | Pending | Pending | Pending |
+| 94 | `/crm/products` | 6 | 1 | 6 | 0 | 1 | 5 | Pending | Pending | Pending | Pending |
+| 95 | `/crm/products/new` | 3 | 1 | 5 | 0 | 0 | 0 | Pending | Pending | Pending | Pending |
+| 96 | `/crm/organizations` | 10 | 0 | 5 | 0 | 1 | 2 | Pending | Pending | Pending | Pending |
+| 97 | `/crm/organizations/new` | 3 | 0 | 5 | 0 | 0 | 0 | Pending | Pending | Pending | Pending |
+| 98 | `/crm/persons` | 14 | 2 | 6 | 0 | 1 | 2 | Pending | Pending | Pending | Pending |
+| 99 | `/crm/persons/new` | 6 | 2 | 5 | 0 | 0 | 0 | Pending | Pending | Pending | Pending |
+| 100 | `/crm/persons/[id]` | 9 | 0 | 2 | 0 | 0 | 0 | Pending | Pending | Pending | Pending |
+| 101 | `/crm/customers` | 5 | 0 | 1 | 0 | 1 | 0 | Pending | Pending | Pending | Pending |
+| 102 | `/crm/customers/new` | 11 | 6 | 39 | 0 | 0 | 0 | Pending | Pending | Pending | Pending |
+| 103 | `/crm/customers/[id]` | 10 | 5 | 38 | 0 | 0 | 0 | Pending | Pending | Pending | Pending |
+| 104 | `/crm/leads` | 31 | 7 | 5 | 0 | 1 | 1 | Pending | Pending | Pending | Pending |
+| 105 | `/crm/leads/new` | 4 | 6 | 3 | 1 | 0 | 0 | Pending | Pending | Pending | Pending |
+| 106 | `/crm/leads/[id]` | 48 | 7 | 16 | 6 | 0 | 12 | Pending | Pending | Pending | Pending |
+| 107 | `/crm/activities` | 23 | 1 | 2 | 2 | 1 | 3 | Pending | Pending | Pending | Pending |
+| 108 | `/crm/activities/new` | 4 | 1 | 2 | 2 | 0 | 0 | Pending | Pending | Pending | Pending |
+| 109 | `/crm/tasks` | 3 | 2 | 0 | 0 | 1 | 1 | Pending | Pending | Pending | Pending |
+| 110 | `/crm/my-work` | 4 | 0 | 0 | 0 | 0 | 0 | Pending | Pending | Pending | Pending |
+| 111 | `/crm/quotes` | 13 | 4 | 9 | 1 | 1 | 4 | Pending | Pending | Pending | Pending |
+| 112 | `/crm/quotes/[id]` | 11 | 0 | 0 | 0 | 1 | 2 | Pending | Pending | Pending | Pending |
+| 113 | `/crm/email` | 8 | 0 | 5 | 0 | 0 | 2 | Pending | Pending | Pending | Pending |
+| 114 | `/crm/whatsapp` | 8 | 0 | 3 | 0 | 0 | 1 | Pending | Pending | Pending | Pending |
+| 115 | `/crm/whatsapp-automation` | 7 | 0 | 0 | 0 | 2 | 1 | Pending | Pending | Pending | Pending |
+| 116 | `/crm/ad-spend` | 6 | 0 | 0 | 0 | 1 | 2 | Pending | Pending | Pending | Pending |
+| 117 | `/crm/dashboard` | 0 | 0 | 0 | 0 | 1 | 0 | Pending | Pending | Pending | Pending |
+| 118 | `/crm/reports` | 1 | 0 | 0 | 0 | 0 | 0 | Pending | Pending | Pending | Pending |
+
+**10. Reports, dashboards & assistant**
+
+| # | Page | Buttons | Pickers | Inputs | Dates | Tables | Modals | UI Audit | Interaction | Backend | Overall |
+|---|---|---|---|---|---|---|---|---|---|---|---|
+| 119 | `/reports` | 0 | 0 | 1 | 0 | 0 | 0 | Pending | Pending | Pending | Pending |
+| 120 | `/reports/purchases` | 0 | 0 | 0 | 0 | 1 | 0 | Pending | Pending | Pending | Pending |
+| 121 | `/reports/purchasing/po-register` | 0 | 0 | 0 | 0 | 0 | 0 | Pending | Pending | Pending | Pending |
+| 122 | `/reports/purchasing/grn-register` | 0 | 0 | 0 | 0 | 0 | 0 | Pending | Pending | Pending | Pending |
+| 123 | `/reports/purchasing/vendor-payable-ageing` | 0 | 0 | 0 | 0 | 0 | 0 | Pending | Pending | Pending | Pending |
+| 124 | `/reports/inventory/stock-summary` | 0 | 0 | 0 | 0 | 0 | 0 | Pending | Pending | Pending | Pending |
+| 125 | `/reports/inventory/stock-movement` | 0 | 0 | 0 | 0 | 0 | 0 | Pending | Pending | Pending | Pending |
+| 126 | `/reports/inventory/material-lot-register` | 0 | 0 | 0 | 0 | 0 | 0 | Pending | Pending | Pending | Pending |
+| 127 | `/reports/stock-ageing` | 2 | 0 | 1 | 0 | 1 | 0 | Pending | Pending | Pending | Pending |
+| 128 | `/reports/production` | 0 | 0 | 0 | 0 | 1 | 0 | Pending | Pending | Pending | Pending |
+| 129 | `/reports/production/lot-costing-register` | 0 | 0 | 0 | 0 | 0 | 0 | Pending | Pending | Pending | Pending |
+| 130 | `/reports/production/material-consumption` | 0 | 0 | 0 | 0 | 0 | 0 | Pending | Pending | Pending | Pending |
+| 131 | `/reports/production/job-work-outstanding` | 0 | 0 | 0 | 0 | 0 | 0 | Pending | Pending | Pending | Pending |
+| 132 | `/reports/sales` | 0 | 0 | 0 | 0 | 1 | 0 | Pending | Pending | Pending | Pending |
+| 133 | `/reports/sales/order-book` | 0 | 0 | 0 | 0 | 0 | 0 | Pending | Pending | Pending | Pending |
+| 134 | `/reports/sales/invoice-register` | 0 | 0 | 0 | 0 | 0 | 0 | Pending | Pending | Pending | Pending |
+| 135 | `/reports/sales/quotation-register` | 0 | 0 | 0 | 0 | 0 | 0 | Pending | Pending | Pending | Pending |
+| 136 | `/reports/sales/by-product` | 0 | 0 | 0 | 0 | 0 | 0 | Pending | Pending | Pending | Pending |
+| 137 | `/reports/finance/receipt-register` | 0 | 0 | 0 | 0 | 0 | 0 | Pending | Pending | Pending | Pending |
+| 138 | `/reports/finance/payment-register` | 0 | 0 | 0 | 0 | 0 | 0 | Pending | Pending | Pending | Pending |
+| 139 | `/reports/finance/credit-note-register` | 0 | 0 | 0 | 0 | 0 | 0 | Pending | Pending | Pending | Pending |
+| 140 | `/reports/finance/debit-note-register` | 0 | 0 | 0 | 0 | 0 | 0 | Pending | Pending | Pending | Pending |
+| 141 | `/reports/gst` | 1 | 0 | 0 | 0 | 1 | 0 | Pending | Pending | Pending | Pending |
+| 142 | `/reports/crm/lead-ageing` | 0 | 0 | 0 | 0 | 0 | 0 | Pending | Pending | Pending | Pending |
+| 143 | `/reports/crm/lead-acquisition-cost` | 0 | 0 | 0 | 0 | 0 | 0 | Pending | Pending | Pending | Pending |
+| 144 | `/reports/crm/task-performance` | 0 | 0 | 0 | 0 | 0 | 0 | Pending | Pending | Pending | Pending |
+| 145 | `/reports/crm/platform-analytics` | 0 | 0 | 0 | 0 | 0 | 0 | Pending | Pending | Pending | Pending |
+| 146 | `/dashboard` | 1 | 0 | 0 | 0 | 0 | 1 | Pending | Pending | Pending | Pending |
+| 147 | `/ai-assistant` | 3 | 0 | 1 | 0 | 1 | 0 | Pending | Pending | Pending | Pending |
+
+**Redirect-only routes (no screen of their own)**
+
+| Page | Overall |
+|---|---|
+| `/ (root)` (redirects to /dashboard) | Not Applicable |
+| `/platform` (redirects to /platform/companies) | Not Applicable |
+| `/crm` (redirects to /crm/dashboard) | Not Applicable |
+| `/sales/retail` (redirects to /sales/retail/bill) | Not Applicable |
+
+## 11. Results by page
+
+Evidence (screenshots, API logs, results.json) is in `qa-evidence/<page>/`, which git ignores. Tests run against the local stack only, as QA Test Co A (owner and viewer) and QA Test Co B. Defect IDs are global across the audit.
+
+### 11.1 `/inventory/products` (tested 14 Dec 2026)
+
+**Elements:**
+- **Page:** Add Raw Material; group tabs (Raw Materials, Finished Goods, All); kind chips (All kinds, Yarn, Fabric, Trims, Packing, Other); search; count; table (10 columns, sortable SKU, Name and Sub-category; client pages of 25); row Edit and Merge icons; Merge History panel.
+- **Add/Edit Product modal:** Kind, Sub-category (can add new), SKU, Name, Unit, HSN Code (can add new), Brand (can add new), 4 prices, fabric details (type, composition, GSM, construction), style details (fit, season, gender; finished goods only), Description, Active toggle, Save and Cancel.
+- **SKUs section:** dia or size, colour (can add new), Add SKU, delete with Delete/Keep confirm.
+- **Merge modal:** target picker, notes, Merge and Cancel.
+
+**Results:** 42 cases (26 page + 16 dropdown); 32 passed, 10 failed.
+
+| ID | Area | Case | Result |
+|---|---|---|---|
+| P01 | UI | Header, tabs, kind chips, search, 10 columns (header reads SKU) | Pass |
+| P02 | Validation | Empty form blocked, no request | Pass |
+| P03 | Create + DB | Fabric with unit, HSN, prices, GSM, fabric type, notes saved; row and database match | Pass |
+| P04 | Validation | Duplicate SKU refused with message | Pass (wording, see D-007) |
+| P05 | Validation | SKU that differs only by case or spaces | **Fail** (D-004) |
+| P06 | Validation | Negative cost, 301-char name, 51-char SKU, finished good, unknown kind refused (422/400); UI blocks negative cost | Pass |
+| P07 | Create | Trim via kind picker and sub-category | Pass |
+| P08 | Filters | Kind chips, Finished Goods tab (empty message), All | Pass |
+| P09 | Search | By SKU and name; no-match message | Pass |
+| P09b | Search | `%` is treated literally | **Fail** (D-006) |
+| P10 | Sort | SKU ascending and descending | Pass |
+| P11 | Edit | SKU locked; added dia and dia+colour SKUs; duplicate SKU refused | Pass |
+| P12 | Edit + DB | Rename saves; SKUs rebuilt (`QA-Fabric-30s-SJ-R2-34dia`) | Pass |
+| P13 | Edit + DB | Delete an unused SKU with confirm | Pass |
+| P14 | Merge + DB | Duplicate merged; source leaves list; history shows source → target, notes, user, time | Pass |
+| P15 | Merge | Yarn merged into fabric | **Fail** (D-002) |
+| P16 | Edit | Deactivated product can be found again | **Fail** (D-001) |
+| P17 | Pagination | Footer "1–25 of 28", page 2 of 2 | Pass |
+| P17b | Pagination | Searching while on page 2 | **Fail** (D-003) |
+| P18 | Console | No unexpected console errors or 5xx (only the expected 409s and aborted link prefetches) | Pass |
+| P19 | Phone | 390px width | **Fail** (G12, D-011) |
+| I01 | Isolation | Company B's list (UI and API) shows none of A's products | Pass |
+| I02 | Isolation | B gets 404 reading, editing, deleting, adding SKU, merging into A's product, using A's category or colour; same SKU allowed in B; B sees no A merge history; A's product unchanged | Pass |
+| R01 | Permissions | Viewer sees no Add, Edit or Merge controls | Pass |
+| R02 | Permissions | Viewer row click opens an editable form with Save | **Fail** (D-005) |
+| R03 | Permissions | Viewer API create, edit, delete, add SKU, merge → 403; read → 200 | Pass |
+
+**Defects:**
+
+| ID | Severity | Element | Expected | Actual | Root cause | Evidence | Recommended fix |
+|---|---|---|---|---|---|---|---|
+| D-001 | Medium | List + Active toggle | An inactive product can be found and switched back on | Once switched off, the product disappears; the page has no way to show it. The "Merged → X" status label can never appear. | `list_products` defaults `active_only=True` (`backend/app/api/v1/endpoints/products.py:80`); the page never sends `active_only=false` (`frontend/.../inventory/products/page.tsx:270`) | `11-A-after-deactivate.png` | Status filter (Active / Inactive / All) |
+| D-002 | Medium | Merge | Merge only between products of the same kind | Yarn QA-YRN-001 merged into fabric QA-FAB-001 (201); its stock and order history moves onto a fabric | `MergeService.merge_products` (`backend/app/services/product_merge.py:47`) checks company, self, already merged and target active, not `product_type`; the modal offers every kind (`page.tsx:133`) | `results.json` P15; `product_merge_logs` row | Refuse different kinds in the service; filter the target list |
+| D-003 | Medium (shared) | Table paging | Changing search or filter shows matches | On page 2, searching "QA-FAB" shows "No products found" while the count says "1 product"; the pager is hidden, so you can't go back | `DataTable` keeps `page` when `data` changes (`frontend/src/components/shared/data-table.tsx:38,62`). **Affects every page that uses DataTable.** | `12-A-search-from-page2.png` | Reset or clamp the page when data changes |
+| D-004 | Low | SKU (create) | SKUs unique regardless of case and spaces | `qa-fab-001` and `" QA-FAB-001 "` both saved next to `QA-FAB-001`; the padded one is stored with spaces (API only; the form trims) | Exact-match check (`products.py:141`), case-sensitive unique `(company_id, code)`, no trim on the server | `results.json` P05 | Trim on the server; compare case-insensitively (check live data for existing case clashes before adding an index) |
+| D-005 | Low | Row click (viewer) | Read-only view without edit rights | Editable form with Save Changes; saving shows "Permission required: master_data.edit" (server correctly 403s) | `onRowClick` always opens the edit modal (`page.tsx:388`); the modal doesn't check `master_data.edit` | `02-Aview-row-click.png`, `03-Aview-save-attempt.png` | Read-only modal without edit permission |
+| D-006 | Low | Search | `%` and `_` match literally | `%` matches every product | `ilike(f"%{search}%")` without escaping (`products.py:111`); same pattern is likely in other list endpoints | `results.json` P09b | Escape LIKE wildcards in a shared helper |
+| D-007 | Low | Duplicate SKU message | Says "SKU" | "Product code 'QA-FAB-001' already exists" | Message text (`products.py:144`) | `05-A-dup-sku.png` | Reword to "SKU 'X' already exists" |
+| D-008 | Low | Empty state | Viewers aren't told to use a button they lack | "Click '+ Add Raw Material' to create one" shown to everyone | `emptyMessage` ignores permissions (`page.tsx:386`). Found in code review; not shown in the UI because the viewer had rows. | code | Permission-aware message |
+| D-009 | Low | List size | Every product reachable; count shows the total | Loads at most 200 (`page_size=200`, `page.tsx:270`); the count shows only those loaded. Production has 71 today. | Client-side list capped at 200 | code | Server paging, or show `meta.total` |
+
+**Dropdowns** (8: Kind, Sub-category, Unit, HSN Code, Brand, SKU Size, SKU Colour, Merge target; all SearchableSelect):
+
+| ID | Case | Result |
+|---|---|---|
+| DD01 | Kind lists the 5 raw kinds only, no Finished good, can't be cleared | Pass |
+| DD02 | Escape closes the list but not the modal; clicking outside closes it | Pass |
+| DD03 | Unit: all 9 company units; search "kilo" → Kilogram; Enter picks the only match; "No results" message; × clears | Pass |
+| DD04 | Sub-category shows only that kind's sub-categories | **Fail** (D-015) |
+| DD04b | Sub-category resets when the kind changes to one it doesn't fit (Button under Trims → none under Fabric) | Pass |
+| DD05 | Sub-category add-new: existing name shows "already exists"; new one is saved with the right kind and selected | Pass |
+| DD06 | Brand: empty list invites adding one; add-new saves and selects; HSN searchable by code (GST % shown); product saves brand, sub-category, unit, HSN | Pass |
+| DD07 | Edit form shows the saved values in every dropdown; changing Unit and clearing Brand saves | Pass |
+| DD08 | SKU Size lists all 13 sizes; Colour add-new; SKU built from both (`QA-Snap-12mm-XL-QA-Teal-…`) | Pass |
+| DD09 | Fabric SKUs: dia input plus Colour, no Size; the new colour is offered | Pass |
+| DD10 | Merge target leaves out the product itself and merged ones; searchable by SKU; offers every possible target | **Fail** (D-014) |
+| DD11 | HSN add-new opens the Add HSN Code form; saved and selected | Pass |
+| DI01 | Company B's Brand, Colour and Sub-category lists don't include A's new entries | Pass |
+| DI02 | One company can't see or change another's HSN entries | **Fail** (D-013) |
+| DV01 | Viewer: no add-new rows in Sub-category, HSN or Brand; no Add SKU | Pass |
+| DC01 | No console errors or 5xx during dropdown tests | Pass |
+
+**Defects found by the dropdown tests:**
+
+| ID | Severity | Element | Expected | Actual | Root cause | Evidence | Recommended fix |
+|---|---|---|---|---|---|---|---|
+| D-013 | **High** (cross-company) | HSN Code dropdown, add-new | One company can't change what another company uses | HSN codes are one list shared by all companies. Company B saw the HSN code Company A had just added, then changed its GST rate from 5% to 28%; Company A's product then showed 28% GST. Any owner can also delete unused codes. | `hsn_codes` has no `company_id`; `POST/PATCH/DELETE /master/hsn` only check `master_data.*` (`backend/app/api/v1/endpoints/master.py:753-810`) | `dropdowns/results.json` DI02 | Only the platform owner may add or change shared HSN codes (or give each company its own); companies keep picking from the list |
+| D-014 | Medium | Merge target dropdown | Every active product of the same kind can be picked | Lists only the products the table currently holds: after searching for the duplicate, the list is empty; under the Trims filter only trims; never more than 200 | `MergeProductModal` gets `allProducts={data}`, the filtered table data (`page.tsx:287`) | `dd10/01-merge-under-trims.png`, DD10 | Load targets on their own (same kind, active) |
+| D-015 | Low | Sub-category dropdown | Only sub-categories of the chosen kind | Every kind also lists Yarn, Fabric, Trim, Packing Material, Finished Goods, so a fabric can be filed under "Yarn" | Each new company gets these 5 categories with no kind (`backend/app/services/company_defaults.py:52,172`); the modal shows kind-less categories for every kind (`product-form-modal.tsx:107`) | DD04 | Give the defaults a kind, or hide kind-less ones |
+
+**Application-wide findings seen on this page:**
+
+| ID | Severity | Finding | Root cause | Evidence |
+|---|---|---|---|---|
+| D-010 | Medium | Sidebar shows "admin@company.com / Administrator" and avatar "A" for every user (here qa-a-owner and qa-a-viewer) | Hard-coded text (`frontend/src/components/layout/app-sidebar.tsx:174-175`) | `01-A-initial.png`, `01-Aview-list.png` |
+| D-011 | Medium (fix later) | No phone layout (G12): at 390px the sidebar keeps 268px and the page is squeezed into about 120px | Fixed-width sidebar with no mobile breakpoint | `13-A-phone.png` |
+| D-012 | Low | No audit trail for product create, edit or deactivate. The `audit_logs` table has 0 rows; only merges are logged. | `audit_logs` is never written by the app (only platform and production keep their own logs) | database query |
+
+### 11.2 `/inventory` hub (tested 14 Dec 2026)
+
+**Elements:**
+- **Header.**
+- **Materials cards:** Material Lots, Stock Balance.
+- **Operations cards:** Stock Movement, Products, Transaction Log.
+- **Warehouses panel:** one tile per warehouse with name, code, stock value, item count and "N without a rate"; each tile links to Stock Balance.
+- **No dropdowns, inputs, tables or modals.**
+
+**Test data:** Company A received three items by API:
+- QA-FAB-001: 50 kg at ₹120.50, into Fabric Store;
+- QA-TRM-001: 100 pcs at no rate, into Fabric Store;
+- QA-PCK-01: 200 pcs at ₹2, into Packing Store.
+
+Company B received 10 kg of its own QA-FAB-001 at ₹99.
+
+**Results:** 13 cases; 8 passed, 5 failed.
+
+| ID | Area | Case | Result |
+|---|---|---|---|
+| H01 | UI | Header, two sections, 5 cards, Warehouses panel | Pass |
+| H02 | Navigation | All 5 cards open their pages without errors | Pass |
+| H03 | Data | 7 tiles, one per warehouse; every value, item count and "without a rate" matches the stock ledger | Pass |
+| H03b | Data | Fabric Store = 50 × ₹120.50 = ₹6,025 ("2 items · 1 without a rate"); Packing Store ₹400 | Pass |
+| H04 | Navigation | A warehouse tile opens Stock Balance for that warehouse | **Fail** (D-018) |
+| H05 | Navigation | Reachable from the sidebar "Inventory" label | Pass |
+| H06 | UI | Hub lists every Inventory page | **Fail** (D-019) |
+| H07 | Errors | A failed stock load is reported | **Fail** (D-016) |
+| H08 | Empty | No warehouses: the panel explains it | **Fail** (D-017) |
+| H09 | Phone | 390px width: content gets 122px | **Fail** (D-011) |
+| H10 | Console | No console errors or 5xx | Pass |
+| R01 | Permissions | Viewer without `inventory.value` sees "—" on every tile; the API returns no values | Pass |
+| I01 | Isolation | B sees its own 7 warehouses with its own stock (Fabric Store ₹990), none of A's; asking for A's warehouse → 404 | Pass |
+
+**Defects:**
+
+| ID | Severity | Element | Expected | Actual | Root cause | Evidence | Recommended fix |
+|---|---|---|---|---|---|---|---|
+| D-016 | Medium | Warehouses panel | If stock can't load, say so | Every warehouse shows "₹0 · 0 items in stock" (the request failed after one retry), which reads as empty warehouses | `WarehouseSummary` ignores `balance.isError` and `warehouses.isError` (`frontend/src/components/inventory/warehouse-summary.tsx:16-35`) | `03-A-balance-error.png` | Show an error message with a retry |
+| D-017 | Low | Warehouses panel | With no warehouses, explain it and link to where they're added | The panel shows only its heading | No empty state in `WarehouseSummary`. New companies get 7 warehouses, so this is rare. | `04-A-no-warehouses.png` | Empty message |
+| D-018 | Low | Warehouse tile | Opens Stock Balance filtered to that warehouse | Opens the unfiltered list; Packing Store rows appear after clicking Fabric Store | Every tile links to plain `/inventory/balance` (`warehouse-summary.tsx:41`) | `02-A-tile-click.png` | Link with `?warehouse_id=` and have Stock Balance read it |
+| D-019 | Low | Cards | The hub lists the Inventory pages the sidebar shows | Fabric Stock, Fabric Dyeing and Fabric Reports have no card. The Products card still says "Styles, yarns…", though finished goods now come from Styles. | Card list not updated (`frontend/src/app/(app)/inventory/page.tsx:18-57`) | H06 | Add the 3 cards; update the wording |
+
+### 11.3 `/inventory/balance` (tested 14 Dec 2026)
+
+**Elements:**
+- **Status tabs:** In Stock, Out of Stock, All.
+- **Filter dropdowns:** Product, Category, Warehouse, Customer.
+- **Search box.**
+- **Table:** Warehouse, Product, SKU, Type, Balance, Value; client pages of 20.
+- **Count.**
+
+**Test data (Company A, by API):**
+- QA-FAB-001: 10 of its 50 kg issued.
+- QA-PCK-01: all 200 pcs issued, leaving 0.
+- QA-PCK-02: 30 pcs received at ₹3, then the product switched off.
+- GRN00001 (made while checking the GRN SKU switch) added 20 kg of QA-FAB-001's 34dia SKU at ₹118.
+
+**Results:** 17 cases; 14 passed, 3 failed.
+
+| ID | Area | Case | Result |
+|---|---|---|---|
+| B01 | UI + Data | 6 columns; In Stock rows and count equal the stock ledger (4 rows) | Pass |
+| B02 | Data | SKU column: the 34dia variant SKU; the product code for items without SKUs | Pass |
+| B03 | Data | 50 kg at ₹120.50, 10 issued → 40 kg, ₹4,820 | Pass |
+| B04 | Data | QA-PCK-01 issued to 0 leaves In Stock and appears in Out of Stock; All = both | Pass |
+| DD1 | Dropdown | Product: all 29 active company products with SKU; search by SKU; selecting filters (2 rows); clear restores | Pass |
+| DD1b | Dropdown | Product filter offers an inactive product that still holds stock | **Fail** (D-022) |
+| DD2 | Dropdown | Category: all 21 company categories; "Button" → only the button; no-match message | Pass |
+| DD3 | Dropdown | Warehouse: the 7 company warehouses; Packing Store → only its rows | Pass |
+| DD4 | Dropdown | Customer: lists company customers ("Nothing to choose yet": Company A has none). Filtering by a customer's orders is checked on the Sales pages. | Pass (list only) |
+| DD5 | Dropdown | Warehouse + category combine; Escape closes | Pass |
+| B05 | Search | By SKU, warehouse and name; no-match message | Pass |
+| B06 | Errors | A failed load is reported | **Fail** (D-021) |
+| B07 | Console | No console errors or 5xx | Pass |
+| I03 | Isolation | After A signs out and B signs in on the same tab, B sees none of A's data | **Fail** (D-020) |
+| R01 | Permissions | Viewer: rows and filters work; every value "—" | Pass |
+| I01 | Isolation | B sees only its own row (B fabric, ₹990) | Pass |
+| I02 | Isolation | B asking with A's product or warehouse id → 404 | Pass |
+
+**Defects:**
+
+| ID | Severity | Element | Expected | Actual | Root cause | Evidence | Recommended fix |
+|---|---|---|---|---|---|---|---|
+| D-020 | **High** (application-wide, cross-company) | Sign out / sign in | Nothing from the previous user is shown to the next one | On the same browser tab, after qa-a-owner signed out and qa-b-owner signed in, Stock Balance still showed Company A's 4 rows with values, and B's Product filter listed A's products. No new request was made. The same happens when an owner signs out and a viewer signs in (the viewer sees values). | Sign-out removes only the "who am I" query (`frontend/src/components/layout/app-sidebar.tsx:31-36`); sign-in doesn't clear the cache (`app/(auth)/login/page.tsx:52,71`); cache keys don't include the user or company; data counts as fresh for 60 s (`app/providers.tsx:12`), filter lists for 5 min (`components/reports/filter-sources.ts:19`) | `06-B-after-switch-table.png`, `07-B-after-switch-product-dropdown.png` | Clear the whole query cache on sign-out, on sign-in and when a session ends |
+| D-021 | Medium | Table | If stock can't load, say so | Shows "No records found.", which reads as no stock | The page ignores the query's error state (`frontend/src/app/(app)/inventory/balance/page.tsx:110`); same pattern as D-016 | `05-A-error.png` | Error message with retry (ideally in the shared DataTable) |
+| D-022 | Low | Product filter | Any product that holds stock can be picked | QA-PCK-02 (switched off, 30 pcs in Packing Store) shows in the table but not in the filter ("No results") | `useProductOptions` asks `/products` with its default `active_only=true` (`components/reports/filter-sources.ts:31`); the same list feeds 6 report filters | DD1b | Include inactive products in filter lists |
+
+**Notes:**
+- Balances show 4 decimals ("40.0000 kg"); cosmetic, no defect logged.
+- Categories are flat (no parent), so choosing a kind-less default such as "Trim" doesn't include "Button" items (see D-015).
+- The phone layout is as in D-011.
+
+**Audit housekeeping (14 Dec 2026):**
+- **Login bodies in the harness log:** the harness was saving login request bodies, including the local QA password, into `network.json`. Those entries were removed, the harness no longer records `/auth/` bodies, and the four QA users' password was changed.
+- **HSN 99887:** the first dropdown run changed the GST rate of the old local HSN code 99887 ("Test trims") to 28%; it was put back to 5%. Later runs use a fresh QA-only HSN code.
+- **Change made on request (not an audit fix):** the New GRN form got the "Show items by: Style name | SKU" switch (commit abbd711, pushed to main). It was checked in the browser, 8 of 8 passing: free picker and PO-line picker in both modes, a locked PO line shows name and SKU, the choice is shared with the PO form, and the GRN saved under the PO line's SKU.
+
+## 12. Fixes for pages 1–3 (approved 14 Dec 2026)
+
+All 22 defects from pages 1–3 are fixed. Each was retested in the browser (`qa-evidence/fix-verification/`, 18 of 18 checks; D-012 is checked by the tests below), and the backend suite passes (120 of 120, including 8 new tests in `backend/tests/test_qa_fixes.py`). Not yet committed or deployed.
+
+| ID | Fix |
+|---|---|
+| D-001 | Products: Active / Inactive / Any status filter (`status` on `GET /products`). A switched-off product can be found and switched back on. Merged products stay under Merge History. |
+| D-002 | Merge refuses products of different kinds (`product_merge.py`); the target list offers only the same kind. |
+| D-003 | Shared DataTable moves back to the last existing page when results shrink (every table in the app). |
+| D-004 | New SKUs are trimmed; a SKU that differs only by case or spaces is refused. |
+| D-005 | Without edit rights a product opens read-only as "Product Details" (inputs disabled, no Save). |
+| D-006 | Product and HSN search take `%` and `_` literally (`app/utils/search.like_contains`). Other list searches still need checking page by page. |
+| D-007 | Message reads "SKU 'X' already exists". |
+| D-008 | Empty messages fit the situation: "No products match." for a search or filter; the Add hint only for people who can add. |
+| D-009 | The list loads up to 1,000 products and shows the true total ("Showing N of M — search to narrow" past that). |
+| D-010 | Sidebar shows the signed-in user's name (or email), their initial and their company. `/auth/me` now returns `full_name`. |
+| D-011 | Below desktop width the sidebar becomes a slide-in menu (☰ in the top bar) that closes after choosing a page; pages get the full width. |
+| D-012 | Product create, edit (changed fields with before and after) and switch-off are written to `audit_logs`. |
+| D-013 | Migration 086: HSN codes record the company that added them. A company may change or delete only its own codes that no other company uses (checked by a database function, so it holds with row-level security on). Existing codes are read-only for companies; Master Data shows them as "Shared". |
+| D-014 | The merge target list loads separately (same kind, active), whatever the table is showing. |
+| D-015 | Migration 086 gives the 5 default categories their kind; new companies get them with a kind. |
+| D-016 | Warehouse panel shows "Couldn't load stock by warehouse. Try again" instead of ₹0. |
+| D-017 | No warehouses: "No warehouses yet. Add one under Master Data…". |
+| D-018 | A warehouse tile opens Stock Balance filtered to that warehouse (`?warehouse_id=`). |
+| D-019 | Hub has cards for Fabric Stock, Fabric Dyeing and Fabric Reports; Products card wording updated. |
+| D-020 | Signing out and signing in clear the whole query cache. Session expiry already reloads the page. |
+| D-021 | Stock Balance (and any DataTable given `error`) shows the load error with Try again, not "No records found." |
+| D-022 | Filter product lists include switched-off products, marked "inactive". |
+
+**Test-suite fix:** 22 places in 7 test files picked "the first user" without an order, so they broke once the QA users' rows moved. They now take the oldest user.
+
+
+## 13. New feature: edit and delete POs and GRNs (requested 14 Dec 2026)
+
+Not a QA defect: added on request ("Give options to Edit/Delete GRN, PO as well once created").
+
+**When each action is allowed**
+
+| Action | Allowed when | Otherwise |
+|---|---|---|
+| Edit PO (vendor, dates, notes, lines) | Draft or Approved, nothing received, no GRN made against it, no yarn sent to a knitter | Refused with the reason; use Cancel or Close |
+| Delete PO | The same, and also when Cancelled | Refused with the reason |
+| Edit GRN | As before (permission `purchase.grn_edit`) | — |
+| Delete GRN | No payment or debit note against it, and none of its stock issued, moved, adjusted or reserved | Refused with the reason |
+
+- An approved PO edited by someone who can't approve goes back to Draft for approval again.
+- Deleting a GRN removes its stock-in rows and batches and lowers its PO lines' received quantity. The PO status follows (for example, Received back to Partial or Approved).
+- A deleted PO is kept in the database (`deleted_at`) and hidden from lists. A deleted GRN is removed. Both are written to the audit log.
+- PO and GRN numbers now continue from the highest number used, so a deleted number is never given out again.
+- New permission `purchase.delete` (migration 087), given to every Administrator role. Other roles can be given it in Roles & Permissions.
+
+**Where the buttons are:** PO list rows (Edit, Delete), PO page (Edit PO, Delete PO), GRN list rows (Edit opens the GRN page with its edit form, Delete), GRN page (Delete GRN next to Edit GRN). The buttons show only to users with the permission, and only while the action is allowed.
+
+**Checks:** 6 backend tests (`tests/test_purchase_edit_delete.py`) and a browser run (`qa-evidence/harness/po-grn-edit-delete.mjs`, 14 of 14 passed, on local QA Co A data).

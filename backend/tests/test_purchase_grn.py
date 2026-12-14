@@ -21,7 +21,7 @@ from app.services.purchase import PurchaseService
 async def _run_multi_po_grn_scenario():
     async with AsyncSessionLocal() as db:
         try:
-            user_id, company_id = (await db.execute(select(User.id, User.company_id).limit(1))).one()
+            user_id, company_id = (await db.execute(select(User.id, User.company_id).order_by(User.created_at).limit(1))).one()
             vendor = (await db.execute(select(Vendor.id).where(Vendor.company_id == company_id).limit(1))).scalar_one()
             warehouse = (await db.execute(select(Warehouse.id).where(Warehouse.company_id == company_id).limit(1))).scalar_one()
             unit = (await db.execute(select(Unit.id).where(Unit.company_id == company_id).limit(1))).scalar_one()
@@ -87,7 +87,7 @@ async def _run_grn_edit_scenario():
 
     async with AsyncSessionLocal() as db:
         try:
-            user_id, company_id = (await db.execute(select(User.id, User.company_id).limit(1))).one()
+            user_id, company_id = (await db.execute(select(User.id, User.company_id).order_by(User.created_at).limit(1))).one()
             vendor = (await db.execute(select(Vendor.id).where(Vendor.company_id == company_id).limit(1))).scalar_one()
             unit = (await db.execute(select(Unit.id).where(Unit.company_id == company_id).limit(1))).scalar_one()
             product = (await db.execute(select(Product.id).where(Product.company_id == company_id).limit(1))).scalar_one()
@@ -163,7 +163,7 @@ async def _run_tolerance_close_scenario():
 
     async with AsyncSessionLocal() as db:
         try:
-            user_id, company_id = (await db.execute(select(User.id, User.company_id).limit(1))).one()
+            user_id, company_id = (await db.execute(select(User.id, User.company_id).order_by(User.created_at).limit(1))).one()
             vendor = (await db.execute(select(Vendor.id).where(Vendor.company_id == company_id).limit(1))).scalar_one()
             warehouse = (await db.execute(select(Warehouse.id).where(Warehouse.company_id == company_id).limit(1))).scalar_one()
             unit = (await db.execute(select(Unit.id).where(Unit.company_id == company_id).limit(1))).scalar_one()

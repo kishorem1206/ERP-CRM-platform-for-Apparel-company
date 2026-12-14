@@ -49,7 +49,10 @@ DOCUMENT_SEQUENCES = [
     ("job_work_challan", "JWC"),
 ]
 
-CATEGORIES = ["Yarn", "Fabric", "Trim", "Packing Material", "Finished Goods"]
+# The kind each default category belongs to (it is offered as a sub-category
+# only under that kind).
+CATEGORIES = [("Yarn", "yarn"), ("Fabric", "fabric"), ("Trim", "trim"),
+              ("Packing Material", "packing"), ("Finished Goods", "finished_good")]
 SUB_CATEGORIES = [
     ("Yarn", "Viscose Lycra Yarn"), ("Yarn", "Ring Lycra Yarn"),
     ("Fabric", "Single Jersey"), ("Fabric", "Double Jersey"), ("Fabric", "Rib Fabric"),
@@ -169,13 +172,13 @@ async def initialize_company(db: AsyncSession, company_id, sections=ALL_SECTIONS
             ON CONFLICT (company_id, document_type) DO NOTHING
         """, c=c, dt=doc_type, prefix=prefix))
 
-    for name in (CATEGORIES if want("categories") else []):
+    for name, kind in (CATEGORIES if want("categories") else []):
         bump("categories", await _add(db, """
-            INSERT INTO categories (id, company_id, name)
-            SELECT :id, :c, CAST(:n AS varchar)
+            INSERT INTO categories (id, company_id, name, product_type)
+            SELECT :id, :c, CAST(:n AS varchar), :k
             WHERE NOT EXISTS (SELECT 1 FROM categories
                               WHERE company_id = CAST(:c AS uuid) AND lower(name) = lower(CAST(:n AS varchar)))
-        """, id=str(uuid.uuid4()), c=c, n=name))
+        """, id=str(uuid.uuid4()), c=c, n=name, k=kind))
     for cat, sub in (SUB_CATEGORIES if want("categories") else []):
         bump("sub_categories", await _add(db, """
             INSERT INTO sub_categories (id, company_id, category_id, name)

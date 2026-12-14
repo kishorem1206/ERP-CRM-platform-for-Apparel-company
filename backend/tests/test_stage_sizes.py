@@ -20,7 +20,7 @@ from app.services.production import ProductionService
 async def _scenario():
     async with AsyncSessionLocal() as db:
         try:
-            user_id, company_id = (await db.execute(select(User.id, User.company_id).limit(1))).one()
+            user_id, company_id = (await db.execute(select(User.id, User.company_id).order_by(User.created_at).limit(1))).one()
             sizes = (await db.execute(select(Size.id).where(Size.company_id == company_id).limit(2))).scalars().all()
             svc = ProductionService(db)
             style = await svc.create_style(StyleCreate(

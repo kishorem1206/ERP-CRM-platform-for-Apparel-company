@@ -29,6 +29,10 @@ interface EntityConfig {
   addLabel: string;
   fields: FieldConfig[];
   deactivateOnly?: boolean; // warehouses: PATCH is_active instead of hard delete
+  /** Rows carry `editable`; only those can be changed or deleted (HSN codes:
+   *  shared by every company, so a company may change only codes it added
+   *  and nobody else uses). */
+  perRowEditable?: boolean;
 }
 
 const ENTITIES: (EntityConfig & { icon: typeof Ruler })[] = [
@@ -141,8 +145,8 @@ const ENTITIES: (EntityConfig & { icon: typeof Ruler })[] = [
   },
   {
     key: "hsn", endpoint: "/master/hsn", title: "HSN Codes",
-    description: "Tax classification codes and GST rates, shared across all companies.",
-    addLabel: "HSN Code", icon: Receipt,
+    description: "Tax classification codes and GST rates, shared by every company. You can add a missing code, and change or delete only codes your company added that no other company uses.",
+    addLabel: "HSN Code", icon: Receipt, perRowEditable: true,
     fields: [
       { key: "hsn", label: "HSN", type: "text", placeholder: "e.g. 6111", width: "w-28" },
       { key: "description", label: "Description", type: "text", placeholder: "Optional" },
@@ -425,6 +429,8 @@ function MasterEntitySection({ config }: { config: EntityConfig }) {
                             <X className="h-3.5 w-3.5" />
                           </button>
                         </>
+                      ) : config.perRowEditable && !row.editable ? (
+                        <span className="text-[11px] text-muted-foreground" title="Shared by every company, so it can't be changed here">Shared</span>
                       ) : (
                         <>
                           <Can perm="master_data.edit"><button

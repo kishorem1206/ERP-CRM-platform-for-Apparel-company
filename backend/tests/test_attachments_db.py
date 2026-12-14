@@ -25,7 +25,7 @@ async def _scenario():
     old = settings.STORAGE_BACKEND
     settings.STORAGE_BACKEND = "db"
     async with AsyncSessionLocal() as db:
-        user_id, company_id = (await db.execute(select(User.id, User.company_id).limit(1))).one()
+        user_id, company_id = (await db.execute(select(User.id, User.company_id).order_by(User.created_at).limit(1))).one()
         user = SimpleNamespace(user_id=user_id, company_id=company_id, require=lambda *_: None)
         entity = str(uuid4())
         att_id = None

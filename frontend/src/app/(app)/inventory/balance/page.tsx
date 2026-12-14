@@ -1,6 +1,8 @@
 "use client";
 
-import { useState } from "react";
+import { Suspense, useState } from "react";
+import { useSearchParams } from "next/navigation";
+import { parseApiError } from "@/lib/api-error";
 import { useQuery } from "@tanstack/react-query";
 import api from "@/lib/api";
 import { DataTable, Column } from "@/components/shared/data-table";
@@ -95,10 +97,16 @@ const columns: Column<BalanceRow>[] = [
 ];
 
 export default function StockBalancePage() {
+  return <Suspense fallback={null}><StockBalance /></Suspense>;
+}
+
+function StockBalance() {
+  // A warehouse tile on the Inventory page links here with ?warehouse_id=.
+  const initialWarehouse = useSearchParams()?.get("warehouse_id") ?? "";
   const [search, setSearch] = useState("");
   const [productId, setProductId] = useState("");
   const [categoryId, setCategoryId] = useState("");
-  const [warehouseId, setWarehouseId] = useState("");
+  const [warehouseId, setWarehouseId] = useState(initialWarehouse);
   const [customerId, setCustomerId] = useState("");
   const [status, setStatus] = useState<(typeof STATUS_TABS)[number]["value"]>("in_stock");
 
@@ -107,7 +115,7 @@ export default function StockBalancePage() {
   const warehouseOptions = useWarehouseOptions();
   const customerOptions = useCustomerOptions();
 
-  const { data, isLoading } = useQuery({
+  const { data, isLoading, error, refetch } = useQuery({
     queryKey: ["inventory-balance", productId, categoryId, warehouseId, customerId, status],
     queryFn: async () => {
       const res = await api.get("/inventory/balance", {
@@ -210,12 +218,13 @@ export default function StockBalancePage() {
               STOCK LEVELS
             </p>
             <p className="text-sm font-medium mt-0.5">
-              {filtered.length} item{filtered.length !== 1 ? "s" : ""}
+              {error ? "—" : `${filtered.length} item${filtered.length !== 1 ? "s" : ""}`}
             </p>
           </div>
         </div>
         <div className="p-0">
-          <DataTable columns={columns} data={filtered} loading={isLoading} />
+          <DataTable columns={columns} data={filtered} loading={isLoading}
+            error={error ? parseApiError(error, "Couldn't load stock balances.") : null} onRetry={() => refetch()} />
         </div>
       </div>
     </div>

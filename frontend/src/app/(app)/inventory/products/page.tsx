@@ -9,7 +9,8 @@ import { ModalPortal } from "@/components/shared/modal-portal";
 import { SearchableSelect } from "@/components/shared/searchable-select";
 import { ProductFormModal } from "@/components/inventory/product-form-modal";
 import { KIND_LABELS, ProductKind, RAW_KINDS, kindLabel } from "@/lib/product-kinds";
-import { Can } from "@/lib/permissions";
+import { Can, usePermissions } from "@/lib/permissions";
+import { parseApiError } from "@/lib/api-error";
 
 const INDIGO   = "#0049A7";
 const LAVENDER = "#0F78FF";
@@ -122,15 +123,19 @@ function getColumns(
 
 // ── Merge Product Modal ───────────────────────────────────────────────────────
 
-function MergeProductModal({ source, allProducts, onClose }: {
-  source: Product; allProducts: Product[]; onClose: () => void;
-}) {
+function MergeProductModal({ source, onClose }: { source: Product; onClose: () => void }) {
   const qc = useQueryClient();
   const [targetId, setTargetId] = useState("");
   const [notes, setNotes] = useState("");
   const [error, setError] = useState("");
 
-  const targetOptions = allProducts
+  // Its own list, not the table's (which may be searched, filtered or paged):
+  // every active product of the same kind can be the target.
+  const { data: sameKind, isLoading: targetsLoading } = useQuery({
+    queryKey: ["products", "merge-targets", source.product_type],
+    queryFn: async () => (await api.get(`/products?product_type=${source.product_type}&page_size=1000`)).data.data as Product[],
+  });
+  const targetOptions = (sameKind ?? [])
     .filter((p) => p.id !== source.id && p.is_active && !p.merged_into_id)
     .map((p) => ({ value: p.id, label: p.name, meta: p.code }));
 
@@ -142,8 +147,7 @@ function MergeProductModal({ source, allProducts, onClose }: {
       onClose();
     },
     onError: (e: unknown) => {
-      const msg = (e as { response?: { data?: { error?: string } } })?.response?.data?.error;
-      setError(typeof msg === "string" ? msg : "Merge failed.");
+      setError(parseApiError(e, "Merge failed."));
     },
   });
 
@@ -164,11 +168,11 @@ function MergeProductModal({ source, allProducts, onClose }: {
             and deactivates {source.name}. This cannot be easily undone.
           </div>
           <div>
-            <label className="text-xs font-medium text-muted-foreground">Merge into *</label>
+            <label className="text-xs font-medium text-muted-foreground">Merge into * <span className="font-normal">(same kind: {KIND_LABELS[source.product_type]})</span></label>
             <SearchableSelect
               value={targetId}
               onChange={setTargetId}
-              placeholder="Select target product…"
+              placeholder={targetsLoading ? "Loading…" : "Select the product to keep…"}
               accent={INDIGO}
               options={targetOptions}
             />
@@ -259,23 +263,29 @@ function MergeHistoryPanel() {
 export default function ProductsPage() {
   const [group, setGroup] = useState<Group>("raw");
   const [typeFilter, setTypeFilter] = useState("");
+  const [status, setStatus] = useState<"active" | "inactive" | "all">("active");
+  const { can } = usePermissions();
   const [search, setSearch] = useState("");
   const [showAdd, setShowAdd] = useState(false);
   const [editingProductId, setEditingProductId] = useState<string | null>(null);
   const [mergingProductId, setMergingProductId] = useState<string | null>(null);
 
-  const { data, isLoading, error } = useQuery({
-    queryKey: ["products", group, typeFilter, search],
+  const LIMIT = 1000;
+  const { data: result, isLoading, error, refetch } = useQuery({
+    queryKey: ["products", group, typeFilter, search, status],
     queryFn: async () => {
-      const params = new URLSearchParams({ page_size: "200" });
+      const params = new URLSearchParams({ page_size: String(LIMIT), status });
       if (group) params.set("group", group);
       if (group === "raw" && typeFilter) params.set("product_type", typeFilter);
       if (search) params.set("search", search);
       const res = await api.get(`/products?${params}`);
-      return res.data?.data as Product[];
+      return { rows: res.data?.data as Product[], total: (res.data?.meta?.total as number | undefined) ?? 0 };
     },
   });
+  const data = result?.rows;
+  const total = result?.total ?? 0;
 
+  // Merged products leave this list (they are listed under Merge History).
   const mergeTargetNames = Object.fromEntries((data ?? []).map((p) => [p.id, p.name]));
   const mergingProduct = (data ?? []).find((p) => p.id === mergingProductId) ?? null;
 
@@ -284,7 +294,7 @@ export default function ProductsPage() {
       {showAdd && <ProductFormModal onClose={() => setShowAdd(false)} />}
       {editingProductId && <ProductFormModal productId={editingProductId} onClose={() => setEditingProductId(null)} />}
       {mergingProduct && (
-        <MergeProductModal source={mergingProduct} allProducts={data ?? []} onClose={() => setMergingProductId(null)} />
+        <MergeProductModal source={mergingProduct} onClose={() => setMergingProductId(null)} />
       )}
 
       {/* Page header */}
@@ -340,6 +350,18 @@ export default function ProductsPage() {
           </div>
         )}
 
+        {/* Active / inactive */}
+        <div className="flex items-center gap-1 p-1 bg-muted/50 rounded-xl w-fit">
+          {([["active", "Active"], ["inactive", "Inactive"], ["all", "Any status"]] as const).map(([v, label]) => (
+            <button key={v} onClick={() => setStatus(v)}
+              className={`px-3 py-1.5 rounded-lg text-xs font-semibold transition-all duration-150 ${
+                status === v ? "bg-card text-foreground shadow-sm" : "text-muted-foreground hover:text-foreground"
+              }`}>
+              {label}
+            </button>
+          ))}
+        </div>
+
         {/* Search */}
         <div className="flex items-center gap-2 border rounded-xl px-3 py-1.5 bg-background flex-1 max-w-xs">
           <Search className="h-3.5 w-3.5 text-muted-foreground shrink-0" />
@@ -353,16 +375,12 @@ export default function ProductsPage() {
 
         {data && (
           <span className="text-xs text-muted-foreground ml-auto">
-            {data.length} product{data.length !== 1 ? "s" : ""}
+            {total > data.length
+              ? `Showing ${data.length} of ${total} products — search to narrow`
+              : `${total} product${total !== 1 ? "s" : ""}`}
           </span>
         )}
       </div>
-
-      {error && (
-        <p className="text-sm text-[#1D0DB0]">
-          Failed to load products. Is the backend running?
-        </p>
-      )}
 
       {/* Table card */}
       <div className="bg-card border border-border rounded-2xl overflow-hidden">
@@ -383,7 +401,14 @@ export default function ProductsPage() {
             columns={getColumns((id) => setEditingProductId(id), (id) => setMergingProductId(id), mergeTargetNames)}
             data={(data ?? []) as unknown as Record<string, unknown>[]}
             loading={isLoading}
-            emptyMessage={group === "finished" ? "No finished goods yet. Save a Style in Production to create one." : "No products found. Click '+ Add Raw Material' to create one."}
+            error={error ? parseApiError(error, "Couldn't load products.") : null}
+            onRetry={() => refetch()}
+            emptyMessage={
+              status !== "active" || search ? "No products match."
+              : group === "finished" ? "No finished goods yet. Saving a Style in Production creates one."
+              : can("master_data.create") ? "No products yet. Click '+ Add Raw Material' to create one."
+              : "No products yet."
+            }
             rowKey={(row) => row.id as string}
             onRowClick={(row) => setEditingProductId(row.id as string)}
             pageSize={25}

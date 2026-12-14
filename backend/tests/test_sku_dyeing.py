@@ -38,7 +38,7 @@ def test_format_sku_shapes():
 
 
 async def _basics(db):
-    user_id, company_id = (await db.execute(select(User.id, User.company_id).limit(1))).one()
+    user_id, company_id = (await db.execute(select(User.id, User.company_id).order_by(User.created_at).limit(1))).one()
     sizes = (await db.execute(select(Size.id, Size.name).where(Size.company_id == company_id).limit(2))).all()
     colours = (await db.execute(select(Colour.id, Colour.name).where(Colour.company_id == company_id).limit(2))).all()
     return user_id, company_id, sizes, colours

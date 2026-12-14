@@ -3,7 +3,6 @@ import { useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useQueryClient } from "@tanstack/react-query";
-import { AUTH_ME_QUERY_KEY } from "@/lib/permissions";
 import { useForm } from "react-hook-form";
 import { zodResolver } from "@hookform/resolvers/zod";
 import { z } from "zod";
@@ -48,7 +47,8 @@ export default function LoginPage() {
       const token = payload?.access_token;
       if (token) {
         localStorage.setItem("access_token", token);
-        queryClient.removeQueries({ queryKey: AUTH_ME_QUERY_KEY });
+        // Start clean: nothing cached from a previous user of this browser.
+        queryClient.clear();
         router.push(payload?.must_change_password ? "/change-password" : "/dashboard");
       }
     } catch (err: unknown) {
@@ -67,7 +67,8 @@ export default function LoginPage() {
       const token = res.data?.data?.access_token;
       if (token) {
         localStorage.setItem("access_token", token);
-        queryClient.removeQueries({ queryKey: AUTH_ME_QUERY_KEY });
+        // Start clean: nothing cached from a previous user of this browser.
+        queryClient.clear();
         router.push(res.data?.data?.must_change_password ? "/change-password" : "/dashboard");
       }
     } catch (err: unknown) {

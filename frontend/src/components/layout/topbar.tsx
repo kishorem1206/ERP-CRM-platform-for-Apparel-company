@@ -1,6 +1,6 @@
 "use client";
 import { useEffect, useRef, useState } from "react";
-import { Search, Bell, CheckCheck, Package, CreditCard, Factory, Info, Users, Building2, Box, Truck, Receipt } from "lucide-react";
+import { Menu, Search, Bell, CheckCheck, Package, CreditCard, Factory, Info, Users, Building2, Box, Truck, Receipt } from "lucide-react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useRouter } from "next/navigation";
 import api from "@/lib/api";
@@ -70,7 +70,7 @@ const MODULE_ICON: Record<string, React.ReactNode> = {
   Products:  <Box className="h-3.5 w-3.5" />,
 };
 
-export function Topbar() {
+export function Topbar({ onMenu }: { onMenu?: () => void }) {
   const qc = useQueryClient();
   const router = useRouter();
   const [searchOpen, setSearchOpen] = useState(false);
@@ -175,10 +175,17 @@ export function Topbar() {
   return (
     <>
       <header className="h-14 border-b bg-card flex items-center px-4 gap-4 shrink-0">
+        {/* Menu (phones and tablets: the sidebar is hidden until opened) */}
+        {onMenu && (
+          <button onClick={onMenu} title="Menu" aria-label="Open menu"
+            className="lg:hidden -ml-1 p-1.5 rounded-md text-muted-foreground hover:bg-muted">
+            <Menu className="h-5 w-5" />
+          </button>
+        )}
         {/* Search trigger */}
         <button
           onClick={() => setSearchOpen(true)}
-          className="flex items-center gap-2 text-sm text-muted-foreground border rounded-md px-3 py-1.5 hover:bg-muted transition-colors w-64"
+          className="flex items-center gap-2 text-sm text-muted-foreground border rounded-md px-3 py-1.5 hover:bg-muted transition-colors w-full max-w-64 min-w-0"
         >
           <Search className="h-4 w-4" />
           <span>Search...</span>

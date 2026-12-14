@@ -5,10 +5,11 @@ from uuid import UUID
 
 from fastapi import APIRouter, HTTPException
 from pydantic import BaseModel, Field
-from sqlalchemy import func, select
+from sqlalchemy import func, select, text
 from sqlalchemy.exc import IntegrityError
 
 from app.services.sku import refresh_skus_using
+from app.utils.search import like_contains
 from app.api.v1.deps import AuthUser, DBSession
 from app.models.master import Brand, Category, SubCategory, Colour, Size, Unit, HsnCode, Warehouse
 from app.models.production import ProcessMaster, StylePart
@@ -738,16 +739,67 @@ class HsnUpdate(BaseModel):
     cess_rate: Decimal | None = None
 
 
+# HSN codes are one list shared by every company. Any company may add a
+# missing code; a company may change or delete only a code it added itself,
+# and only while no other company's products use it. The rest are read-only.
+SHARED_HSN_MESSAGE = "This HSN code is shared by every company, so it can't be changed here."
+
+
+async def _hsn_used_by_others(db, ids, company_id) -> set:
+    """Which of these HSN codes another company's products use. Goes through
+    a database function so the answer is right with row-level security on."""
+    if not ids:
+        return set()
+    rows = await db.execute(
+        text("SELECT hsn_ids_used_by_other_companies(CAST(:c AS uuid), CAST(:ids AS uuid[]))"),
+        {"c": str(company_id), "ids": [str(i) for i in ids]},
+    )
+    return {r[0] for r in rows}
+
+
+async def _hsn_used_elsewhere(db, hsn_id, company_id) -> bool:
+    return hsn_id in await _hsn_used_by_others(db, [hsn_id], company_id)
+
+
+async def _editable_hsn(db, code: HsnCode, company_id) -> bool:
+    return code.added_by_company_id == company_id and not await _hsn_used_elsewhere(db, code.id, company_id)
+
+
+async def _hsn_out(db, code: HsnCode, company_id) -> HsnOut:
+    out = HsnOut.model_validate(code)
+    out.editable = await _editable_hsn(db, code, company_id)
+    return out
+
+
+async def _hsn_for_change(db, hsn_id: UUID, company_id) -> HsnCode:
+    code = (await db.execute(select(HsnCode).where(HsnCode.id == hsn_id))).scalar_one_or_none()
+    if not code:
+        raise HTTPException(404, "HSN code not found")
+    if code.added_by_company_id != company_id:
+        raise HTTPException(403, SHARED_HSN_MESSAGE)
+    if await _hsn_used_elsewhere(db, code.id, company_id):
+        raise HTTPException(403, "Another company uses this HSN code, so it can't be changed here.")
+    return code
+
+
 @router.get("/hsn")
 async def search_hsn(db: DBSession, user: AuthUser, q: str = ""):
     user.require("master_data.view")
     stmt = select(HsnCode).order_by(HsnCode.hsn)
     if q:
-        stmt = stmt.where(HsnCode.hsn.ilike(f"%{q}%") | HsnCode.description.ilike(f"%{q}%"))
+        pattern = like_contains(q)
+        stmt = stmt.where(HsnCode.hsn.ilike(pattern, escape="\\") | HsnCode.description.ilike(pattern, escape="\\"))
     stmt = stmt.limit(50 if q else 5000)   # unfiltered: the whole list, for pickers that search in the browser
-    result = await db.execute(stmt)
-    codes = result.scalars().all()
-    return ApiResponse(success=True, data=[HsnOut.model_validate(c) for c in codes])
+    codes = (await db.execute(stmt)).scalars().all()
+    # Codes this company added and nobody else uses can be edited.
+    mine = [c.id for c in codes if c.added_by_company_id == user.company_id]
+    used_elsewhere = await _hsn_used_by_others(db, mine, user.company_id)
+    data = []
+    for c in codes:
+        out = HsnOut.model_validate(c)
+        out.editable = c.added_by_company_id == user.company_id and c.id not in used_elsewhere
+        data.append(out)
+    return ApiResponse(success=True, data=data)
 
 
 @router.post("/hsn", status_code=201)
@@ -756,7 +808,8 @@ async def create_hsn(body: HsnCreate, db: DBSession, user: AuthUser):
     hsn = body.hsn.strip()
     if not hsn:
         raise HTTPException(400, "HSN code is required")
-    code = HsnCode(hsn=hsn, description=body.description or None, gst_rate=body.gst_rate, cess_rate=body.cess_rate)
+    code = HsnCode(hsn=hsn, description=body.description or None, gst_rate=body.gst_rate, cess_rate=body.cess_rate,
+                   added_by_company_id=user.company_id)
     db.add(code)
     try:
         await db.commit()
@@ -764,16 +817,13 @@ async def create_hsn(body: HsnCreate, db: DBSession, user: AuthUser):
         await db.rollback()
         raise _conflict(exc, "This HSN code already exists", "Cannot create HSN code")
     await db.refresh(code)
-    return ApiResponse(success=True, data=HsnOut.model_validate(code), message="HSN code created")
+    return ApiResponse(success=True, data=await _hsn_out(db, code, user.company_id), message="HSN code created")
 
 
 @router.patch("/hsn/{hsn_id}")
 async def update_hsn(hsn_id: UUID, body: HsnUpdate, db: DBSession, user: AuthUser):
     user.require("master_data.edit")
-    result = await db.execute(select(HsnCode).where(HsnCode.id == hsn_id))
-    code = result.scalar_one_or_none()
-    if not code:
-        raise HTTPException(404, "HSN code not found")
+    code = await _hsn_for_change(db, hsn_id, user.company_id)
     if body.hsn is not None:
         hsn = body.hsn.strip()
         if not hsn:
@@ -791,16 +841,13 @@ async def update_hsn(hsn_id: UUID, body: HsnUpdate, db: DBSession, user: AuthUse
         await db.rollback()
         raise _conflict(exc, "This HSN code already exists", "Cannot update HSN code")
     await db.refresh(code)
-    return ApiResponse(success=True, data=HsnOut.model_validate(code), message="HSN code updated")
+    return ApiResponse(success=True, data=await _hsn_out(db, code, user.company_id), message="HSN code updated")
 
 
 @router.delete("/hsn/{hsn_id}")
 async def delete_hsn(hsn_id: UUID, db: DBSession, user: AuthUser):
     user.require("master_data.delete")
-    result = await db.execute(select(HsnCode).where(HsnCode.id == hsn_id))
-    code = result.scalar_one_or_none()
-    if not code:
-        raise HTTPException(404, "HSN code not found")
+    code = await _hsn_for_change(db, hsn_id, user.company_id)
     await db.delete(code)
     try:
         await db.commit()

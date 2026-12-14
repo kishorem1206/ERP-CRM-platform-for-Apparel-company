@@ -62,7 +62,7 @@ def test_infer_stage_type_falls_back_to_making():
 async def _run_lot_lifecycle_scenario():
     async with AsyncSessionLocal() as db:
         try:
-            user_id, company_id = (await db.execute(select(User.id, User.company_id).limit(1))).one()
+            user_id, company_id = (await db.execute(select(User.id, User.company_id).order_by(User.created_at).limit(1))).one()
             size_s = (await db.execute(select(Size.id).where(Size.company_id == company_id, Size.name == "S").limit(1))).scalar_one()
             size_m = (await db.execute(select(Size.id).where(Size.company_id == company_id, Size.name == "M").limit(1))).scalar_one()
             colour = (await db.execute(select(Colour.id).where(Colour.company_id == company_id).limit(1))).scalar_one()
@@ -183,7 +183,7 @@ async def _run_create_lot_response_scenario():
 
     async with AsyncSessionLocal() as db:
         try:
-            user_id, company_id = (await db.execute(select(User.id, User.company_id).limit(1))).one()
+            user_id, company_id = (await db.execute(select(User.id, User.company_id).order_by(User.created_at).limit(1))).one()
             size_s = (await db.execute(select(Size.id).where(Size.company_id == company_id, Size.name == "S").limit(1))).scalar_one()
             colour = (await db.execute(select(Colour.id).where(Colour.company_id == company_id).limit(1))).scalar_one()
 
@@ -221,7 +221,7 @@ async def _run_gram_fabric_scenario():
     as kg. The style's yarn is not copied onto the lot: fabric is the lot's material."""
     async with AsyncSessionLocal() as db:
         try:
-            user_id, company_id = (await db.execute(select(User.id, User.company_id).limit(1))).one()
+            user_id, company_id = (await db.execute(select(User.id, User.company_id).order_by(User.created_at).limit(1))).one()
             colour = (await db.execute(select(Colour.id).where(Colour.company_id == company_id).limit(1))).scalar_one()
             svc = ProductionService(db)
             style = await svc.create_style(
@@ -259,7 +259,7 @@ def test_gram_fabric_consumption_becomes_kg_on_the_lot():
 async def _run_lot_link_scenario():
     async with AsyncSessionLocal() as db:
         try:
-            user_id, company_id = (await db.execute(select(User.id, User.company_id).limit(1))).one()
+            user_id, company_id = (await db.execute(select(User.id, User.company_id).order_by(User.created_at).limit(1))).one()
             fabric_a, fabric_b = (await db.execute(
                 select(Product.id).where(Product.company_id == company_id, Product.product_type == "fabric").limit(2)
             )).scalars().all()
@@ -329,7 +329,7 @@ async def _run_list_lots_response_scenario():
 
     async with AsyncSessionLocal() as db:
         try:
-            company_id = (await db.execute(select(User.company_id).limit(1))).scalar_one()
+            company_id = (await db.execute(select(User.company_id).order_by(User.created_at).limit(1))).scalar_one()
             svc = ProductionService(db)
             lots, _ = await svc.list_lots(company_id, page_size=20)
             return [(await _lot_out(lot, svc)).lot_number for lot in lots]
@@ -348,7 +348,7 @@ async def _run_cutting_entry_scenario():
     with no colour must be creatable too."""
     async with AsyncSessionLocal() as db:
         try:
-            user_id, company_id = (await db.execute(select(User.id, User.company_id).limit(1))).one()
+            user_id, company_id = (await db.execute(select(User.id, User.company_id).order_by(User.created_at).limit(1))).one()
             svc = ProductionService(db)
             # No style, so the generic stages apply (Cutting then Making) and
             # there is no fabric gate to satisfy first.
@@ -391,7 +391,7 @@ async def _run_lot_materials_scenario():
     skipped, unknown names left out. Lines can be added, edited and removed."""
     async with AsyncSessionLocal() as db:
         try:
-            user_id, company_id = (await db.execute(select(User.id, User.company_id).limit(1))).one()
+            user_id, company_id = (await db.execute(select(User.id, User.company_id).order_by(User.created_at).limit(1))).one()
 
             async def product(kind):
                 return (await db.execute(
@@ -460,7 +460,7 @@ async def _run_edit_style_with_lots_scenario():
 
     async with AsyncSessionLocal() as db:
         try:
-            user_id, company_id = (await db.execute(select(User.id, User.company_id).limit(1))).one()
+            user_id, company_id = (await db.execute(select(User.id, User.company_id).order_by(User.created_at).limit(1))).one()
             svc = ProductionService(db)
 
             def payload(trim_name):
@@ -509,7 +509,7 @@ async def _run_skip_insert_missing_close_scenario():
 
     async with AsyncSessionLocal() as db:
         try:
-            user_id, company_id = (await db.execute(select(User.id, User.company_id).limit(1))).one()
+            user_id, company_id = (await db.execute(select(User.id, User.company_id).order_by(User.created_at).limit(1))).one()
             svc = ProductionService(db)
             lot = await svc.create_lot(ProductionLotCreate(planned_qty=100), company_id, user_id)
             lot = await svc.get_lot(lot.id, company_id)
@@ -573,7 +573,7 @@ async def _run_style_code_matches_product_scenario():
     instead of failing on the unique product code."""
     async with AsyncSessionLocal() as db:
         try:
-            user_id, company_id = (await db.execute(select(User.id, User.company_id).limit(1))).one()
+            user_id, company_id = (await db.execute(select(User.id, User.company_id).order_by(User.created_at).limit(1))).one()
             code = f"TST-{uuid4().hex[:6].upper()}"
             product = Product(company_id=company_id, code=code, name="Existing Tee", product_type="finished_good", created_by=user_id)
             db.add(product)
@@ -601,7 +601,7 @@ async def _run_cutting_leftover_scenario():
 
     async with AsyncSessionLocal() as db:
         try:
-            user_id, company_id = (await db.execute(select(User.id, User.company_id).limit(1))).one()
+            user_id, company_id = (await db.execute(select(User.id, User.company_id).order_by(User.created_at).limit(1))).one()
             kg = (await db.execute(select(Unit.id).where(Unit.company_id == company_id, Unit.abbreviation.ilike("kg")).limit(1))).scalar_one()
             fabric = (await db.execute(
                 select(Product.id).where(Product.company_id == company_id, Product.product_type == "fabric").limit(1)
@@ -666,7 +666,7 @@ async def _run_trims_follow_their_stage_scenario():
     with its trim type; the lot's material per piece follows its plan."""
     async with AsyncSessionLocal() as db:
         try:
-            user_id, company_id = (await db.execute(select(User.id, User.company_id).limit(1))).one()
+            user_id, company_id = (await db.execute(select(User.id, User.company_id).order_by(User.created_at).limit(1))).one()
             svc = ProductionService(db)
             style = await svc.create_style(StyleCreate(
                 name=f"Test Style {uuid4().hex[:8]}", final_output_unit="Pieces",
@@ -711,7 +711,7 @@ async def _run_fill_after_style_edit_scenario():
 
     async with AsyncSessionLocal() as db:
         try:
-            user_id, company_id = (await db.execute(select(User.id, User.company_id).limit(1))).one()
+            user_id, company_id = (await db.execute(select(User.id, User.company_id).order_by(User.created_at).limit(1))).one()
             fabric = (await db.execute(
                 select(Product).where(Product.company_id == company_id, Product.product_type == "fabric").limit(1)
             )).scalar_one()
@@ -776,7 +776,7 @@ async def _run_cost_basis_scenario():
 
     async with AsyncSessionLocal() as db:
         try:
-            user_id, company_id = (await db.execute(select(User.id, User.company_id).limit(1))).one()
+            user_id, company_id = (await db.execute(select(User.id, User.company_id).order_by(User.created_at).limit(1))).one()
             svc = ProductionService(db)
             style = await svc.create_style(StyleCreate(
                 name=f"Test Style {uuid4().hex[:8]}", final_output_unit="Pieces", target_price=Decimal("350"),
@@ -838,7 +838,7 @@ async def _run_part_weights_and_tds_scenario():
 
     async with AsyncSessionLocal() as db:
         try:
-            user_id, company_id = (await db.execute(select(User.id, User.company_id).limit(1))).one()
+            user_id, company_id = (await db.execute(select(User.id, User.company_id).order_by(User.created_at).limit(1))).one()
             s1, s2 = (await db.execute(select(Size.id).where(Size.company_id == company_id).limit(2))).scalars().all()
             part = (await db.execute(select(StylePart.id).where(StylePart.company_id == company_id).limit(1))).scalar_one()
             svc = ProductionService(db)

@@ -5,20 +5,23 @@ import { ChevronDown, LogOut, Plus, Scissors } from "lucide-react";
 import { useEffect, useState } from "react";
 import { useQueryClient } from "@tanstack/react-query";
 import api from "@/lib/api";
-import { AUTH_ME_QUERY_KEY, usePermissions } from "@/lib/permissions";
+import { useMe, usePermissions } from "@/lib/permissions";
 import { CreateMenu, QUICK_CREATE_PERMISSIONS } from "@/components/create/CreateMenu";
 import { MODULE_NAV, findActiveModule, SavedFilterIcon } from "./module-nav-config";
 
 const SIDEBAR_BLUE = "#0049A7";
 const ICON_ACCENT = "#8174F5";
 
-export function AppSidebar() {
+/** Fixed on wide screens; below `lg` it slides in when `open` (see AppLayout). */
+export function AppSidebar({ open = false, onClose }: { open?: boolean; onClose?: () => void }) {
   const pathname = usePathname() ?? "";
   const router = useRouter();
   const [createOpen, setCreateOpen] = useState(false);
   const activeModule = findActiveModule(pathname);
   const queryClient = useQueryClient();
   const { ready, can } = usePermissions();
+  const { data: me } = useMe();
+  const displayName = me?.full_name?.trim() || me?.email || "";
   // Modules the user cannot access are not shown at all.
   const visibleModules = ready ? MODULE_NAV.filter((m) => can(m.permission)) : [];
   const canQuickCreate = ready && can(QUICK_CREATE_PERMISSIONS);
@@ -31,7 +34,9 @@ export function AppSidebar() {
   async function handleLogout() {
     try { await api.post("/auth/logout"); } catch { /* ignore */ }
     localStorage.removeItem("access_token");
-    queryClient.removeQueries({ queryKey: AUTH_ME_QUERY_KEY });
+    // Drop everything cached for this user, so whoever signs in next on this
+    // browser never sees it (it may be another company, or fewer rights).
+    queryClient.clear();
     router.push("/login");
   }
 
@@ -50,8 +55,9 @@ export function AppSidebar() {
 
   return (
     <>
+      {open && <div className="fixed inset-0 z-40 bg-black/40 lg:hidden" onClick={onClose} aria-hidden />}
       <aside
-        className="w-[268px] flex flex-col shrink-0 h-full text-white"
+        className={`w-[268px] flex flex-col shrink-0 h-full text-white fixed inset-y-0 left-0 z-50 transition-transform duration-200 lg:static lg:z-auto lg:translate-x-0 ${open ? "translate-x-0" : "-translate-x-full"}`}
         style={{ background: SIDEBAR_BLUE }}
       >
         {/* Logo */}
@@ -168,11 +174,11 @@ export function AppSidebar() {
         <div className="flex items-center justify-between gap-2 px-4 py-3 border-t border-white/12 shrink-0">
           <div className="flex items-center gap-2 min-w-0">
             <div className="w-7 h-7 rounded-full bg-white/15 flex items-center justify-center text-xs font-semibold shrink-0">
-              A
+              {displayName.charAt(0).toUpperCase()}
             </div>
             <div className="text-xs min-w-0">
-              <p className="truncate">admin@company.com</p>
-              <p className="text-[10px] text-white/55">Administrator</p>
+              <p className="truncate" title={me?.email}>{displayName}</p>
+              <p className="text-[10px] text-white/55 truncate">{me?.company_name ?? ""}</p>
             </div>
           </div>
           <button
