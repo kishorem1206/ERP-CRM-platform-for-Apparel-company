@@ -13,7 +13,7 @@ import { Can, usePermissions } from "@/lib/permissions";
 import { parseApiError } from "@/lib/api-error";
 import { fetchLastRate, lastRateNote } from "@/lib/last-rate";
 import { fmtQty, rangeText, toleranceRange } from "@/lib/po-tolerance";
-import { ProductWithSkus, productSkuOptions, skuValue, splitSkuValue } from "@/lib/product-sku-options";
+import { PickBy, ProductWithSkus, productSkuOptions, skuValue, splitSkuValue } from "@/lib/product-sku-options";
 
 const TEAL = "#8174F5";
 
@@ -56,6 +56,9 @@ interface GRNItem {
   received_so_far?: number;
   tolerance_pct?: string | null;
   rate_note?: string;
+  // Display only (not sent): the PO line's name and SKU.
+  product_name?: string | null;
+  sku?: string | null;
 }
 
 interface VendorPO { id: string; po_number: string; status: string; order_date: string; items: POLine[] }
@@ -95,6 +98,12 @@ const columns: Column<Record<string, unknown>>[] = [
   },
 ];
 
+// How line items are shown in the item pickers; shared with the PO form and
+// remembered per browser.
+const PICK_BY_KEY = "po-pick-by";
+const initialPickBy = (): PickBy =>
+  typeof window !== "undefined" && localStorage.getItem(PICK_BY_KEY) === "sku" ? "sku" : "name";
+
 const emptyItem = (): GRNItem => ({ product_id: "", unit_id: "", received_qty: "1", rejected_qty: "0", unit_price: "0" });
 
 const acceptedOf = (it: GRNItem) => Math.max((parseFloat(it.received_qty) || 0) - (parseFloat(it.rejected_qty) || 0), 0);
@@ -113,6 +122,8 @@ const poLineToItem = (purchaseOrderId: string, line: POLine): GRNItem => ({
   ordered_qty: Number(line.ordered_qty),
   received_so_far: Number(line.received_qty),
   tolerance_pct: line.tolerance_pct,
+  product_name: line.product_name ?? null,
+  sku: line.sku ?? null,
 });
 
 function AddGRNModal({ onClose }: { onClose: () => void }) {
@@ -128,6 +139,8 @@ function AddGRNModal({ onClose }: { onClose: () => void }) {
   const [onlyPOItems, setOnlyPOItems] = useState(false);
   const [items, setItems] = useState<GRNItem[]>([emptyItem()]);
   const [error, setError] = useState("");
+  const [pickBy, setPickBy] = useState<PickBy>(initialPickBy);
+  const choosePickBy = (v: PickBy) => { setPickBy(v); localStorage.setItem(PICK_BY_KEY, v); };
 
   const { data: vendors } = useQuery({
     queryKey: ["vendors-list"],
@@ -348,6 +361,18 @@ function AddGRNModal({ onClose }: { onClose: () => void }) {
           <div>
             <div className="flex items-center justify-between gap-3 mb-2">
               <span className="text-xs font-medium text-muted-foreground">Items Received *</span>
+              <div className="flex items-center gap-1.5 text-[11px] text-muted-foreground">
+                <span>Show items by</span>
+                <div className="inline-flex rounded-md border border-border p-0.5">
+                  {([["name", "Style name"], ["sku", "SKU"]] as const).map(([v, label]) => (
+                    <button key={v} type="button" onClick={() => choosePickBy(v)}
+                      className={`px-2 py-0.5 rounded font-semibold ${pickBy === v ? "text-white" : "hover:bg-muted"}`}
+                      style={pickBy === v ? { background: TEAL } : undefined}>
+                      {label}
+                    </button>
+                  ))}
+                </div>
+              </div>
               {vendorId && (
                 <label className="flex items-center gap-1.5 text-xs text-muted-foreground cursor-pointer mr-auto">
                   <input type="checkbox" checked={onlyPOItems} onChange={(e) => setOnlyPOItems(e.target.checked)}
@@ -387,9 +412,16 @@ function AddGRNModal({ onClose }: { onClose: () => void }) {
                     <tr className="border-t">
                       <td className="px-2 py-1 min-w-[160px]">
                         {it.po_item_id ? (
-                          <div className="px-2 py-1.5 text-xs text-muted-foreground" title="Locked to the Purchase Order's line item">
-                            {(products ?? []).find((p: { id: string; name: string }) => p.id === it.product_id)?.name ?? "—"}
-                          </div>
+                          (() => {
+                            const name = it.product_name ?? (products ?? []).find((p: { id: string; name: string }) => p.id === it.product_id)?.name ?? "—";
+                            const [main, sub] = pickBy === "sku" && it.sku ? [it.sku, name] : [name, it.sku ? `SKU ${it.sku}` : null];
+                            return (
+                              <div className="px-2 py-1 text-xs" title="Locked to the Purchase Order's line item">
+                                <div className="text-foreground">{main}</div>
+                                {sub && <div className="text-[11px] text-muted-foreground">{sub}</div>}
+                              </div>
+                            );
+                          })()
                         ) : onlyPOItems && !it.product_id ? (
                           <SearchableSelect
                             value=""
@@ -399,19 +431,23 @@ function AddGRNModal({ onClose }: { onClose: () => void }) {
                             disabled={openPOLines.length === 0}
                             options={openPOLines
                               .filter(({ line }) => !items.some((row) => row.po_item_id === line.id))
-                              .map(({ po, line }) => ({
-                                value: line.id,
-                                label: line.product_name ?? (products ?? []).find((p: { id: string; name: string }) => p.id === line.product_id)?.name ?? "—",
-                                meta: `${line.sku ? `SKU ${line.sku} · ` : ""}${po.po_number} · ${pendingQty(line)} pending`,
-                              }))}
+                              .map(({ po, line }) => {
+                                const name = line.product_name ?? (products ?? []).find((p: { id: string; name: string }) => p.id === line.product_id)?.name ?? "—";
+                                const bySku = pickBy === "sku" && !!line.sku;
+                                return {
+                                  value: line.id,
+                                  label: bySku ? line.sku! : name,
+                                  meta: `${bySku ? `${name} · ` : line.sku ? `SKU ${line.sku} · ` : ""}${po.po_number} · ${pendingQty(line)} pending`,
+                                };
+                              })}
                           />
                         ) : (
                           <SearchableSelect
                             value={skuValue(it.product_id, it.variant_id)}
                             onChange={(v) => pickProduct(i, v)}
-                            placeholder="Search SKU or name…"
+                            placeholder={pickBy === "sku" ? "Search SKU…" : "Search style name…"}
                             accent={TEAL}
-                            options={productSkuOptions(products ?? [], "name")}
+                            options={productSkuOptions(products ?? [], pickBy)}
                           />
                         )}
                       </td>
