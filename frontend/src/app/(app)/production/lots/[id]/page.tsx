@@ -138,7 +138,7 @@ interface LotCostSummary {
   gross_margin_pct: number | null; is_final: boolean; missing_rate_warnings: string[];
 }
 interface LotDetail {
-  id: string; lot_number: string; style_id: string | null; style_name: string | null; style_code?: string | null;
+  id: string; lot_number: string; style_id: string | null; style_name: string | null; style_code?: string | null; style_product_id?: string | null;
   customer_id: string | null; order_ref: string | null; planned_qty: number; actual_qty: number;
   colour_id: string | null; planned_weight_kg: number | null; actual_weight_kg: number | null;
   delivery_date: string | null; season: string | null; target_sp: number | null;
@@ -152,7 +152,7 @@ interface LotDetail {
   part_colours: LotPartColour[];
 }
 interface LotPartColour {
-  id: string; style_part_name: string | null; colour_name: string | null;
+  id: string; style_part_name: string | null; colour_id: string | null; colour_name: string | null;
   sizes: { size_id: string; planned_qty: number; weight_g: string | number | null }[];
 }
 interface MISItem {
@@ -166,7 +166,7 @@ interface LotMaterial {
   unit_id: string | null; unit_abbreviation: string | null;
   planned_qty: string | null; per_piece_qty: string | null; issued_qty: string; balance_qty: string | null; notes: string | null;
 }
-interface OutputRow { id: string; output_number: string; output_date: string; quantity: number; rejected_qty: number | null; unit_cost: number; total_cost: number }
+interface OutputRow { id: string; output_number: string; output_date: string; quantity: number; rejected_qty: number | null; unit_cost: number; total_cost: number; sku?: string | null; product_name?: string | null; warehouse_name?: string | null; cost_is_manual?: boolean }
 interface MistakeLog {
   id: string; stage_id: string | null; stage_name: string | null; process_name: string | null;
   staff_id: string | null; staff_name: string | null; resolved_staff_name: string | null;
@@ -2339,27 +2339,27 @@ function AddMistakeLogModal({ lotId, stages, onClose }: { lotId: string; stages:
   );
 }
 
-// ── Record Output Modal (FG receive with quality split) ───────────────────────
-function RecordOutputModal({ lotId, suggestedUnitCost, onClose }: { lotId: string; suggestedUnitCost: number | null; onClose: () => void }) {
+// ── Record Output Modal: one row per SKU (size / colour) ─────────────────────
+interface FGVariant { id: string; sku: string; size_id: string | null; size_name: string | null; colour_id: string | null; colour_name: string | null; is_active?: boolean }
+interface FGProduct { id: string; name: string; code: string; unit_id: string | null; variants: FGVariant[] }
+
+function RecordOutputModal({ lot, sizeById, onClose }: { lot: LotDetail; sizeById: Map<string, string>; onClose: () => void }) {
   const qc = useQueryClient();
   const today = new Date().toISOString().slice(0, 10);
-  const [productId, setProductId] = useState("");
-  const [variantId, setVariantId] = useState("");
+  const [productId, setProductId] = useState(lot.style_product_id ?? "");
   const [warehouseId, setWarehouseId] = useState("");
   const [unitId, setUnitId] = useState("");
   const [outputDate, setOutputDate] = useState(today);
-  const [quantity, setQuantity] = useState("");
-  const [rejectedQty, setRejectedQty] = useState("0");
-  const [unitCost, setUnitCost] = useState(suggestedUnitCost != null ? String(suggestedUnitCost) : "0");
+  const [qty, setQty] = useState<Record<string, { good: string; rejected: string }>>({});
+  const [unitCost, setUnitCost] = useState("");   // blank = lot cost per piece
+  const [showAll, setShowAll] = useState(false);
+  const [search, setSearch] = useState("");
+  const [error, setError] = useState("");
 
   const products = useQuery({
     queryKey: ["products", "finished_good"],
-    queryFn: async () => (await api.get("/products", { params: { product_type: "finished_good", page_size: 200 } })).data.data as {
-      id: string; name: string; code: string;
-      variants: { id: string; sku: string; size_name: string | null; colour_name: string | null }[];
-    }[],
+    queryFn: async () => (await api.get("/products", { params: { product_type: "finished_good", page_size: 200 } })).data.data as FGProduct[],
   });
-  const variantOptions = (products.data ?? []).find((p) => p.id === productId)?.variants ?? [];
   const warehouses = useQuery({
     queryKey: ["master-warehouses"],
     queryFn: async () => (await api.get("/master/warehouses")).data.data as { id: string; name: string }[],
@@ -2369,58 +2369,119 @@ function RecordOutputModal({ lotId, suggestedUnitCost, onClose }: { lotId: strin
     queryFn: async () => (await api.get("/master/units")).data.data as { id: string; name: string; abbreviation: string }[],
   });
 
+  const product = (products.data ?? []).find((p) => p.id === productId);
+  // Sensible defaults: the only warehouse; the product's unit, else pieces.
+  useEffect(() => {
+    if (!warehouseId && warehouses.data?.length === 1) setWarehouseId(warehouses.data[0].id);
+  }, [warehouses.data, warehouseId]);
+  useEffect(() => {
+    if (unitId || !units.data) return;
+    const pcs = units.data.find((u) => u.id === product?.unit_id)
+      ?? units.data.find((u) => /^(pcs|pc|nos|pieces?)$/i.test(u.abbreviation || u.name) || /^pieces?$/i.test(u.name));
+    if (pcs) setUnitId(pcs.id);
+  }, [units.data, product?.unit_id, unitId]);
+
+  // The lot's own colours and sizes, and the planned pieces per colour x size
+  // (a garment's parts are cut to the same count, so take the largest part).
+  const lotColours = new Set(lot.part_colours.map((pc) => pc.colour_id).filter(Boolean) as string[]);
+  const lotSizes = new Set(lot.sizes.map((z) => z.size_id));
+  const planned = new Map<string, number>();
+  for (const pc of lot.part_colours) {
+    for (const z of pc.sizes) {
+      const k = `${pc.colour_id ?? ""}|${z.size_id}`;
+      planned.set(k, Math.max(planned.get(k) ?? 0, Number(z.planned_qty) || 0));
+    }
+  }
+  const sizeRank = new Map([...sizeById.keys()].map((id, i) => [id, i]));
+  const variants = (product?.variants ?? []).filter((v) => v.is_active !== false);
+  const inLot = (v: FGVariant) =>
+    (lotColours.size === 0 || !v.colour_id || lotColours.has(v.colour_id))
+    && (lotSizes.size === 0 || !v.size_id || lotSizes.has(v.size_id));
+  const canNarrow = variants.some(inLot) && variants.some((v) => !inLot(v));
+  const term = search.trim().toLowerCase();
+  const rows: FGVariant[] = variants.length === 0 && product
+    ? [{ id: "", sku: product.code, size_id: null, size_name: null, colour_id: null, colour_name: null }]
+    : variants
+      .filter((v) => showAll || !canNarrow || inLot(v) || qty[v.id])
+      .filter((v) => !term || [v.sku, v.size_name, v.colour_name].some((x) => x?.toLowerCase().includes(term)))
+      .sort((a, b) =>
+        (a.colour_name ?? "").localeCompare(b.colour_name ?? "")
+        || (sizeRank.get(a.size_id ?? "") ?? 9999) - (sizeRank.get(b.size_id ?? "") ?? 9999)
+        || a.sku.localeCompare(b.sku));
+
+  const num = (x: string | undefined) => (x == null || x === "" ? 0 : Number(x));
+  const entered = Object.entries(qty).filter(([, q]) => num(q.good) > 0 || num(q.rejected) > 0);
+  const totalGood = entered.reduce((t, [, q]) => t + num(q.good), 0);
+  const totalRejected = entered.reduce((t, [, q]) => t + num(q.rejected), 0);
+  const badQty = Object.values(qty).some((q) => num(q.good) < 0 || num(q.rejected) < 0 || Number.isNaN(num(q.good)) || Number.isNaN(num(q.rejected)));
+  const setRow = (id: string, field: "good" | "rejected", value: string) =>
+    setQty((p) => ({ ...p, [id]: { good: p[id]?.good ?? "", rejected: p[id]?.rejected ?? "", [field]: value } }));
+  const fillPlanned = () => {
+    const next: Record<string, { good: string; rejected: string }> = {};
+    for (const v of rows) {
+      const n = planned.get(`${v.colour_id ?? ""}|${v.size_id ?? ""}`);
+      if (n) next[v.id] = { good: String(n), rejected: qty[v.id]?.rejected ?? "" };
+    }
+    setQty((p) => ({ ...p, ...next }));
+  };
+  const hasPlanned = rows.some((v) => planned.get(`${v.colour_id ?? ""}|${v.size_id ?? ""}`));
+
   const mut = useMutation({
     mutationFn: () =>
-      api.post("/production/outputs", {
-        production_lot_id: lotId,
+      api.post("/production/outputs/batch", {
+        production_lot_id: lot.id,
         warehouse_id: warehouseId,
         output_date: outputDate,
         product_id: productId,
-        variant_id: variantId || undefined,
-        quantity: Number(quantity) || 0,
-        rejected_qty: rejectedQty ? Number(rejectedQty) : undefined,
         unit_id: unitId,
-        unit_cost: Number(unitCost) || 0,
+        unit_cost: unitCost.trim() === "" ? undefined : Number(unitCost),
+        lines: entered.map(([id, q]) => ({
+          variant_id: id || null,
+          quantity: num(q.good),
+          rejected_qty: q.rejected === "" ? undefined : num(q.rejected),
+        })),
       }),
     onSuccess: () => {
-      qc.invalidateQueries({ queryKey: ["production-lot", lotId] });
-      qc.invalidateQueries({ queryKey: ["production-outputs", "lot", lotId] });
+      qc.invalidateQueries({ queryKey: ["production-lot", lot.id] });
+      qc.invalidateQueries({ queryKey: ["production-outputs", "lot", lot.id] });
       onClose();
     },
+    onError: (e) => setError(parseApiError(e, "Couldn't record the output.")),
   });
 
+  const lotTotal = Number(lot.cost_summary.total_actual) || 0;
+  const piecesAfter = Number(lot.cost_summary.first_quality_qty || 0) + totalGood;
+
   return (
-    <ModalShell maxWidth="max-w-sm" onClose={onClose}>
+    <ModalShell maxWidth="max-w-3xl" onClose={onClose}>
       <div className="flex items-center justify-between p-6 border-b">
-        <h2 className="text-lg font-semibold">Record Output</h2>
-        <button onClick={onClose} className="p-1 rounded hover:bg-muted transition-colors">
+        <div>
+          <h2 className="text-lg font-semibold">Record Output</h2>
+          <p className="text-xs text-muted-foreground mt-0.5">Enter the pieces received for each SKU. Leave a row blank if none came in.</p>
+        </div>
+        <button onClick={onClose} aria-label="Close" className="p-1 rounded hover:bg-muted transition-colors">
           <X className="h-4 w-4" />
         </button>
       </div>
-      <div className="p-6 space-y-4">
-        <div>
-          <label className="block text-xs font-medium text-muted-foreground mb-1">Product</label>
-          <SearchableSelect
-            value={productId}
-            onChange={(v) => { setProductId(v); setVariantId(""); }}
-            placeholder="Select finished good"
-            accent={INDIGO}
-            options={(products.data ?? []).map((p) => ({ value: p.id, label: p.name, meta: p.code }))}
-          />
-        </div>
-        {variantOptions.length > 0 && (
+      <div className="p-6 space-y-4 max-h-[70vh] overflow-y-auto">
+        <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
           <div>
-            <label className="block text-xs font-medium text-muted-foreground mb-1">Variant / SKU (optional)</label>
-            <SearchableSelect clearable
-              value={variantId}
-              onChange={setVariantId}
-              placeholder="Any variant"
+            <label className="block text-xs font-medium text-muted-foreground mb-1">Product</label>
+            <SearchableSelect
+              value={productId}
+              onChange={(v) => { setProductId(v); setQty({}); setShowAll(false); setSearch(""); }}
+              placeholder="Select finished good"
               accent={INDIGO}
-              options={variantOptions.map((v) => ({ value: v.id, label: v.sku, meta: [v.size_name, v.colour_name].filter(Boolean).join(" · ") || undefined }))}
+              options={(products.data ?? []).map((p) => ({ value: p.id, label: p.name, meta: p.code }))}
             />
+            {lot.style_product_id && productId === lot.style_product_id && (
+              <p className="text-[11px] text-muted-foreground mt-1">The style&apos;s product.</p>
+            )}
           </div>
-        )}
-        <div className="grid grid-cols-2 gap-3">
+          <div>
+            <label className="block text-xs font-medium text-muted-foreground mb-1">Output Date</label>
+            <DatePicker value={outputDate} onChange={(v) => setOutputDate(v)} />
+          </div>
           <div>
             <label className="block text-xs font-medium text-muted-foreground mb-1">Warehouse</label>
             <SearchableSelect
@@ -2438,48 +2499,104 @@ function RecordOutputModal({ lotId, suggestedUnitCost, onClose }: { lotId: strin
               onChange={setUnitId}
               placeholder="Select unit"
               accent={INDIGO}
-              options={(units.data ?? []).map((u) => ({ value: u.id, label: u.abbreviation || u.name }))}
+              options={(units.data ?? []).map((u) => ({ value: u.id, label: u.abbreviation || u.name, meta: u.abbreviation ? u.name : undefined }))}
             />
           </div>
         </div>
-        <div>
-          <label className="block text-xs font-medium text-muted-foreground mb-1">Output Date</label>
-          <DatePicker value={outputDate} onChange={(v) => setOutputDate(v)} />
-        </div>
-        <div className="grid grid-cols-2 gap-3">
+
+        {product && (
           <div>
-            <label className="block text-xs font-medium text-muted-foreground mb-1">First Quality Qty</label>
-            <input type="number" className={inputCls} value={quantity} onChange={(e) => setQuantity(e.target.value)} />
+            <div className="flex items-center gap-2 flex-wrap mb-2">
+              {variants.length > 0 && (
+                <input
+                  className={`${inputCls} max-w-[220px]`} placeholder="Search SKU, size, colour"
+                  value={search} onChange={(e) => setSearch(e.target.value)} aria-label="Search SKUs"
+                />
+              )}
+              {canNarrow && (
+                <label className="flex items-center gap-1.5 text-xs text-muted-foreground">
+                  <input type="checkbox" checked={showAll} onChange={(e) => setShowAll(e.target.checked)} />
+                  Show all {variants.length} SKUs (not only this lot&apos;s colours and sizes)
+                </label>
+              )}
+              {hasPlanned && (
+                <button type="button" onClick={fillPlanned} className="ml-auto text-xs font-semibold hover:opacity-80" style={{ color: INDIGO }}>
+                  Fill planned quantities
+                </button>
+              )}
+            </div>
+            <div className="border border-border rounded-xl overflow-hidden">
+              <table className="w-full text-sm" aria-label="Output by SKU">
+                <thead className="bg-muted/50 text-xs text-muted-foreground">
+                  <tr>
+                    <th className="text-left font-medium px-3 py-2">SKU</th>
+                    <th className="text-left font-medium px-3 py-2">Colour</th>
+                    <th className="text-left font-medium px-3 py-2">Size</th>
+                    <th className="text-right font-medium px-3 py-2">Planned</th>
+                    <th className="text-right font-medium px-3 py-2 w-32">First quality</th>
+                    <th className="text-right font-medium px-3 py-2 w-28">Rejected</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {rows.length === 0 ? (
+                    <tr><td colSpan={6} className="px-3 py-4 text-center text-xs text-muted-foreground">No SKU matches.</td></tr>
+                  ) : rows.map((v) => {
+                    const p = planned.get(`${v.colour_id ?? ""}|${v.size_id ?? ""}`);
+                    return (
+                      <tr key={v.id || "product"} className="border-t border-border">
+                        <td className="px-3 py-1.5 font-medium">{v.sku}</td>
+                        <td className="px-3 py-1.5 text-muted-foreground">{v.colour_name ?? "—"}</td>
+                        <td className="px-3 py-1.5 text-muted-foreground">{v.size_name ?? "—"}</td>
+                        <td className="px-3 py-1.5 text-right text-muted-foreground">{p ?? "—"}</td>
+                        <td className="px-3 py-1.5">
+                          <input type="number" min={0} inputMode="numeric" aria-label={`First quality ${v.sku}`}
+                            className={`${inputCls} text-right`} value={qty[v.id]?.good ?? ""}
+                            onChange={(e) => setRow(v.id, "good", e.target.value)} />
+                        </td>
+                        <td className="px-3 py-1.5">
+                          <input type="number" min={0} inputMode="numeric" aria-label={`Rejected ${v.sku}`}
+                            className={`${inputCls} text-right`} value={qty[v.id]?.rejected ?? ""}
+                            onChange={(e) => setRow(v.id, "rejected", e.target.value)} />
+                        </td>
+                      </tr>
+                    );
+                  })}
+                </tbody>
+                <tfoot className="bg-muted/30 font-semibold">
+                  <tr className="border-t border-border">
+                    <td className="px-3 py-2" colSpan={4}>Total · {entered.length} SKU{entered.length === 1 ? "" : "s"}</td>
+                    <td className="px-3 py-2 text-right">{totalGood}</td>
+                    <td className="px-3 py-2 text-right">{totalRejected}</td>
+                  </tr>
+                </tfoot>
+              </table>
+            </div>
           </div>
-          <div>
-            <label className="block text-xs font-medium text-muted-foreground mb-1">Rejected Qty</label>
-            <input type="number" className={inputCls} value={rejectedQty} onChange={(e) => setRejectedQty(e.target.value)} />
-          </div>
-        </div>
+        )}
+
         <div>
-          <label className="block text-xs font-medium text-muted-foreground mb-1">Unit Cost (₹)</label>
-          <input type="number" step="0.01" className={inputCls} value={unitCost} onChange={(e) => setUnitCost(e.target.value)} />
-          {suggestedUnitCost != null && (
-            <p className="text-[11px] text-muted-foreground mt-1">
-              Pre-filled from the Lot&apos;s computed cost per piece — this is the value the stock will carry into inventory, so Sales profit/COGS reporting stays accurate. Adjust only if this batch's actual cost differs.
-            </p>
-          )}
+          <label className="block text-xs font-medium text-muted-foreground mb-1">Unit Cost (₹) — optional</label>
+          <input type="number" min={0} step="0.01" className={`${inputCls} max-w-[200px]`} value={unitCost}
+            placeholder="Lot cost per piece" onChange={(e) => setUnitCost(e.target.value)} />
+          <p className="text-[11px] text-muted-foreground mt-1">
+            Leave blank: every SKU is valued at the lot&apos;s actual cost ÷ all first-quality pieces recorded for the lot
+            {totalGood > 0 && lotTotal > 0 && piecesAfter > 0 && <> (now {INR(lotTotal)} ÷ {piecesAfter} = {INR(lotTotal / piecesAfter)} a piece)</>}.
+            Earlier outputs still in stock are re-valued the same way. Only first-quality pieces go into sellable stock.
+          </p>
         </div>
-        <p className="text-[11px] text-muted-foreground">
-          Only First Quality Qty is received into sellable inventory. Rejected Qty is recorded for visibility only.
-        </p>
+        {error && <p className="text-sm text-red-600" role="alert">{error}</p>}
       </div>
       <div className="flex justify-end gap-3 p-6 border-t">
         <button onClick={onClose} className="px-4 py-2 text-sm rounded-xl border border-input hover:bg-muted transition-colors">
           Cancel
         </button>
         <button
-          onClick={() => mut.mutate()}
-          disabled={mut.isPending || !productId || !warehouseId || !unitId || !quantity}
+          onClick={() => { setError(""); mut.mutate(); }}
+          disabled={mut.isPending || !productId || !warehouseId || !unitId || entered.length === 0 || badQty}
           className="px-4 py-2 text-sm rounded-xl text-white font-semibold transition-all hover:opacity-90 disabled:opacity-50"
           style={{ background: INDIGO }}
         >
-          {mut.isPending ? "Saving…" : "Record"}
+          {mut.isPending ? "Saving…" : `Record ${totalGood} pcs`}
         </button>
       </div>
     </ModalShell>
@@ -4115,6 +4232,7 @@ export default function LotDetailPage() {
             {(outputsQuery.data ?? []).map((o) => (
               <div key={o.id} className="flex items-center justify-between px-4 py-2.5 rounded-xl border border-border text-sm flex-wrap gap-1">
                 <span className="font-medium">{o.output_number}</span>
+                <span className="font-medium" title={o.product_name ?? undefined}>{o.sku ?? o.product_name ?? "—"}</span>
                 <span className="text-muted-foreground">{o.output_date}</span>
                 <span>{Number(o.quantity)} @ {INR(Number(o.unit_cost))}</span>
                 {o.rejected_qty != null && Number(o.rejected_qty) > 0 && (
@@ -4166,8 +4284,8 @@ export default function LotDetailPage() {
       {showStartFabric && <StartFabricProcessingModal lotId={lot.id} onClose={() => setShowStartFabric(false)} />}
       {showRecordOutput && (
         <RecordOutputModal
-          lotId={lot.id}
-          suggestedUnitCost={lot.cost_summary.cost_per_first_quality_piece}
+          lot={lot}
+          sizeById={sizeById}
           onClose={() => setShowRecordOutput(false)}
         />
       )}

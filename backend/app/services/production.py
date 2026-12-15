@@ -8,7 +8,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
 from app.domain.business_rules import BusinessRulesError, business_rules
-from app.models.inventory import InventoryLot
+from app.models.inventory import InventoryLot, InventoryTransaction
 from app.models.master import Product, ProductVariant, Unit
 from app.models.production import (
     FabricProcessingEntry, InternalWorker, LotAdditionalCost, LotFabric, LotMaterial, LotPackingMaterial, LotPartColour, LotPartSize,
@@ -29,7 +29,7 @@ from app.schemas.production import (
     LotPackingActualUpdate, LotTrimActualUpdate,
     MaterialIssueCreate, MISItemCreate, MISItemReturnUpdate, MistakeLogCreate,
     ProductionLotCreate, ProductionLotUpdate,
-    ProductionOutputCreate, SizeChartCreate, StyleSizeIn,
+    ProductionOutputBatchCreate, ProductionOutputCreate, ProductionOutputLine, SizeChartCreate, StyleSizeIn,
     StageChallanBillUpdate, StageChallanCreate, StageChallanReceive,
     StageCreate, StageEntryCreate, StageSizeUpdate, StageUpdate, StyleCreate, StyleProcessIn,
     TargetPriceCheckOut, TargetPriceSuggestion, normalize_cost_basis,
@@ -3336,93 +3336,163 @@ class ProductionService:
     async def create_output(
         self, body: ProductionOutputCreate, company_id: UUID, user_id: UUID,
     ) -> ProductionOutput:
-        now = datetime.now(timezone.utc)
-        output_number = await _next_seq(self.db, "OUT", company_id, ProductionOutput)
-        total_cost = (body.quantity * body.unit_cost).quantize(Decimal("0.01"))
-
-        # Output row created first (flushed for its id) so the inventory
-        # receipt can carry reference_id=output.id — previously this was left
-        # None, meaning a finished-goods stock-in could never be traced back
-        # to the production lot/output that created it (Phase 11 —
-        # order-to-production traceability / dispatch reconciliation both
-        # need this link).
-        output = ProductionOutput(
-            company_id=company_id, output_number=output_number,
-            production_lot_id=body.production_lot_id, warehouse_id=body.warehouse_id,
-            output_date=body.output_date, product_id=body.product_id, variant_id=body.variant_id,
-            quantity=body.quantity, rejected_qty=body.rejected_qty, unit_id=body.unit_id,
-            unit_cost=body.unit_cost, total_cost=total_cost,
-            created_by=user_id, created_at=now,
-        )
-        self.db.add(output)
-        await self.db.flush()
-
-        inv_txn = await self.inv.receive(
-            ReceiveParams(
-                company_id=company_id,
-                product_id=body.product_id,
-                variant_id=body.variant_id,
-                warehouse_id=body.warehouse_id,
-                quantity=body.quantity,
-                unit_id=body.unit_id,
-                unit_cost=body.unit_cost,
-                material_type="finished_good",
-                transaction_date=body.output_date,
-                reference_type="production_output",
-                reference_id=output.id,
-                notes=f"OUT {output_number}",
+        outputs = await self.create_outputs(
+            ProductionOutputBatchCreate(
+                production_lot_id=body.production_lot_id, warehouse_id=body.warehouse_id,
+                output_date=body.output_date, product_id=body.product_id, unit_id=body.unit_id,
+                unit_cost=body.unit_cost or None,
+                lines=[ProductionOutputLine(variant_id=body.variant_id, quantity=body.quantity, rejected_qty=body.rejected_qty)],
             ),
-            user_id=user_id,
+            company_id, user_id, require_variant=False,
         )
-        output.inv_transaction_id = inv_txn.id
+        return outputs[0]
+
+    async def create_outputs(
+        self, body: ProductionOutputBatchCreate, company_id: UUID, user_id: UUID,
+        require_variant: bool = True,
+    ) -> list[ProductionOutput]:
+        """Receive a lot's finished pieces, one output (and one stock batch)
+        per SKU line. Lines with no cost typed in are costed at the lot's
+        cost per first-quality piece, counting every output of the lot
+        including these, so the first SKUs recorded don't carry the whole
+        lot's cost; earlier outputs whose stock is untouched follow the new
+        cost per piece."""
+        now = datetime.now(timezone.utc)
+        lot = (await self.db.execute(
+            select(ProductionLot).where(ProductionLot.id == body.production_lot_id, ProductionLot.company_id == company_id)
+        )).scalar_one_or_none()
+        if lot is None:
+            raise BusinessRulesError("lot_not_found", "Production lot not found")
+        product = (await self.db.execute(
+            select(Product).where(Product.id == body.product_id, Product.company_id == company_id)
+        )).scalar_one_or_none()
+        if product is None:
+            raise BusinessRulesError("product_not_found", "Product not found")
+
+        variants = {
+            v.id: v for v in (await self.db.execute(
+                select(ProductVariant).where(ProductVariant.product_id == product.id)
+            )).scalars().all()
+        }
+        lines = [l for l in body.lines if l.quantity > 0 or (l.rejected_qty or 0) > 0]
+        if not lines:
+            raise BusinessRulesError("no_output", "Enter the pieces received for at least one SKU.")
+        seen: set[UUID | None] = set()
+        for line in lines:
+            if line.variant_id is not None and line.variant_id not in variants:
+                raise BusinessRulesError("variant_mismatch", f"That SKU doesn't belong to {product.name}.")
+            if line.variant_id is None and require_variant and variants:
+                raise BusinessRulesError("variant_required", f"Pick the SKU (size / colour) of {product.name} for every line.")
+            if line.variant_id in seen:
+                sku = variants[line.variant_id].sku if line.variant_id else product.code
+                raise BusinessRulesError("duplicate_sku", f"{sku or product.name} is entered twice.")
+            seen.add(line.variant_id)
+
+        manual = body.unit_cost is not None and body.unit_cost > 0
+        unit_cost = body.unit_cost if manual else Decimal("0")
+        created: list[ProductionOutput] = []
+        for line in lines:
+            # Output row first (flushed for its id) so the stock receipt can
+            # point back to it (reference_id = output.id).
+            output_number = await _next_seq(self.db, "OUT", company_id, ProductionOutput)
+            output = ProductionOutput(
+                company_id=company_id, output_number=output_number,
+                production_lot_id=lot.id, warehouse_id=body.warehouse_id,
+                output_date=body.output_date, product_id=product.id, variant_id=line.variant_id,
+                quantity=line.quantity, rejected_qty=line.rejected_qty, unit_id=body.unit_id,
+                unit_cost=unit_cost, total_cost=(line.quantity * unit_cost).quantize(Decimal("0.01")),
+                cost_is_manual=manual, created_by=user_id, created_at=now,
+            )
+            self.db.add(output)
+            await self.db.flush()
+            # Rejected-only lines are recorded but put nothing into stock.
+            if line.quantity > 0:
+                inv_txn = await self.inv.receive(
+                    ReceiveParams(
+                        company_id=company_id, product_id=product.id, variant_id=line.variant_id,
+                        warehouse_id=body.warehouse_id, quantity=line.quantity, unit_id=body.unit_id,
+                        unit_cost=unit_cost, material_type="finished_good",
+                        transaction_date=body.output_date, reference_type="production_output",
+                        reference_id=output.id, notes=f"OUT {output_number}",
+                    ),
+                    user_id=user_id,
+                )
+                output.inv_transaction_id = inv_txn.id
+            lot.actual_qty += int(line.quantity)
+            created.append(output)
+        lot.updated_at = now
         await self.db.flush()
 
-        # Update lot actual_qty
-        lot_res = await self.db.execute(
-            select(ProductionLot).where(ProductionLot.id == body.production_lot_id)
-        )
-        lot = lot_res.scalar_one_or_none()
-        if lot:
-            lot.actual_qty += int(body.quantity)
-            lot.updated_at = now
+        await self._cost_lot_outputs(lot.id, company_id, fallback_product_id=product.id)
 
-        await self.db.flush()
-
-        # Sync the produced Product's cost_price to actual production cost
-        # per saleable piece — recorded output changes both first_quality_qty
-        # and, at the margin, the cost this output contributed, so the actual
-        # cost/piece is worth re-syncing to Inventory on every output.
-        per_piece: Decimal | None = None
-        if lot:
-            full_lot = await self.get_lot(lot.id, company_id)
-            if full_lot:
-                cost_summary = compute_lot_cost_summary(full_lot)
-                per_piece = cost_summary.cost_per_first_quality_piece
-                if per_piece is not None:
-                    await self._sync_product_pricing(full_lot, cost_price=per_piece)
-                    await self.db.flush()
-
-        # Output entered without a cost goes into stock at the lot's actual
-        # cost per piece (else the product's cost price), so finished goods
-        # carry a stock value instead of ₹0.
-        if not body.unit_cost:
-            if per_piece is None:
-                per_piece = (await self.db.execute(
-                    select(Product.cost_price).where(Product.id == body.product_id)
-                )).scalar_one_or_none()
-            if per_piece:
-                unit_cost = Decimal(per_piece).quantize(Decimal("0.01"))
-                output.unit_cost = unit_cost
-                output.total_cost = (body.quantity * unit_cost).quantize(Decimal("0.01"))
-                inv_txn.unit_cost = unit_cost
-                inv_txn.total_cost = body.quantity * unit_cost
-                await self.db.flush()
-
+        ids = [o.id for o in created]
         result = await self.db.execute(
-            select(ProductionOutput).where(ProductionOutput.id == output.id)
+            select(ProductionOutput).where(ProductionOutput.id.in_(ids))
             .options(selectinload(ProductionOutput.production_lot))
+            .execution_options(populate_existing=True)
         )
-        return result.scalar_one()
+        by_id = {o.id: o for o in result.scalars().all()}
+        return [by_id[i] for i in ids]
+
+    async def _cost_lot_outputs(self, lot_id: UUID, company_id: UUID, fallback_product_id: UUID | None = None) -> None:
+        """Cost every automatically-costed output of the lot at the lot's
+        current cost per first-quality piece, and push that onto the product's
+        cost price. An output whose stock has already moved (sold, issued,
+        transferred) keeps the cost it went out at; one with a typed-in cost
+        keeps that."""
+        await self.db.flush()
+        lot_obj = await self.db.get(ProductionLot, lot_id)
+        if lot_obj is not None:
+            self.db.expire(lot_obj)   # reload outputs and costs fresh
+        full_lot = await self.get_lot(lot_id, company_id)
+        if full_lot is None:
+            return
+        per_piece = compute_lot_cost_summary(full_lot).cost_per_first_quality_piece
+        if per_piece is not None:
+            await self._sync_product_pricing(full_lot, cost_price=per_piece)
+        elif fallback_product_id is not None:
+            # Nothing costed on the lot yet: use the product's cost price, so
+            # finished goods still carry a stock value instead of ₹0.
+            per_piece = (await self.db.execute(
+                select(Product.cost_price).where(Product.id == fallback_product_id)
+            )).scalar_one_or_none()
+        if not per_piece:
+            await self.db.flush()
+            return
+        unit_cost = Decimal(per_piece).quantize(Decimal("0.01"))
+
+        auto = [o for o in full_lot.outputs if not o.cost_is_manual and o.unit_cost != unit_cost]
+        txn_ids = [o.inv_transaction_id for o in auto if o.inv_transaction_id]
+        txns = {
+            t.id: t for t in (await self.db.execute(
+                select(InventoryTransaction).where(InventoryTransaction.id.in_(txn_ids))
+            )).scalars().all()
+        } if txn_ids else {}
+        batch_ids = [t.lot_id for t in txns.values() if t.lot_id]
+        # A batch is untouched while its own receipt is the only row on it.
+        moved = set((await self.db.execute(
+            select(InventoryTransaction.lot_id)
+            .where(InventoryTransaction.lot_id.in_(batch_ids), InventoryTransaction.id.notin_(txn_ids))
+            .distinct()
+        )).scalars().all()) if batch_ids else set()
+        batches = {
+            b.id: b for b in (await self.db.execute(
+                select(InventoryLot).where(InventoryLot.id.in_(batch_ids))
+            )).scalars().all()
+        } if batch_ids else {}
+
+        for o in auto:
+            txn = txns.get(o.inv_transaction_id) if o.inv_transaction_id else None
+            if txn is not None and txn.lot_id in moved:
+                continue
+            o.unit_cost = unit_cost
+            o.total_cost = (o.quantity * unit_cost).quantize(Decimal("0.01"))
+            if txn is not None:
+                txn.unit_cost = unit_cost
+                txn.total_cost = txn.quantity * unit_cost
+                if txn.lot_id in batches:
+                    batches[txn.lot_id].unit_cost = unit_cost
+        await self.db.flush()
 
     # ── Mistake Log (16-item request #15) ──────────────────────────────────
 

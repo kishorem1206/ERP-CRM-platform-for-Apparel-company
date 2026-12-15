@@ -222,9 +222,9 @@ The counts are taken from each page's own files (buttons, pickers, inputs or tex
 |---|---|
 | Pages discovered | 151 |
 | Pages to test | 147 |
-| Pages tested | 4 |
-| Test cases run | 90 |
-| Passed / Failed / Blocked | 64 / 26 / 0 |
+| Pages tested | 7 |
+| Test cases run | 176 |
+| Passed / Failed / Blocked | 120 / 56 / 0 |
 
 **0. Access & platform**
 
@@ -287,9 +287,9 @@ The counts are taken from each page's own files (buttons, pickers, inputs or tex
 | 35 | `/inventory/lots/[id]` | 2 | 1 | 0 | 0 | 2 | 0 | Pending | Pending | Pending | Pending |
 | 36 | `/inventory/balance` | 3 | 4 | 1 | 0 | 1 | 0 | Failed | Failed | Passed | Fixed, retest passed (was 1 High, 1 Medium, 1 Low) |
 | 37 | `/inventory/transactions` | 6+ (tabs), pager | 2 | 1 | 2 | 1 | 0 | Passed | Passed | Passed | Fixed, retest passed (was 3 Medium, 4 Low) |
-| 38 | `/inventory/stock-movement` | 3 | 6 | 3 | 1 | 0 | 0 | Pending | Pending | Pending | Pending |
-| 39 | `/inventory/fabric-stock` | 4 | 1 | 4 | 0 | 3 | 0 | Pending | Pending | Pending | Pending |
-| 40 | `/inventory/dyeing` | 6 | 5 | 4 | 1 | 1 | 0 | Pending | Pending | Pending | Pending |
+| 38 | `/inventory/stock-movement` | 4 tabs + 3 + submit | 7 | 3 | 1 | 0 | 0 | Failed | Failed | Failed | Failed (1 High, 4 Medium, 5 Low); fixes deferred by you, 14 Dec |
+| 39 | `/inventory/fabric-stock` | 5 tabs + 1 | 1 | 4 | 0 | 3 | 1 | Failed | Failed | Failed | Failed (1 High, 1 Medium, 5 Low); fixes deferred by you, 14 Dec |
+| 40 | `/inventory/dyeing` | 6 | 5 | 4 | 1 | 1 | 1 | Failed | Failed | Failed | Failed (1 High, 3 Medium, 3 Low) |
 | 41 | `/inventory/fabric-reports` | 3 | 0 | 0 | 0 | 1 | 0 | Pending | Pending | Pending | Pending |
 
 **5. Production**
@@ -676,6 +676,179 @@ Company B received 10 kg of its own QA-FAB-001 at ₹99.
 - `/reports/inventory/stock-movement` reads the same API, so D-023 may affect that report too. It will be checked on its own page.
 - Manual stock-in, stock-out and the dyeing page require `inventory.create`, which is not in the seed permission list (`backend/app/db/seed.py:31` lists `inventory.receive` / `inventory.issue`). It exists in the database, so it works today. Logged here as an observation to check on the Stock Movement page.
 
+### 11.5 `/inventory/stock-movement` (tested 14 Dec 2026)
+
+**Elements:**
+- **Movement tabs:** Stock In, Stock Out, Transfer, Adjustment (with Add / Reduce / Replace); `?type=` opens a tab directly.
+- **Dropdowns:** Product, Warehouse (or From / To Warehouse), Unit, Material Type.
+- **Inputs:** Quantity, Unit Cost (Stock In and Transfer), Date, Notes / Reason.
+- **Current balance** line with the balance after this movement.
+
+**Test data (Company A):** movements of QA-TRM-001 in Trim Store and Main Warehouse through the form ("QA p5 count" etc.). The API edge cases wrote 6 bad rows (negative, future-dated, wrong unit, inactive product, wrong kind); those rows and their 5 batches were deleted afterwards, local QA data only.
+
+**Results:** 33 cases (28 page + 5 dropdown); 19 passed, 14 failed.
+
+| ID | Area | Case | Result |
+|---|---|---|---|
+| S01–S02 | UI | 4 tabs; `?type=adjust` opens Adjustment | Pass |
+| DD1 | Dropdown | Product: company products only, with SKU; search by SKU | Pass |
+| DD2 | Dropdown | Switched-off products not offered for a new movement | **Fail** (D-036) |
+| DD3 | Dropdown | Warehouse: the company's 7 warehouses | Pass |
+| DD4 | Dropdown | Unit: all 9 units | Pass |
+| DD5 | Dropdown | Material type covers every product kind | **Fail** (D-033: no Yarn) |
+| S03 | Form | Choosing a product fills its unit (QA-FAB-001 → kg) | Pass |
+| S04 | Form | Choosing a fabric sets material type to Fabric | **Fail** (D-033) |
+| S05 | Form | A product with colour / size / dia SKUs lets you pick the SKU | **Fail** (D-032) |
+| S06 | Data | Stock In 5 pcs saves; success message | Pass |
+| S07 | Form | Current balance refreshes after saving | **Fail** (D-035) |
+| S08–S09 | Data | Stock Out above balance: "Only 5 available", nothing saved; valid Stock Out saves | Pass |
+| S10 | Data | Transfer to the same warehouse refused with a clear message | Pass |
+| S11 | Form | To Warehouse doesn't offer the From warehouse | **Fail** (D-038) |
+| S12 | Data | Transfer moves stock between warehouses | Pass |
+| S13 | Form | Transfer has no Unit Cost box (the server ignores it) | **Fail** (D-038) |
+| S14–S16 | Data | Replace with the same count says "No change"; Replace sets the count; a reason is required | Pass |
+| S17 | API | Negative Stock In quantity refused | **Fail** (D-030) |
+| S18 | API | Zero quantity refused | **Fail** (D-031: server error) |
+| S19 | API | Negative "Reduce" refused | **Fail** (D-030) |
+| S20 | API | Future-dated movement refused | **Fail** (D-037) |
+| S21 | API | A unit other than the product's unit refused | **Fail** (D-034) |
+| S22 | API | Receiving into a switched-off product refused | **Fail** (D-036) |
+| S23 | API | Material type follows the product's kind | **Fail** (D-033) |
+| S24 | Isolation | Another company's product / warehouse → 404 | Pass |
+| S25 | Errors | Server failure shows an error and keeps the entry | Pass |
+| S26 | Phone | 390 px: no sideways overflow | Pass |
+| S27–S28 | Permissions | Viewer can't post (403) and isn't shown the form | Pass |
+
+**Defects:**
+
+| ID | Severity | Element | Expected | Actual | Root cause | Evidence | Recommended fix |
+|---|---|---|---|---|---|---|---|
+| D-030 | **High** (stock integrity) | Quantity (API) | Quantities must be above 0 | The API saved a "stock in" of **−5** (lowering stock with no balance check, as a receipt) and a "Reduce" of −3 that **added** 3. The page's box has `min`, but that is only a browser hint. | `quantity: Decimal` with no lower limit in `StockInRequest`, `StockOutRequest`, `TransferRequest`, `AdjustRequest` (`backend/app/schemas/inventory.py:71-118`); the services don't check either | S17, S19 | `Field(gt=0)` on every movement quantity (Replace may be 0) and a service-level check |
+| D-031 | Medium | Stock Out (API) | Zero quantity refused with a message | Server error 500 | FIFO issue of 0 returns no rows; `issue()` then reads `txs[0]` (`backend/app/services/inventory.py:178`) | S18 | Fixed by the D-030 check |
+| D-032 | Medium | Product / SKU | A product with colour, size or dia SKUs is moved by SKU | No SKU picker. QA-FAB-001's stock can only be moved as the bare product, so it lands with no SKU; the balance line adds up every SKU together | The form never sends `variant_id`, though the API accepts it (`page.tsx` product picker, `handleSubmit`) | S05 | Use the SKU picker the PO and GRN forms use (product or one of its SKUs) |
+| D-033 | Medium | Material Type | Follows the product's kind | Defaults to "Raw Material" whatever the product (a fabric stays "Raw Material"); no "Yarn"; the API stores any value (a trim saved as "finished_good") | Fixed list and default in the page (`page.tsx:63-69,101`); the API stores `body.material_type` as sent | S04, S23, DD5 | Take the kind from the product on the server; drop the dropdown (or show it read-only) |
+| D-034 | Medium | Unit | Movements in the product's own unit | 1 **pcs** of a fabric kept in **kg** was accepted; quantities in mixed units add up as if the same | Unit is a free choice and the server doesn't check it against the product | S21 | Server: refuse a unit other than the product's (no conversions exist); page: show the unit read-only |
+| D-035 | Low | Current balance | Shows the new balance after saving | After receiving 5, still "Current balance: 0.0000", inviting a second entry | The balance query isn't refreshed after a save (`page.tsx` `current-balance-for-movement`) | S07, `02-after-stock-in.png` | Refresh it (and the Stock Balance / Transaction Log lists) after every save |
+| D-036 | Low | Product | Only active products for new movements | Switched-off products are offered (marked "inactive") and the API takes stock into them | This page reuses the filter list, which now includes inactive products for reports (D-022 fix); the server doesn't check `is_active` | DD2, S22 | Active-only list here; server refuses receiving into a switched-off product (issuing old stock out stays allowed) |
+| D-037 | Low | Date | No future dates | A movement dated 1 Jan 2030 was saved | No date check | S20 | Refuse dates after today (decision for you: allow a few days ahead?) |
+| D-038 | Low | Transfer | Can't pick the same warehouse twice; no fields that do nothing | To Warehouse offers the From warehouse (refused only after Submit); a Unit Cost box is shown but the server keeps each batch's own cost | Same option list for both; Unit Cost shown for Transfer (`page.tsx:322`) | S11, S13 | Leave the From warehouse out of To; hide Unit Cost on Transfer |
+| D-039 | Low | Permissions | Permission names match what is checked | Stock In / Out / Transfer / Adjust all need `inventory.create`. The Roles screen also offers `inventory.receive`, `inventory.issue`, `inventory.transfer`, `inventory.adjust`, which nothing checks, and `inventory.create` is missing from the seed list | `backend/app/api/v1/endpoints/inventory.py:48,74,101,134`; `backend/app/db/seed.py:31` | Code review | Check the specific permission per movement type and grant them to roles that have `inventory.create` (migration), or remove the unused ones |
+
+**Notes:**
+- Balances show 4 decimals with no unit ("0.0000"); cosmetic, not logged.
+- Stock Out above balance gives "Only 5 available": correct and clear.
+
+### 11.6 `/inventory/fabric-stock` (tested 14 Dec 2026)
+
+**Elements:**
+- **Material tabs:** Fabric, Yarn, Trims. **View tabs:** By SKU, By batch.
+- **Search box**, **Warehouse dropdown**; in By batch also Colour, GSM and Count boxes.
+- **Cards:** In stock, Reserved for lots, FIFO value, SKUs / Batches.
+- **Tables:** by SKU (click opens its batches) and by batch (click opens the batch detail).
+- **Batch detail window:** cost, quality, where it came from, where it went, every movement.
+- **"Transfer / Adjust"** link to Stock Movement.
+
+**Test data:** read-only page; Company A's existing stock: QA-FAB-001 (50 kg older stock at ₹120.50, less 10 issued; 20 kg of the 34dia SKU on GRN00001 at ₹118), QA-TRM-001, packing items. Company B's own fabric for isolation.
+
+**Results:** 27 cases (23 page + 4 dropdown); 18 passed, 9 failed.
+
+| ID | Area | Case | Result |
+|---|---|---|---|
+| F01–F02 | Data | Fabric · By SKU: one row per SKU (2); cards add up the rows (60 kg, ₹7,180) | Pass |
+| F03 | Data | Yarn (0) and Trims (1) tabs match the server | Pass |
+| F04 | Coverage | Packing materials, also kept in batches, have a tab | **Fail** (D-043) |
+| F05–F06 | Search | By SKU; "%" taken literally (By SKU searches in the browser) | Pass |
+| F07 | Navigation | Clicking a SKU opens that SKU's batches only | **Fail** (D-042) |
+| F08–F09 | Data | By batch lists both batches in FIFO order; the bought batch shows Bought, QA Vendor One, 160 GSM · 34" dia, 14 Dec 2026, 20 kg at ₹118 | Pass |
+| F10 | Search | By batch number (FAB00002) | Pass |
+| F11 | Search | "_" in the batch search taken literally | **Fail** (D-044) |
+| DD1 | Dropdown | Warehouse: "All warehouses" plus the company's 7 | Pass |
+| DD2–DD3 | Dropdown | Fabric Store filters; "All warehouses" restores | Pass |
+| DD4 | Dropdown | No-match message | Pass |
+| F12 | Filter | GSM 99999 → nothing | Pass |
+| F13 | Errors | Letters typed in GSM: the server refuses (422) and the page says "No fabric in stock" | **Fail** (D-041) |
+| F14 | Detail | Batch window: GRN00001, PO00001, supplier, every movement | Pass |
+| F15 | Detail | The GRN in the batch window links to it | **Fail** (D-045) |
+| F16 | Isolation | B's batches not listed for A; A opening B's batch → 404 | Pass |
+| F17 | Errors | A failed load is reported | **Fail** (D-041) |
+| F18 | Phone | 390 px: no sideways overflow | Pass |
+| F19–F20 | Permissions | Viewer (no `inventory.value`): costs withheld; no ₹ on screen | **Fail** (D-040) |
+| F21 | Permissions | Viewer: no "Transfer / Adjust" link | **Fail** (D-046) |
+
+**Defects:**
+
+| ID | Severity | Element | Expected | Actual | Root cause | Evidence | Recommended fix |
+|---|---|---|---|---|---|---|---|
+| D-040 | **High** (cost data) | Values everywhere on the page | Users without `inventory.value` don't see costs, as on Stock Balance and the Transaction Log | qa-a-viewer sees FIFO value ₹7,180, ₹4,820, avg ₹120.50, batch cost ₹118 and the batch window's costs; the API sends them too | `/inventory/stock-by-sku`, `/inventory/batches` and `/inventory/batches/{id}` never check `inventory.value` (`backend/app/api/v1/endpoints/fabric.py:769-900`); the page always shows them | `viewer.png` | Blank the cost fields on the server without `inventory.value`; hide the FIFO value card and cost columns |
+| D-041 | Medium | Table / batch window | A failed load says so | "No fabric in stock." when the load fails, and when the GSM box holds letters (server 422) | The page checks only "loading" and "no rows" (`frontend/src/app/(app)/inventory/fabric-stock/page.tsx:137`); the batch window has no error state either | `03-error.png`, F13 | Show the error with Try again; GSM box accepts numbers only |
+| D-042 | Low | SKU row | Opens that SKU's batches | Clicking the 34dia SKU also lists the product's other batch (QA-FAB-001 older stock) | The click passes only `product_id` (`page.tsx:148`); `/inventory/batches` has no SKU filter | `02-sku-batches.png` | Pass the SKU (`variant_id`) and filter by it |
+| D-043 | Low | Material tabs | Every batch-tracked kind can be seen by batch | No Packing tab, though packing is kept in batches (1 packing SKU in stock in Company A); its batches can't be seen anywhere | Tabs fixed to fabric, yarn, trim (`page.tsx:98`) | F04 | Add a Packing tab (and rename the page "Material Stock"?) |
+| D-044 | Low | Batch search, Colour, Count | Typed text taken literally | "_" matches every batch (same as D-006) | Raw `ILIKE '%…%'` with the user's text (`fabric.py` `list_batches`) | F11 | Use the shared `like_contains` helper |
+| D-045 | Low | Batch window | References link to their documents | GRN, material issue, fabric production numbers are plain text; GRN and PO in "Where it came from" aren't links | Not built | F15 | Link them (the Transaction Log's reference links can be reused) |
+| D-046 | Low | "Transfer / Adjust" | Shown only to users who can move stock | Shown to the viewer, leading to a page they can't use | Not wrapped in a permission check (`page.tsx:91`) | `viewer.png` | Show it only with `inventory.create` |
+
+**Notes:**
+- The SKU view's search and FIFO value cards are correct for Company A's data.
+- Batch search sends a request on every key press; cosmetic, not logged.
+
+### 11.7 `/inventory/dyeing` (tested 14 Dec 2026)
+
+**Elements:**
+- **List:** No. / Date / Dyer, Grey fabric sent, Received in colours, Gain / loss, Cost.
+- **Record Dyeing** window: Fabric, From warehouse, Grey fabric to dye (general stock or a SKU, with kg), Kg sent, Received back (Colour + kg rows, add new colour), Dyer, Date, Dyeing rate / kg, Notes.
+
+**Test data (Company A):**
+- **DY00001:** 5 kg of QA-FAB-001 general stock dyed into 3 kg of a new colour, "QA Dye 27581", and 1.9 kg Black, at ₹50/kg.
+- **DY00002:** 2 kg of the 34dia SKU dyed into 2 kg Black, by API.
+- **Two bad records, removed by SQL afterwards (local QA data only):** DY00003, dated 2030, and DY00004, 0.5 kg in and 500 kg out. The app has no way to undo either (D-048).
+
+**Results:** 26 cases (18 page + 8 dropdown); 19 passed, 7 failed.
+
+| ID | Area | Case | Result |
+|---|---|---|---|
+| Y01 | UI | Empty list says "No dyeing recorded yet" | Pass |
+| DD1 | Dropdown | Fabric: only fabrics, with SKU; search by SKU | Pass |
+| DD2 | Dropdown | Grey fabric disabled until fabric and warehouse are chosen | Pass |
+| DD3 | Dropdown | A warehouse without this fabric: "None of this fabric in that warehouse" | Pass |
+| DD4 | Dropdown | Grey fabric: General stock 40 kg and the 34dia SKU 20 kg | Pass |
+| DD5 | Dropdown | Colour: the company's 11 colours | Pass |
+| DD6 | Dropdown | Dyer offers dyers / job workers | **Fail** (D-052) |
+| DD7 | Dropdown | Add a new colour from the dropdown | Pass |
+| DD8 | Dropdown | A colour already on the form isn't offered again | Pass |
+| Y02 | Form | More kg than in stock is flagged ("Only 40 kg in stock") | Pass |
+| Y03 | Form | "Received 4.9 kg from 5 kg sent — loss of 0.1 kg"; charge ₹245 | Pass |
+| Y04 | Data | Saved and listed (DY00001) | Pass |
+| Y05 | Data | The 5 kg came out of general stock only; the 34dia SKU untouched | Pass |
+| Y06 | Data | Colour cost = (grey ₹602.50 + ₹245) ÷ 4.9 kg = ₹172.96 | Pass |
+| Y07 | Data | New SKUs: fabric + colour (QA-Fabric-30s-SJ-R2-Black) | Pass |
+| Y08 | UI | Date as "14 Dec 2026" | **Fail** (D-053: "14/12/2026") |
+| Y09 | Data | Dyeing the 34dia SKU gives "…-34dia-Black" | Pass |
+| Y10 | API | 0 kg sent refused | Pass |
+| Y11 | API | Future date refused | **Fail** (D-051) |
+| Y12 | API | 0.5 kg sent, 500 kg received refused or flagged | **Fail** (D-049) |
+| Y13 | Actions | A dyeing can be opened, corrected or cancelled | **Fail** (D-048) |
+| Y14 | Isolation | B can't use A's colour; can't list or open A's dyeing (404) | Pass |
+| Y15 | Errors | A failed load is reported | **Fail** (D-050) |
+| Y16 | Phone | 390 px: no sideways overflow | Pass |
+| Y17 | Permissions | Viewer: no Record Dyeing button | Pass |
+| Y18 | Permissions | Viewer: costs withheld | **Fail** (D-047) |
+
+**Defects:**
+
+| ID | Severity | Element | Expected | Actual | Root cause | Evidence | Recommended fix |
+|---|---|---|---|---|---|---|---|
+| D-047 | **High** (cost data) | Cost column | Users without `inventory.value` don't see costs | qa-a-viewer sees grey cost, dyeing charge and cost per kg (₹118, ₹59…); the API sends them | `GET /inventory/dyeings` never checks `inventory.value` (`backend/app/api/v1/endpoints/dyeing.py` `_out`); same gap as D-040 | `viewer.png` | Blank costs on the server without `inventory.value`; hide the Cost column |
+| D-048 | Medium | Recorded dyeing | A wrong dyeing can be opened and corrected or cancelled (stock and costs put back) | Rows have no actions; there is no edit or cancel endpoint. The two bad test records had to be removed by SQL | Not built (`dyeing.py` has list, sources, create, get only) | Y13 | Add a detail view and Cancel (reverse its stock rows) while the coloured stock is unused |
+| D-049 | Medium | Received back | An impossible weight gain is stopped or confirmed | 0.5 kg sent → 500 kg received was saved: 499.5 kg of fabric appeared at ₹0.12/kg | No check of received against sent (`backend/app/services/dyeing.py` `create`) | Y12 | Refuse (or ask to confirm) a gain over a set % — decision for you, e.g. 10% |
+| D-050 | Medium | List | A failed load says so | "No dyeing recorded yet." | Only `isLoading` and "no rows" are checked (`frontend/src/app/(app)/inventory/dyeing/page.tsx:57-63`) | Y15 | Error message with Try again |
+| D-051 | Low | Date | No future dates | Dated 1 Jan 2030 and saved | No date check | Y11 | Refuse dates after today (same decision as D-037) |
+| D-052 | Low | Dyer | Lists dyers / job workers | Every vendor, including suppliers ("QA Vendor One (supplier)") | Uses the all-vendor list (`page.tsx:117`) | DD6 | Show job workers first (or only), with an option to see all |
+| D-053 | Low | List | Dates as elsewhere; findable history | "14/12/2026"; only the latest 300 shown, with no search or filter | `toLocaleDateString` (`page.tsx:83`); `.limit(300)` (`dyeing.py`) | Y08 | Use `fmtDate`; add fabric / colour / date filters and paging |
+
+**Notes:**
+- The costing, the SKU naming and the stock movements are correct (Y05–Y07, Y09).
+- The new colour SKUs show up in Fabric Stock.
+
 ## 12. Fixes for pages 1–3 (approved 14 Dec 2026)
 
 All 22 defects from pages 1–3 are fixed. Each was retested in the browser (`qa-evidence/fix-verification/`, 18 of 18 checks; D-012 is checked by the tests below), and the backend suite passes (120 of 120, including 8 new tests in `backend/tests/test_qa_fixes.py`). Not yet committed or deployed.
@@ -747,3 +920,30 @@ Not a QA defect: added on request ("Give options to Edit/Delete GRN, PO as well 
 **Retest (14 Dec 2026):** 23 of 23 passed (`qa-evidence/harness/transactions-retest.mjs`): 17 page cases and 6 dropdown cases (product list and SKU search, filtering by product, no other company's products, warehouse combined with product, clearing, date range). Backend test `test_transaction_log_pages_searches_and_names_its_documents` checks paging, search, the GRN reference and link, the unit, the kinds list and company isolation.
 
 **Not changed:** `/reports/inventory/stock-movement` reads the same API without paging, so it also stops at 50 rows. It is left for its own page test.
+
+
+## 15. Change: record a lot's output by SKU, and cost it fairly (requested 15 Dec 2026)
+
+Not a QA defect: raised from LOT/26/0002 ("there will be many SKUs after production… here we can only enter 1 as a whole").
+
+**What was wrong**
+- Record Output took one product and at most one SKU per save, so a lot with many sizes and colours needed one save per SKU.
+- The lot's cost per piece is its actual cost ÷ first-quality pieces recorded *so far*. The first output saved carried the whole lot's cost (LOT/26/0002: ₹7,17,494 ÷ 100 pcs = ₹7,174.94 a piece). Outputs recorded later got a lower cost, but the earlier ones kept the high one.
+
+**What changed**
+- Record Output is now a table, one row per SKU: SKU, colour, size, planned, first quality, rejected, with a totals row.
+  - The product defaults to the lot's style product. The unit defaults to the product's unit, else pieces; the warehouse to the only warehouse, if there is one.
+  - Only the lot's colours and sizes are shown, in colour then size order; "Show all N SKUs" lists the rest. There is a search by SKU, size or colour.
+  - "Fill planned quantities" copies the lot's planned pieces per colour and size.
+  - Saving is blocked with no quantity or a negative one. The button shows the total ("Record 30 pcs").
+- One save makes one output (and one stock batch) per SKU with pieces: new `POST /production/outputs/batch` (`production.create`). The old single-output endpoint still works.
+- **Costing:** with the unit cost left blank, every SKU is valued at the lot's actual cost ÷ all first-quality pieces recorded, including the ones being saved. Each time more output is recorded, earlier outputs whose stock hasn't moved are re-valued to the new cost per piece (output, stock row and batch). Stock that has already been sold, issued or moved keeps the cost it went out at. A unit cost typed in is kept and never re-valued (new column `production_outputs.cost_is_manual`, migration 088; existing outputs count as automatic).
+- The lot page's output list now shows each output's SKU.
+
+**Checks**
+- Backend test `tests/test_lot_outputs.py`: refused cases (nothing entered, a SKU from another product, the same SKU twice, no SKU on a product that has SKUs); 2 SKUs at ₹10,000 ÷ 100; a moved batch keeps its cost; untouched batches follow; a typed cost is kept; product cost price follows.
+- Browser run `qa-evidence/harness/record-output.mjs` on local QA Co A (style with 3 colours × 3 sizes, lot planned for 2 colours, ₹12,000 cost): all 20 checks passed (15 page, 3 dropdown, no console errors, no server errors), the dropdown checks being (warehouse list and search, unit default, product list of finished goods only). Saving Black-S 10 (2 rejected) and White-M 20 made 2 outputs at ₹400; then 30 more pcs re-valued all three to ₹200, and the product cost price to ₹200.
+
+**For LOT/26/0002 on the live site:** its 100-pc output stays at ₹7,174.94 until the next output of that lot is recorded after this goes live. Then, if those pieces are still untouched in stock, they are re-valued with the rest. The lot's cost per piece also falls as more pieces are recorded.
+
+**Not changed (open):** costs added after an output is saved (later stage bills, additional costs) reach existing outputs only when the next output of the lot is recorded. Re-valuing on every cost change, or when the lot is closed, is a possible follow-up.

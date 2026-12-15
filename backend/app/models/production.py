@@ -1043,6 +1043,9 @@ class ProductionOutput(Base):
     unit_id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), ForeignKey("units.id"), nullable=False)
     unit_cost: Mapped[Decimal] = mapped_column(Numeric(15, 2), default=Decimal("0"))
     total_cost: Mapped[Decimal] = mapped_column(Numeric(15, 2), default=Decimal("0"))
+    # True when the unit cost was typed in; automatic costs follow the lot's
+    # cost per piece while the output's stock is still untouched.
+    cost_is_manual: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False, server_default="false")
     inv_transaction_id: Mapped[Optional[uuid.UUID]] = mapped_column(UUID(as_uuid=True), ForeignKey("inventory_transactions.id"))
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
     created_by: Mapped[Optional[uuid.UUID]] = mapped_column(UUID(as_uuid=True), ForeignKey("users.id"))

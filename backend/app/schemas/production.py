@@ -1197,6 +1197,7 @@ class ProductionLotOut(BaseModel):
     style_id: UUID | None
     style_name: str | None = None
     style_code: str | None = None
+    style_product_id: UUID | None = None
     customer_id: UUID | None
     sales_order_id: UUID | None
     order_ref: str | None
@@ -1314,6 +1315,24 @@ class ProductionOutputCreate(BaseModel):
     unit_cost: Decimal = Decimal("0")
 
 
+class ProductionOutputLine(BaseModel):
+    variant_id: UUID | None = None
+    quantity: Decimal = Field(default=Decimal("0"), ge=0)
+    rejected_qty: Decimal | None = Field(default=None, ge=0)
+
+
+class ProductionOutputBatchCreate(BaseModel):
+    """One receipt of a lot's finished pieces, one line per SKU. Leave
+    unit_cost out to cost every line at the lot's cost per piece."""
+    production_lot_id: UUID
+    warehouse_id: UUID
+    output_date: date
+    product_id: UUID
+    unit_id: UUID
+    unit_cost: Decimal | None = Field(default=None, ge=0)
+    lines: list[ProductionOutputLine] = Field(min_length=1, max_length=500)
+
+
 class ProductionOutputOut(BaseModel):
     id: UUID
     output_number: str
@@ -1333,6 +1352,7 @@ class ProductionOutputOut(BaseModel):
     unit_abbreviation: str | None = None
     unit_cost: Decimal
     total_cost: Decimal
+    cost_is_manual: bool = False
     inv_transaction_id: UUID | None
     model_config = {"from_attributes": True}
 

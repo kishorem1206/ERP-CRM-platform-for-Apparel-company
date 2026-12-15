@@ -28,7 +28,7 @@ from app.schemas.production import (
     MistakeLogCreate, MistakeLogOut,
     LotBomOut, LotPartColourOut, LotProductionSummaryOut,
     ProductionLotCreate, ProductionLotOut, ProductionLotUpdate,
-    ProductionOutputCreate, ProductionOutputOut,
+    ProductionOutputBatchCreate, ProductionOutputCreate, ProductionOutputOut,
     SizeChartCreate, SizeChartOut,
     StageChallanBillUpdate, StageChallanCreate, StageChallanOut, StageChallanReceive,
     StageCreate, StageEntryCreate, StageEntryOut, StageOperationOut, StageOut, StageSizeOut, StageSizeUpdate, StageUpdate,
@@ -158,6 +158,7 @@ async def _lot_out(lot: ProductionLot, svc: ProductionService) -> ProductionLotO
         style_id=lot.style_id,
         style_name=lot.style.name if lot.style else None,
         style_code=lot.style.code if lot.style else None,
+        style_product_id=lot.style.product_id if lot.style else None,
         customer_id=lot.customer_id, sales_order_id=lot.sales_order_id,
         order_ref=lot.order_ref, planned_qty=lot.planned_qty, actual_qty=lot.actual_qty,
         colour_id=lot.colour_id, planned_weight_kg=lot.planned_weight_kg,
@@ -247,7 +248,7 @@ async def _output_out(db: DBSession, o: ProductionOutput) -> ProductionOutputOut
         warehouse_id=o.warehouse_id, warehouse_name=warehouse_name, output_date=o.output_date,
         product_id=o.product_id, product_name=product_name,
         variant_id=o.variant_id, quantity=o.quantity, rejected_qty=o.rejected_qty,
-        unit_id=o.unit_id, unit_abbreviation=unit_abbreviation, unit_cost=o.unit_cost, total_cost=o.total_cost,
+        unit_id=o.unit_id, unit_abbreviation=unit_abbreviation, unit_cost=o.unit_cost, total_cost=o.total_cost, cost_is_manual=o.cost_is_manual,
         inv_transaction_id=o.inv_transaction_id,
     )
     await attach_skus(db, [out])
@@ -864,6 +865,16 @@ async def create_output(body: ProductionOutputCreate, db: DBSession, user: AuthU
     svc = ProductionService(db)
     output = await svc.create_output(body, user.company_id, user.user_id)
     return ApiResponse(success=True, data=await _output_out(db, output))
+
+
+@router.post("/outputs/batch", status_code=201)
+async def create_outputs(body: ProductionOutputBatchCreate, db: DBSession, user: AuthUser):
+    """Record a lot's finished pieces for many SKUs at once."""
+    user.require("production.create")
+    svc = ProductionService(db)
+    outputs = await svc.create_outputs(body, user.company_id, user.user_id)
+    return ApiResponse(success=True, data=[await _output_out(db, o) for o in outputs],
+                       message=f"{len(outputs)} SKU{'s' if len(outputs) != 1 else ''} received")
 
 
 @router.get("/outputs/{output_id}")
