@@ -3,7 +3,7 @@ from decimal import Decimal
 from typing import Literal
 from uuid import UUID
 
-from pydantic import BaseModel
+from pydantic import BaseModel, Field, model_validator
 
 
 class ReceiveParams(BaseModel):
@@ -68,14 +68,18 @@ class AdjustParams(BaseModel):
 
 # ── API-level request schemas ──────────────────────────────────────────────────
 
+# Manual stock movements. Quantities are always positive (the movement type
+# says which way stock goes); material_type is taken from the product, so
+# any value sent is ignored.
+
 class StockInRequest(BaseModel):
     product_id: UUID
     variant_id: UUID | None = None
     warehouse_id: UUID
-    quantity: Decimal
+    quantity: Decimal = Field(gt=0)
     unit_id: UUID
-    unit_cost: Decimal = Decimal("0")
-    material_type: str = "raw_material"
+    unit_cost: Decimal = Field(default=Decimal("0"), ge=0)
+    material_type: str | None = None
     transaction_date: date
     notes: str | None = None
 
@@ -84,10 +88,10 @@ class StockOutRequest(BaseModel):
     product_id: UUID
     variant_id: UUID | None = None
     warehouse_id: UUID
-    quantity: Decimal
+    quantity: Decimal = Field(gt=0)
     unit_id: UUID
-    unit_cost: Decimal = Decimal("0")
-    material_type: str = "raw_material"
+    unit_cost: Decimal = Field(default=Decimal("0"), ge=0)
+    material_type: str | None = None
     transaction_date: date
     notes: str | None = None
 
@@ -97,10 +101,10 @@ class TransferRequest(BaseModel):
     variant_id: UUID | None = None
     from_warehouse_id: UUID
     to_warehouse_id: UUID
-    quantity: Decimal
+    quantity: Decimal = Field(gt=0)
     unit_id: UUID
-    unit_cost: Decimal = Decimal("0")
-    material_type: str = "raw_material"
+    unit_cost: Decimal = Field(default=Decimal("0"), ge=0)   # not used: stock moves at its batch cost
+    material_type: str | None = None
     transaction_date: date
     notes: str | None = None
 
@@ -110,12 +114,18 @@ class AdjustRequest(BaseModel):
     variant_id: UUID | None = None
     warehouse_id: UUID
     adjustment_type: Literal["add", "reduce", "replace"]
-    quantity: Decimal
+    quantity: Decimal = Field(ge=0)   # amount to add / reduce, or the counted balance for replace
     unit_id: UUID
-    unit_cost: Decimal = Decimal("0")
-    material_type: str = "raw_material"
+    unit_cost: Decimal = Field(default=Decimal("0"), ge=0)
+    material_type: str | None = None
     transaction_date: date
-    reason: str
+    reason: str = Field(min_length=1)
+
+    @model_validator(mode="after")
+    def _positive_add_reduce(self) -> "AdjustRequest":
+        if self.adjustment_type in ("add", "reduce") and self.quantity <= 0:
+            raise ValueError("Quantity to add or reduce must be more than 0")
+        return self
 
 
 # ── Response schemas ───────────────────────────────────────────────────────────

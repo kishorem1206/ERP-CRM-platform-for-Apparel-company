@@ -8,9 +8,11 @@ import api from "@/lib/api";
 import { ModalShell } from "@/components/shared/modal-shell";
 import { SearchableSelect } from "@/components/shared/searchable-select";
 import { useWarehouseOptions } from "@/components/reports/filter-sources";
+import { Can, usePermissions } from "@/lib/permissions";
 
 const ACCENT = "#0F78FF";
-type Material = "fabric" | "yarn" | "trim";
+type Material = "fabric" | "yarn" | "trim" | "packing";
+const MATERIAL_LABEL: Record<Material, string> = { fabric: "Fabric", yarn: "Yarn", trim: "Trims", packing: "Packing" };
 
 interface BatchRow {
   id: string | null; lot_number: string; product_id: string; product_name: string; product_code: string; variant_id: string | null;
@@ -38,9 +40,13 @@ const ageTone = (d: number | null) => (d == null ? "" : d > 90 ? "text-destructi
 function FabricStock() {
   const router = useRouter();
   const params = useSearchParams();
-  const material = (params?.get("m") as Material) || "fabric";
+  const material: Material = (["fabric", "yarn", "trim", "packing"] as const).find((m) => m === params?.get("m")) ?? "fabric";
   const view = params?.get("v") === "batch" ? "batch" : "sku";
+  const { can } = usePermissions();
+  const showValue = can("inventory.value");
   const [productId, setProductId] = useState(params?.get("p") ?? "");
+  // One SKU of the item ("none" = its stock with no SKU); blank = all of it.
+  const [variantId, setVariantId] = useState(params?.get("s") ?? "");
   const [warehouseId, setWarehouseId] = useState("");
   const [q, setQ] = useState("");
   const [colour, setColour] = useState("");
@@ -48,10 +54,12 @@ function FabricStock() {
   const [count, setCount] = useState("");
   const [open, setOpen] = useState<string | null>(null);
   const warehouses = useWarehouseOptions();
-  const go = (m: Material, v: string, p = "") => {
+  const go = (m: Material, v: string, p = "", sku = "") => {
     setProductId(p);
-    router.replace(`/inventory/fabric-stock?m=${m}&v=${v}${p ? `&p=${p}` : ""}`);
+    setVariantId(sku);
+    router.replace(`/inventory/fabric-stock?m=${m}&v=${v}${p ? `&p=${p}` : ""}${p && sku ? `&s=${sku}` : ""}`);
   };
+  const gsmValid = gsm.trim() === "" || /^\d+(\.\d+)?$/.test(gsm.trim());
 
   const skus = useQuery({
     queryKey: ["stock-by-sku", material, warehouseId],
@@ -59,11 +67,12 @@ function FabricStock() {
     enabled: view === "sku",
   });
   const batches = useQuery({
-    queryKey: ["batches", material, productId, warehouseId, q, colour, gsm, count],
+    queryKey: ["batches", material, productId, variantId, warehouseId, q, colour, gsmValid ? gsm : "", count],
     queryFn: async () => (await api.get("/inventory/batches", {
       params: {
-        material_type: material, product_id: productId || undefined, warehouse_id: warehouseId || undefined, q: q || undefined,
-        colour: colour || undefined, gsm: gsm || undefined, count: count || undefined,
+        material_type: material, product_id: productId || undefined, variant_id: (productId && variantId) || undefined,
+        warehouse_id: warehouseId || undefined, q: q || undefined,
+        colour: colour || undefined, gsm: (gsmValid && gsm.trim()) || undefined, count: count || undefined,
       },
     })).data.data as BatchRow[],
     enabled: view === "batch",
@@ -75,7 +84,10 @@ function FabricStock() {
   const totalQty = view === "sku" ? skuRows.reduce((t, r) => t + Number(r.on_hand || 0), 0) : (batches.data ?? []).reduce((t, r) => t + Number(r.on_hand || 0), 0);
   const reserved = view === "sku" ? skuRows.reduce((t, r) => t + Number(r.reserved || 0), 0) : (batches.data ?? []).reduce((t, r) => t + Number(r.reserved || 0), 0);
   const loading = view === "sku" ? skus.isLoading : batches.isLoading;
-  const label = { fabric: "Fabric", yarn: "Yarn", trim: "Trims" }[material];
+  const failed = view === "sku" ? skus.isError : batches.isError;
+  const retry = () => (view === "sku" ? skus.refetch() : batches.refetch());
+  const label = MATERIAL_LABEL[material];
+  const shownSku = productId && variantId ? (batches.data ?? [])[0] : undefined;
 
   return (
     <div className="p-8 space-y-6">
@@ -88,17 +100,19 @@ function FabricStock() {
             Every receipt is its own batch with its own cost. Batches are used oldest first (FIFO); stock reserved for a production lot is held back from everyone else.
           </p>
         </div>
-        <Link href="/inventory/stock-movement" className="flex items-center gap-2 px-4 py-2 rounded-xl text-sm font-semibold border border-input hover:bg-muted">
-          <ArrowLeftRight className="h-4 w-4" /> Transfer / Adjust
-        </Link>
+        <Can perm={["inventory.transfer", "inventory.adjust"]}>
+          <Link href={`/inventory/stock-movement?type=${can("inventory.transfer") ? "transfer" : "adjust"}`} className="flex items-center gap-2 px-4 py-2 rounded-xl text-sm font-semibold border border-input hover:bg-muted">
+            <ArrowLeftRight className="h-4 w-4" /> Transfer / Adjust
+          </Link>
+        </Can>
       </div>
 
       <div className="flex flex-wrap items-center gap-3">
         <div className="flex items-center gap-1 p-1 bg-muted/50 rounded-xl">
-          {(["fabric", "yarn", "trim"] as Material[]).map((m) => (
+          {(["fabric", "yarn", "trim", "packing"] as Material[]).map((m) => (
             <button key={m} onClick={() => go(m, view)}
               className={`px-3 py-1.5 rounded-lg text-xs font-semibold ${material === m ? "bg-card shadow-sm" : "text-muted-foreground hover:text-foreground"}`}>
-              {{ fabric: "Fabric", yarn: "Yarn", trim: "Trims" }[m]}
+              {MATERIAL_LABEL[m]}
             </button>
           ))}
         </div>
@@ -117,15 +131,27 @@ function FabricStock() {
         {view === "batch" && (
           <>
             <input value={colour} onChange={(e) => setColour(e.target.value)} placeholder="Colour" className="w-28 border rounded-xl px-3 py-1.5 text-sm bg-background" />
-            {material === "fabric" && <input value={gsm} onChange={(e) => setGsm(e.target.value)} placeholder="GSM" inputMode="decimal" className="w-20 border rounded-xl px-3 py-1.5 text-sm bg-background" />}
+            {material === "fabric" && (
+              <span className="flex items-center gap-1">
+                <input value={gsm} onChange={(e) => setGsm(e.target.value)} placeholder="GSM" inputMode="decimal" aria-invalid={!gsmValid}
+                  className={`w-20 border rounded-xl px-3 py-1.5 text-sm bg-background ${gsmValid ? "" : "border-destructive"}`} />
+                {!gsmValid && <span className="text-[11px] text-destructive">GSM is a number</span>}
+              </span>
+            )}
             <input value={count} onChange={(e) => setCount(e.target.value)} placeholder="Count, e.g. 30s" className="w-32 border rounded-xl px-3 py-1.5 text-sm bg-background" />
+            {productId && variantId && (
+              <span className="text-xs text-muted-foreground">
+                SKU: <span className="font-mono">{variantId === "none" ? "no SKU" : shownSku?.sku ?? "…"}</span>{" "}
+                <button onClick={() => go(material, "batch", productId)} className="underline">all SKUs of this item</button>
+              </span>
+            )}
             {productId && <button onClick={() => go(material, "batch")} className="text-xs underline text-muted-foreground">Show all items</button>}
           </>
         )}
       </div>
 
       <div className="grid grid-cols-2 md:grid-cols-4 gap-3">
-        {[["In stock", n(totalQty)], ["Reserved for lots", n(reserved)], ["FIFO value", inr(totalValue)], [view === "sku" ? "SKUs" : "Batches", String(rows.length)]].map(([l, v]) => (
+        {([["In stock", n(totalQty)], ["Reserved for lots", n(reserved)], ...(showValue ? [["FIFO value", inr(totalValue)]] : []), [view === "sku" ? "SKUs" : "Batches", String(rows.length)]] as string[][]).map(([l, v]) => (
           <div key={l} className="rounded-2xl border border-border bg-card p-3">
             <p className="text-[11px] font-semibold uppercase tracking-wider text-muted-foreground">{l}</p>
             <p className="mt-0.5 text-lg font-semibold tabular-nums">{v}</p>
@@ -134,25 +160,33 @@ function FabricStock() {
       </div>
 
       <div className="bg-card border border-border rounded-2xl overflow-x-auto">
-        {loading ? <p className="p-6 text-sm text-muted-foreground">Loading…</p> : rows.length === 0 ? (
+        {loading ? <p className="p-6 text-sm text-muted-foreground">Loading…</p> : failed ? (
+          <div className="p-8 text-center text-sm" role="alert">
+            <p className="text-destructive font-medium">Couldn&apos;t load the stock.</p>
+            <button onClick={() => retry()} className="mt-2 text-xs font-semibold underline">Try again</button>
+          </div>
+        ) : rows.length === 0 ? (
           <p className="p-8 text-center text-sm text-muted-foreground">No {label.toLowerCase()} in stock{warehouseId ? " in this warehouse" : ""}.</p>
         ) : view === "sku" ? (
           <table className="w-full text-sm">
             <thead><tr className="border-b border-border text-left text-[11px] uppercase tracking-wide text-muted-foreground">
               <th className="px-4 py-3">Item / SKU</th><th className="px-4 py-3 text-right">Batches</th><th className="px-4 py-3 text-right">On hand</th>
-              <th className="px-4 py-3 text-right">Reserved</th><th className="px-4 py-3 text-right">Available</th><th className="px-4 py-3 text-right">FIFO value</th>
-              <th className="px-4 py-3 text-right">Avg / unit</th><th className="px-4 py-3 text-right">Oldest</th><th className="px-4 py-3">Warehouses</th>
+              <th className="px-4 py-3 text-right">Reserved</th><th className="px-4 py-3 text-right">Available</th>
+              {showValue && <><th className="px-4 py-3 text-right">FIFO value</th><th className="px-4 py-3 text-right">Avg / unit</th></>}
+              <th className="px-4 py-3 text-right">Oldest</th><th className="px-4 py-3">Warehouses</th>
             </tr></thead>
             <tbody className="divide-y divide-border">
               {skuRows.map((r) => (
-                <tr key={`${r.product_id}-${r.variant_id}`} className="hover:bg-muted/30 cursor-pointer" onClick={() => go(material, "batch", r.product_id)}>
+                <tr key={`${r.product_id}-${r.variant_id}`} className="hover:bg-muted/30 cursor-pointer" onClick={() => go(material, "batch", r.product_id, r.variant_id ?? "none")}>
                   <td className="px-4 py-2.5"><p className="font-medium">{r.product_name}</p><p className="font-mono text-[11px] text-muted-foreground">{r.sku ?? r.product_code}</p></td>
                   <td className="px-4 py-2.5 text-right">{r.batches}</td>
                   <td className="px-4 py-2.5 text-right tabular-nums">{n(r.on_hand)} {r.unit}</td>
                   <td className="px-4 py-2.5 text-right tabular-nums">{Number(r.reserved) ? n(r.reserved) : "—"}</td>
                   <td className="px-4 py-2.5 text-right tabular-nums font-medium">{n(r.available)}</td>
-                  <td className="px-4 py-2.5 text-right tabular-nums">{inr(r.fifo_value)}</td>
-                  <td className="px-4 py-2.5 text-right tabular-nums">{inr(r.avg_cost)}</td>
+                  {showValue && <>
+                    <td className="px-4 py-2.5 text-right tabular-nums">{inr(r.fifo_value)}</td>
+                    <td className="px-4 py-2.5 text-right tabular-nums">{inr(r.avg_cost)}</td>
+                  </>}
                   <td className={`px-4 py-2.5 text-right ${ageTone(r.oldest_age_days)}`}>{r.oldest_age_days ?? "—"} d</td>
                   <td className="px-4 py-2.5 text-xs text-muted-foreground">{r.warehouses}</td>
                 </tr>
@@ -164,7 +198,8 @@ function FabricStock() {
             <thead><tr className="border-b border-border text-left text-[11px] uppercase tracking-wide text-muted-foreground">
               <th className="px-4 py-3">Batch</th><th className="px-4 py-3">Item / SKU</th><th className="px-4 py-3">Source</th><th className="px-4 py-3">Details</th>
               <th className="px-4 py-3">Received</th><th className="px-4 py-3 text-right">On hand</th><th className="px-4 py-3 text-right">Reserved</th>
-              <th className="px-4 py-3 text-right">Available</th><th className="px-4 py-3 text-right">Cost / unit</th><th className="px-4 py-3 text-right">Value</th>
+              <th className="px-4 py-3 text-right">Available</th>
+              {showValue && <><th className="px-4 py-3 text-right">Cost / unit</th><th className="px-4 py-3 text-right">Value</th></>}
             </tr></thead>
             <tbody className="divide-y divide-border">
               {(batches.data ?? []).map((r) => (
@@ -185,8 +220,10 @@ function FabricStock() {
                   <td className="px-4 py-2.5 text-right tabular-nums">{n(r.on_hand)} {r.unit}</td>
                   <td className="px-4 py-2.5 text-right tabular-nums">{Number(r.reserved) ? n(r.reserved) : "—"}</td>
                   <td className="px-4 py-2.5 text-right tabular-nums font-medium">{n(r.available)}</td>
-                  <td className="px-4 py-2.5 text-right tabular-nums">{inr(r.unit_cost)}</td>
-                  <td className="px-4 py-2.5 text-right tabular-nums">{inr(r.value)}</td>
+                  {showValue && <>
+                    <td className="px-4 py-2.5 text-right tabular-nums">{inr(r.unit_cost)}</td>
+                    <td className="px-4 py-2.5 text-right tabular-nums">{inr(r.value)}</td>
+                  </>}
                 </tr>
               ))}
             </tbody>
@@ -201,12 +238,12 @@ interface BatchDetailData {
   batch: { lot_number: string; unit_cost: string | null; source_type: string | null; quality_status: string; rejected_qty: string };
   stock: BatchRow[];
   ledger: { id: string; transaction_date: string; transaction_type: string; reference_type: string | null; direction: number;
-    quantity: string; unit_cost: string; total_cost: string; warehouse_name: string | null; reference_number: string | null;
+    quantity: string; unit_cost: string | null; total_cost: string | null; warehouse_name: string | null; reference_number: string | null; reference_link: string | null;
     production_lot_number: string | null; production_lot_id: string | null; notes: string | null }[];
   source: { type: string | null; production?: { id: string; production_number: string } | null;
     yarn_batches?: { inventory_lot_id: string | null; lot_number: string | null; yarn_name: string; quantity: string; unit_cost: string; supplier_name: string | null }[];
-    purchase?: { entry_number: string; entry_date: string; po_number: string | null; supplier_name: string | null } | null };
-  used_in_lots: { production_lot_id: string; lot_number: string; quantity: string; cost: string }[];
+    purchase?: { id: string; entry_number: string; entry_date: string; po_id: string | null; po_number: string | null; supplier_name: string | null } | null };
+  used_in_lots: { production_lot_id: string; lot_number: string; quantity: string; cost: string | null }[];
   made_into: { id: string; production_number: string; quantity: string; output_lot_number: string | null }[];
   reservations: { id: string; lot_number: string; quantity: string; issued_qty: string; status: string; warehouse_name: string | null }[];
 }
@@ -217,7 +254,9 @@ const MOVE: Record<string, string> = {
 };
 
 function BatchDetail({ id, onClose }: { id: string; onClose: () => void }) {
-  const { data, isLoading } = useQuery({
+  const { can } = usePermissions();
+  const showValue = can("inventory.value");
+  const { data, isLoading, isError, refetch } = useQuery({
     queryKey: ["batch-detail", id],
     queryFn: async () => (await api.get(`/inventory/batches/${id}`)).data.data as BatchDetailData,
   });
@@ -231,11 +270,16 @@ function BatchDetail({ id, onClose }: { id: string; onClose: () => void }) {
         </div>
         <button onClick={onClose} className="text-muted-foreground hover:text-foreground"><X className="h-4 w-4" /></button>
       </div>
-      {isLoading || !data ? <p className="p-6 text-sm text-muted-foreground">Loading…</p> : (
+      {isError ? (
+        <div className="p-6 text-sm" role="alert">
+          <p className="text-destructive font-medium">Couldn&apos;t load this batch.</p>
+          <button onClick={() => refetch()} className="mt-2 text-xs font-semibold underline">Try again</button>
+        </div>
+      ) : isLoading || !data ? <p className="p-6 text-sm text-muted-foreground">Loading…</p> : (
         <div className="p-6 space-y-6">
           <div className="grid grid-cols-2 md:grid-cols-4 gap-3 text-sm">
-            {[["Cost / unit", inr(data.batch.unit_cost)], ["Quality", data.batch.quality_status], ["Rejected at receipt", n(data.batch.rejected_qty)],
-              ["On hand", data.stock.map((r) => `${n(r.on_hand)} @ ${r.warehouse_name}`).join(", ") || "0"]].map(([l, v]) => (
+            {([...(showValue ? [["Cost / unit", inr(data.batch.unit_cost)]] : []), ["Quality", data.batch.quality_status], ["Rejected at receipt", n(data.batch.rejected_qty)],
+              ["On hand", data.stock.map((r) => `${n(r.on_hand)} @ ${r.warehouse_name}`).join(", ") || "0"]] as string[][]).map(([l, v]) => (
               <div key={l} className="rounded-xl border border-border p-3"><p className="text-[11px] uppercase tracking-wide text-muted-foreground">{l}</p><p className="font-medium mt-0.5 capitalize">{v}</p></div>
             ))}
           </div>
@@ -247,13 +291,16 @@ function BatchDetail({ id, onClose }: { id: string; onClose: () => void }) {
                 <p>Made in <Link className="underline font-medium" href={`/production/fabric-production/${data.source.production.id}`}>{data.source.production.production_number}</Link> from:</p>
                 {(data.source.yarn_batches ?? []).map((y, i) => (
                   <p key={i} className="text-xs text-muted-foreground">
-                    {n(y.quantity)} kg {y.yarn_name} · batch <span className="font-mono">{y.lot_number ?? "older stock"}</span> @ {inr(y.unit_cost)}{y.supplier_name ? ` · ${y.supplier_name}` : ""}
+                    {n(y.quantity)} kg {y.yarn_name} · batch <span className="font-mono">{y.lot_number ?? "older stock"}</span>{showValue ? ` @ ${inr(y.unit_cost)}` : ""}{y.supplier_name ? ` · ${y.supplier_name}` : ""}
                   </p>
                 ))}
               </div>
             ) : data.source.purchase ? (
-              <p className="text-sm">Bought from {data.source.purchase.supplier_name ?? "—"} on GRN {data.source.purchase.entry_number}
-                {data.source.purchase.po_number ? ` (PO ${data.source.purchase.po_number})` : ""}, {day(data.source.purchase.entry_date)}</p>
+              <p className="text-sm">Bought from {data.source.purchase.supplier_name ?? "—"} on GRN{" "}
+                <Link className="underline font-medium" href={`/purchase/grn/${data.source.purchase.id}`}>{data.source.purchase.entry_number}</Link>
+                {data.source.purchase.po_number && data.source.purchase.po_id ? (
+                  <> (PO <Link className="underline" href={`/purchase/orders/${data.source.purchase.po_id}`}>{data.source.purchase.po_number}</Link>)</>
+                ) : null}, {day(data.source.purchase.entry_date)}</p>
             ) : <p className="text-sm text-muted-foreground">{SOURCE[data.source.type ?? ""] ?? "Added to stock"}</p>}
           </section>
 
@@ -263,7 +310,7 @@ function BatchDetail({ id, onClose }: { id: string; onClose: () => void }) {
                 <div>
                   <p className="text-xs font-semibold uppercase tracking-wide text-muted-foreground mb-2">Used in garment lots</p>
                   {data.used_in_lots.map((u) => (
-                    <p key={u.production_lot_id} className="text-sm"><Link className="underline" href={`/production/lots/${u.production_lot_id}`}>{u.lot_number}</Link> · {n(u.quantity)} · {inr(u.cost)}</p>
+                    <p key={u.production_lot_id} className="text-sm"><Link className="underline" href={`/production/lots/${u.production_lot_id}`}>{u.lot_number}</Link> · {n(u.quantity)}{showValue ? ` · ${inr(u.cost)}` : ""}</p>
                   ))}
                 </div>
               )}
@@ -292,19 +339,29 @@ function BatchDetail({ id, onClose }: { id: string; onClose: () => void }) {
               <table className="w-full text-xs">
                 <thead><tr className="border-b border-border text-left text-muted-foreground">
                   <th className="px-3 py-2">Date</th><th className="px-3 py-2">Movement</th><th className="px-3 py-2">Reference</th><th className="px-3 py-2">Warehouse</th>
-                  <th className="px-3 py-2 text-right">In</th><th className="px-3 py-2 text-right">Out</th><th className="px-3 py-2 text-right">Cost</th><th className="px-3 py-2 text-right">Value</th>
+                  <th className="px-3 py-2 text-right">In</th><th className="px-3 py-2 text-right">Out</th>
+                  {showValue && <><th className="px-3 py-2 text-right">Cost</th><th className="px-3 py-2 text-right">Value</th></>}
                 </tr></thead>
                 <tbody className="divide-y divide-border">
                   {data.ledger.map((t) => (
                     <tr key={t.id}>
                       <td className="px-3 py-1.5 whitespace-nowrap">{day(t.transaction_date)}</td>
                       <td className="px-3 py-1.5">{t.transaction_type.startsWith("transfer") ? (t.direction > 0 ? "Transfer in" : "Transfer out") : MOVE[t.reference_type ?? ""] ?? t.transaction_type}</td>
-                      <td className="px-3 py-1.5">{t.reference_number ?? "—"}{t.production_lot_number ? ` · ${t.production_lot_number}` : ""}</td>
+                      <td className="px-3 py-1.5">
+                        {t.reference_number && t.reference_link
+                          ? <Link className="underline" href={t.reference_link}>{t.reference_number}</Link>
+                          : t.reference_number ?? "—"}
+                        {t.production_lot_number && t.production_lot_id
+                          ? <> · <Link className="underline" href={`/production/lots/${t.production_lot_id}`}>{t.production_lot_number}</Link></>
+                          : ""}
+                      </td>
                       <td className="px-3 py-1.5">{t.warehouse_name}</td>
                       <td className="px-3 py-1.5 text-right tabular-nums">{t.direction > 0 ? n(t.quantity) : ""}</td>
                       <td className="px-3 py-1.5 text-right tabular-nums">{t.direction < 0 ? n(t.quantity) : ""}</td>
-                      <td className="px-3 py-1.5 text-right tabular-nums">{inr(t.unit_cost)}</td>
-                      <td className="px-3 py-1.5 text-right tabular-nums">{inr(t.total_cost)}</td>
+                      {showValue && <>
+                        <td className="px-3 py-1.5 text-right tabular-nums">{inr(t.unit_cost)}</td>
+                        <td className="px-3 py-1.5 text-right tabular-nums">{inr(t.total_cost)}</td>
+                      </>}
                     </tr>
                   ))}
                 </tbody>

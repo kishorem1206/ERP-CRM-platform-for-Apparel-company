@@ -174,7 +174,11 @@ class InventoryService:
     ) -> InventoryTransaction:
         """Single-row stock-out kept for older callers: it now goes FIFO and
         returns the first row (see issue_fifo for all of them)."""
+        if params.quantity <= 0:
+            raise BusinessRulesError("INVALID_QUANTITY", "Quantity to issue must be more than 0")
         txs = await self.issue_fifo(params, user_id, negative_stock_allowed, from_lot_id=params.lot_id)
+        if not txs:
+            raise BusinessRulesError("INVALID_QUANTITY", "Nothing was issued")
         return txs[0]
 
     async def issue_costed(

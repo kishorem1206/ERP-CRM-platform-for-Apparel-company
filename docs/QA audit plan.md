@@ -287,9 +287,9 @@ The counts are taken from each page's own files (buttons, pickers, inputs or tex
 | 35 | `/inventory/lots/[id]` | 2 | 1 | 0 | 0 | 2 | 0 | Pending | Pending | Pending | Pending |
 | 36 | `/inventory/balance` | 3 | 4 | 1 | 0 | 1 | 0 | Failed | Failed | Passed | Fixed, retest passed (was 1 High, 1 Medium, 1 Low) |
 | 37 | `/inventory/transactions` | 6+ (tabs), pager | 2 | 1 | 2 | 1 | 0 | Passed | Passed | Passed | Fixed, retest passed (was 3 Medium, 4 Low) |
-| 38 | `/inventory/stock-movement` | 4 tabs + 3 + submit | 7 | 3 | 1 | 0 | 0 | Failed | Failed | Failed | Failed (1 High, 4 Medium, 5 Low); fixes deferred by you, 14 Dec |
-| 39 | `/inventory/fabric-stock` | 5 tabs + 1 | 1 | 4 | 0 | 3 | 1 | Failed | Failed | Failed | Failed (1 High, 1 Medium, 5 Low); fixes deferred by you, 14 Dec |
-| 40 | `/inventory/dyeing` | 6 | 5 | 4 | 1 | 1 | 1 | Failed | Failed | Failed | Failed (1 High, 3 Medium, 3 Low) |
+| 38 | `/inventory/stock-movement` | 4 tabs + 3 + submit | 7 | 3 | 1 | 0 | 0 | Passed | Passed | Passed | Fixed, retest passed (was 1 High, 4 Medium, 5 Low) |
+| 39 | `/inventory/fabric-stock` | 5 tabs + 1 | 1 | 4 | 0 | 3 | 1 | Passed | Passed | Passed | Fixed, retest passed (was 1 High, 1 Medium, 5 Low) |
+| 40 | `/inventory/dyeing` | 6 | 5 | 4 | 1 | 1 | 1 | Passed | Passed | Passed | Fixed, retest passed (was 1 High, 3 Medium, 3 Low) |
 | 41 | `/inventory/fabric-reports` | 3 | 0 | 0 | 0 | 1 | 0 | Pending | Pending | Pending | Pending |
 
 **5. Production**
@@ -947,3 +947,55 @@ Not a QA defect: raised from LOT/26/0002 ("there will be many SKUs after product
 **For LOT/26/0002 on the live site:** its 100-pc output stays at ₹7,174.94 until the next output of that lot is recorded after this goes live. Then, if those pieces are still untouched in stock, they are re-valued with the rest. The lot's cost per piece also falls as more pieces are recorded.
 
 **Not changed (open):** costs added after an output is saved (later stage bills, additional costs) reach existing outputs only when the next output of the lot is recorded. Re-valuing on every cost change, or when the lot is closed, is a possible follow-up.
+
+
+## 16. Fixes for page 5, `/inventory/stock-movement` (approved 15 Dec 2026)
+
+| Defect | Fix |
+|---|---|
+| D-030 | The API takes only positive quantities for stock in, stock out, transfer, add and reduce. A Replace count can be 0, but never negative. The page shows "Enter a quantity of 0 or more" and Submit stays disabled. |
+| D-031 | A stock-out of 0 is refused with a message (422), not a 500. The stock-out service also refuses 0 for any other caller. |
+| D-032 | New SKU dropdown for products with colour, size or dia SKUs (searchable, clearable; blank = general stock). The stock goes in and out under that SKU, and the balance shown is that SKU's. The API refuses a SKU of another product or a switched-off SKU. |
+| D-033 | The Material Type dropdown is gone. The stock's kind is taken from the product ("Kind: Fabric" under the product), and the API ignores any kind sent. |
+| D-034 | The unit is the product's own unit, shown read-only. The API refuses any other unit ("… is kept in kg. Enter the quantity in kg."). There is no unit conversion, so a product with no unit set still lets you pick one. |
+| D-035 | After saving, the current balance, Stock Balance and Transaction Log reload. |
+| D-036 | The form lists switched-on products only. The API refuses stock into a switched-off product. The report filters still list switched-off products (D-022). |
+| D-037 | **Decision: no future dates.** The date picker stops at today and the API refuses later dates. "Today" is today in India time, so early-morning entries aren't refused because the server runs on UTC. Shared check in `backend/app/utils/dates.py`, for reuse on other pages (D-051). |
+| D-038 | To Warehouse no longer offers the From warehouse; changing From clears a clashing To. The Unit Cost box is gone from Transfer, because stock moves at its own batch cost. |
+| D-039 | **Decision: one permission per movement type.** Stock In needs `inventory.receive`, Stock Out `inventory.issue`, Transfer `inventory.transfer`, Adjust `inventory.adjust`. The page shows only the tabs a user may use and opens with any one of them. Migration 089 gives all four to every role that had `inventory.create`, so nobody loses access; take any away in Roles & Permissions. `inventory.create` still covers dyeing. |
+
+**Retest (15 Dec 2026):** 25 of 25 passed (`qa-evidence/harness/stock-movement-retest.mjs`, local QA Co A). This covers each defect through the API and the page. The dropdown checks: SKU list and search, switched-off products hidden, To Warehouse without From. Also checked: no console errors and no server errors. The test stock-in of 0.5 kg was reversed with a stock-out.
+
+Backend tests `tests/test_stock_movement.py` (4): positive quantities and the 0 stock-out; kind, unit, switched-off product and future date; stock under its SKU and a foreign SKU refused; each permission allows its own type only, and `inventory.create` alone no longer moves stock.
+
+
+## 17. Fixes for page 6, `/inventory/fabric-stock` (approved 15 Dec 2026)
+
+| Defect | Fix |
+|---|---|
+| D-040 | `/inventory/batches`, `/inventory/stock-by-sku`, `/inventory/batches/{id}` and `/inventory/fifo-sources` send costs and values only to users with `inventory.value`; for others they are blank. The page hides the FIFO value card, the cost and value columns, and the costs in the batch window. |
+| D-041 | A failed load shows "Couldn't load the stock" with Try again, in the list and in the batch window. Letters in the GSM box show "GSM is a number" and are not sent, so the list isn't emptied. |
+| D-042 | Clicking a SKU opens only that SKU's batches (new `variant_id` filter; `none` = the item's stock with no SKU). "all SKUs of this item" goes back to the whole item. |
+| D-043 | New Packing tab. |
+| D-044 | `%` and `_` typed in search, colour, count or fabric type are taken literally. |
+| D-045 | In the batch window, each movement's document number links to its page (GRN, material issue, fabric production, dyeing…), as do the source GRN, its PO and the garment lot. |
+| D-046 | The Transfer / Adjust button shows only to users who may transfer or adjust, and opens the Transfer tab (Adjust if they can only adjust). |
+
+
+## 18. Fixes for page 7, `/inventory/dyeing` (approved 15 Dec 2026)
+
+| Defect | Fix |
+|---|---|
+| D-047 | The dyeing list and detail send grey cost, rate, dyeing charge and cost per kg only to users with `inventory.value`. The page hides the Cost column and costs in the detail. |
+| D-048 | Clicking a dyeing opens it. **Correct** reopens the form filled in: saving takes the dyeing's stock back and books it again from the new figures, under the same number. **Cancel dyeing** (with an optional reason) returns the grey fabric and removes the dyed batches; the record stays, marked Cancelled, with who, when and why. Both are refused once any dyed fabric has been used, moved or reserved ("record a stock adjustment instead"). Each create, correction and cancel is written to the audit log. API: `PUT /inventory/dyeings/{id}`, `POST /inventory/dyeings/{id}/cancel`; migration 090 adds the status columns. |
+| D-049 | **Decision: at most a 10% weight gain.** More is refused by the API and flagged in the form with Save disabled ("500 kg received from 0.5 kg sent is more than a 10% gain, at most 0.55 kg"). Losses are not limited. |
+| D-050 | A failed load shows "Couldn't load the dyeings" with Try again. |
+| D-051 | Future dates are refused (same India-time check as page 5); the date picker stops at today. |
+| D-052 | The Dyer list offers job workers and the company's own vendor types, not suppliers, transporters or agents. The API refuses those too. |
+| D-053 | Dates as "15 Dec 2026". The list is paged (50 at a time, "Showing x–y of N") with search (number, fabric, SKU, dyer, notes), fabric, status and date filters, and Clear filters. |
+
+**Retest (15 Dec 2026):** 37 of 37 passed (`qa-evidence/harness/p6-p7-retest.mjs`, local QA Co A, owner and viewer): 14 on page 6, 21 on page 7, plus no console errors and no server errors. Dropdowns checked: warehouse filter, Dyer list (job workers only), status and fabric filters. Each run records one 1 kg dyeing, corrects it and cancels it in the browser, so QA Co A's grey stock is unchanged and cancelled test dyeings stay in its list. A job worker "QA Dyeing Works" was added to QA Co A for the Dyer check.
+
+Backend tests: `tests/test_fabric_stock_qa.py` (costs hidden, SKU filter, literal search, document links) and `tests/test_dyeing_qa.py` (3: gain limit, future date and supplier refused; correct and cancel with stock and audit checks, and refused once dyed fabric is used; costs hidden and list search/paging).
+
+**Also fixed while doing this:** the audit-log helper (`app/services/audit.py`) failed when a field was in the new values but not the old; and migration 089's id was longer than the 32 characters `alembic_version` allows, so it was renamed `089_inventory_move_perms` before it was ever deployed.

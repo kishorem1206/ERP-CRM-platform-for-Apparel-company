@@ -26,7 +26,7 @@ async def record_audit(db, *, company_id, user_id, entity_type: str, entity_id, 
         VALUES (:c, :t, :e, :a, CAST(:o AS jsonb), CAST(:n AS jsonb), :f, :u)
     """), {
         "c": str(company_id), "t": entity_type, "e": str(entity_id), "a": action,
-        "o": json.dumps({k: old[k] for k in changed} if changed else old) if old else None,
-        "n": json.dumps({k: new[k] for k in changed} if changed else new) if new else None,
+        "o": json.dumps({k: old.get(k) for k in changed} if changed else old) if old else None,
+        "n": json.dumps({k: new.get(k) for k in changed} if changed else new) if new else None,
         "f": changed, "u": str(user_id) if user_id else None,
     })

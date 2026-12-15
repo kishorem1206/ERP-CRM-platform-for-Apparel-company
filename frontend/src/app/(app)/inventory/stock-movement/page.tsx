@@ -2,11 +2,12 @@
 
 import { Suspense, useState } from "react";
 import { useRouter, useSearchParams } from "next/navigation";
-import { useQuery } from "@tanstack/react-query";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 import api from "@/lib/api";
 import { SearchableSelect } from "@/components/shared/searchable-select";
 import { DatePicker } from "@/components/shared/date-picker";
-import { useProductOptions, useWarehouseOptions, useUnitOptions } from "@/components/reports/filter-sources";
+import { useWarehouseOptions, useUnitOptions } from "@/components/reports/filter-sources";
+import { usePermissions } from "@/lib/permissions";
 import { parseApiError } from "@/lib/api-error";
 
 const TEAL = "#8174F5";
@@ -58,13 +59,18 @@ const MOVEMENT_META: Record<MovementType, { description: string; endpoint: strin
   },
 };
 
-const MATERIAL_TYPE_OPTIONS = [
-  { value: "raw_material", label: "Raw Material" },
-  { value: "fabric", label: "Fabric" },
-  { value: "trim", label: "Trim" },
-  { value: "packing", label: "Packing" },
-  { value: "finished_good", label: "Finished Good" },
-];
+// Each movement type is allowed by its own permission.
+const MOVEMENT_PERMISSION: Record<MovementType, string> = {
+  in: "inventory.receive",
+  out: "inventory.issue",
+  transfer: "inventory.transfer",
+  adjust: "inventory.adjust",
+};
+
+// The stock's kind comes from the product; shown, not chosen.
+const KIND_LABEL: Record<string, string> = {
+  yarn: "Yarn", fabric: "Fabric", trim: "Trim", packing: "Packing", finished_good: "Finished Good", raw_material: "Raw Material",
+};
 
 const ADJUSTMENT_TYPES = [
   { label: "Add", value: "add" },
@@ -83,37 +89,61 @@ function isMovementType(v: string | null): v is MovementType {
   return v === "in" || v === "out" || v === "transfer" || v === "adjust";
 }
 
+/** Today on this computer's calendar (not UTC), as YYYY-MM-DD. */
+function localToday(): string {
+  const d = new Date();
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
+}
+
+interface MovementProduct {
+  id: string; name: string; code: string | null; product_type: string; unit_id: string | null;
+  variants?: { id: string; sku: string; size_name: string | null; colour_name: string | null; dia?: string | number | null; is_active?: boolean }[];
+}
+
 function StockMovementForm() {
   const router = useRouter();
   const searchParams = useSearchParams();
+  const qc = useQueryClient();
+  const { ready, can } = usePermissions();
   const initialType = searchParams.get("type");
+  const allowedTypes = MOVEMENT_TYPES.filter((t) => can(MOVEMENT_PERMISSION[t.value]));
 
-  const [movementType, setMovementType] = useState<MovementType>(isMovementType(initialType) ? initialType : "in");
+  const [chosenType, setMovementType] = useState<MovementType>(isMovementType(initialType) ? initialType : "in");
+  // Fall back to the first type this user may use.
+  const movementType: MovementType = !ready || can(MOVEMENT_PERMISSION[chosenType]) ? chosenType : (allowedTypes[0]?.value ?? chosenType);
   const [adjustmentType, setAdjustmentType] = useState<AdjustmentType>("replace");
+  const today = localToday();
   const [form, setForm] = useState({
     product_id: "",
+    variant_id: "",
     warehouse_id: "",
     from_warehouse_id: "",
     to_warehouse_id: "",
     quantity: "",
     unit_id: "",
     unit_cost: "0",
-    material_type: "raw_material",
-    transaction_date: new Date().toISOString().slice(0, 10),
+    transaction_date: today,
     notes: "",
   });
   const [status, setStatus] = useState<"idle" | "loading" | "success" | "error">("idle");
   const [message, setMessage] = useState("");
 
-  const productOptions = useProductOptions();
-  // Same cached query the PO/SO/GRN forms use; used to pre-fill the unit from
-  // the chosen product's own unit.
-  const { data: productUnits } = useQuery({
-    queryKey: ["products-list"],
-    queryFn: async () => (await api.get("/products?page_size=200")).data.data ?? [],
+  // Switched-on products only: switched-off ones can't take stock.
+  const { data: products } = useQuery({
+    queryKey: ["stock-movement-products"],
+    queryFn: async () => ((await api.get("/products", { params: { page_size: 1000 } })).data.data ?? []) as MovementProduct[],
+    staleTime: 60_000,
   });
+  const productOptions = (products ?? []).map((p) => ({ value: p.id, label: p.name, meta: p.code ?? undefined }));
+  const product = (products ?? []).find((p) => p.id === form.product_id);
+  const variants = (product?.variants ?? []).filter((v) => v.is_active !== false);
+  const variantOptions = variants.map((v) => ({
+    value: v.id, label: v.sku,
+    meta: [v.size_name, v.colour_name, v.dia ? `${Number(v.dia)}" dia` : null].filter(Boolean).join(" · ") || undefined,
+  }));
   const warehouseOptions = useWarehouseOptions();
   const unitOptions = useUnitOptions();
+  const productUnit = unitOptions.find((u) => u.value === product?.unit_id);
 
   const selectType = (type: MovementType) => {
     setMovementType(type);
@@ -121,9 +151,9 @@ function StockMovementForm() {
     router.replace(`/inventory/stock-movement?type=${type}`, { scroll: false });
   };
 
-  // Current balance for the selected product+warehouse — shown for every
-  // type, not just Adjust: knowing what's on hand before you issue or
-  // move it prevents a failed submit from being the first warning.
+  // Current balance for the selected product (and SKU, if one is picked) in
+  // the warehouse stock comes out of: knowing what's on hand before you issue
+  // or move it prevents a failed submit from being the first warning.
   const balanceWarehouseId = movementType === "transfer" ? form.from_warehouse_id : form.warehouse_id;
   const { data: balanceRows } = useQuery({
     queryKey: ["current-balance-for-movement", form.product_id, balanceWarehouseId],
@@ -131,12 +161,15 @@ function StockMovementForm() {
       const res = await api.get("/inventory/balance", {
         params: { product_id: form.product_id, warehouse_id: balanceWarehouseId, status: "all" },
       });
-      return (res.data.data ?? []) as { balance: string }[];
+      return (res.data.data ?? []) as { balance: string; variant_id: string | null }[];
     },
     enabled: Boolean(form.product_id && balanceWarehouseId),
   });
-  const currentBalance = (balanceRows ?? []).reduce((sum, r) => sum + Number(r.balance), 0);
+  const currentBalance = (balanceRows ?? [])
+    .filter((r) => !form.variant_id || r.variant_id === form.variant_id)
+    .reduce((sum, r) => sum + Number(r.balance), 0);
   const hasCurrentBalance = Boolean(form.product_id && balanceWarehouseId);
+  const unitLabel = productUnit ? productUnit.label.replace(/^.*\((.*)\)$/, "$1") : "";
 
   const previewBalance = (() => {
     const qty = Number(form.quantity) || 0;
@@ -151,15 +184,28 @@ function StockMovementForm() {
 
   const set = (field: string, value: string) => setForm((f) => ({ ...f, [field]: value }));
 
+  const minQty = movementType === "adjust" && adjustmentType === "replace" ? 0 : 0.0001;
+  const qtyNumber = Number(form.quantity);
+  const qtyError = form.quantity === "" ? null
+    : !Number.isFinite(qtyNumber) || qtyNumber < 0 ? "Enter a quantity of 0 or more."
+    : qtyNumber < minQty ? "Quantity must be more than 0." : null;
+  const dateError = form.transaction_date > today ? "The date can't be in the future." : null;
+  const sameWarehouse = movementType === "transfer" && !!form.from_warehouse_id && form.from_warehouse_id === form.to_warehouse_id;
+
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (qtyError || dateError || sameWarehouse) {
+      setStatus("error");
+      setMessage(qtyError ?? dateError ?? "From and To warehouse must be different.");
+      return;
+    }
     setStatus("loading");
     try {
       const base = {
         product_id: form.product_id,
-        quantity: Number(form.quantity),
+        variant_id: form.variant_id || null,
+        quantity: qtyNumber,
         unit_id: form.unit_id,
-        material_type: form.material_type,
         transaction_date: form.transaction_date,
       };
       let payload: Record<string, unknown>;
@@ -168,7 +214,6 @@ function StockMovementForm() {
           ...base,
           from_warehouse_id: form.from_warehouse_id,
           to_warehouse_id: form.to_warehouse_id,
-          unit_cost: Number(form.unit_cost),
           notes: form.notes,
         };
       } else if (movementType === "adjust") {
@@ -182,7 +227,7 @@ function StockMovementForm() {
         payload = {
           ...base,
           warehouse_id: form.warehouse_id,
-          unit_cost: Number(form.unit_cost),
+          unit_cost: Number(form.unit_cost) || 0,
           notes: form.notes,
         };
       } else {
@@ -197,6 +242,10 @@ function StockMovementForm() {
       setStatus("success");
       setMessage((res.data?.message as string | undefined) ?? MOVEMENT_META[movementType].successMessage);
       setForm((f) => ({ ...f, quantity: "", notes: "" }));
+      // The balance shown above must be the new one, not the one before saving.
+      qc.invalidateQueries({ queryKey: ["current-balance-for-movement"] });
+      qc.invalidateQueries({ queryKey: ["inventory-balance"] });
+      qc.invalidateQueries({ queryKey: ["inventory-transactions"] });
     } catch (err: unknown) {
       setStatus("error");
       setMessage(parseApiError(err, "The movement could not be saved."));
@@ -207,6 +256,15 @@ function StockMovementForm() {
   const inputClass = "w-full rounded-xl border border-border bg-background px-3 py-2.5 text-sm focus:outline-none focus:ring-2 transition-all";
   const accent = MOVEMENT_META[movementType].accent;
   const quantityLabel = movementType === "adjust" ? QUANTITY_LABELS[adjustmentType] : "Quantity";
+
+  if (ready && allowedTypes.length === 0) {
+    return (
+      <div className="p-8">
+        <h1 className="text-2xl font-bold tracking-tight">Stock Movement</h1>
+        <p className="text-sm text-muted-foreground mt-2">You don&apos;t have permission to record stock movements.</p>
+      </div>
+    );
+  }
 
   return (
     <div className="p-8 space-y-8">
@@ -220,7 +278,7 @@ function StockMovementForm() {
 
       <div className="bg-card border border-border rounded-2xl p-6 max-w-xl space-y-5">
         <div className="flex items-center gap-1 p-1 bg-muted/50 rounded-xl w-fit flex-wrap">
-          {MOVEMENT_TYPES.map((t) => (
+          {allowedTypes.map((t) => (
             <button
               key={t.value}
               type="button"
@@ -257,7 +315,7 @@ function StockMovementForm() {
           </div>
         )}
         {status === "error" && (
-          <div className="rounded-xl border px-4 py-3 text-sm" style={{ background: "#1D0DB00D", borderColor: "#1D0DB04D", color: "#1D0DB0" }}>
+          <div role="alert" className="rounded-xl border px-4 py-3 text-sm" style={{ background: "#1D0DB00D", borderColor: "#1D0DB04D", color: "#1D0DB0" }}>
             {message}
           </div>
         )}
@@ -268,15 +326,33 @@ function StockMovementForm() {
             <SearchableSelect
               value={form.product_id}
               onChange={(v) => {
-                set("product_id", v);
-                const unit = (productUnits ?? []).find((p: { id: string; unit_id?: string | null }) => p.id === v)?.unit_id;
-                if (unit) set("unit_id", unit);
+                const p = (products ?? []).find((x) => x.id === v);
+                setForm((f) => ({ ...f, product_id: v, variant_id: "", unit_id: p?.unit_id ?? f.unit_id }));
               }}
               placeholder="— select product —"
               accent={accent}
               options={productOptions}
             />
+            {product && (
+              <p className="text-[11px] text-muted-foreground mt-1">
+                Kind: <span className="font-medium text-foreground">{KIND_LABEL[product.product_type] ?? product.product_type}</span>
+              </p>
+            )}
           </div>
+
+          {variants.length > 0 && (
+            <div>
+              <label className={labelClass}>SKU</label>
+              <SearchableSelect
+                clearable
+                value={form.variant_id}
+                onChange={(v) => set("variant_id", v)}
+                placeholder="No SKU (general stock)"
+                accent={accent}
+                options={variantOptions}
+              />
+            </div>
+          )}
 
           {movementType === "transfer" ? (
             <div className="grid grid-cols-2 gap-3">
@@ -284,7 +360,7 @@ function StockMovementForm() {
                 <label className={labelClass}>From Warehouse</label>
                 <SearchableSelect
                   value={form.from_warehouse_id}
-                  onChange={(v) => set("from_warehouse_id", v)}
+                  onChange={(v) => setForm((f) => ({ ...f, from_warehouse_id: v, to_warehouse_id: f.to_warehouse_id === v ? "" : f.to_warehouse_id }))}
                   placeholder="— from —"
                   accent={accent}
                   options={warehouseOptions}
@@ -297,7 +373,7 @@ function StockMovementForm() {
                   onChange={(v) => set("to_warehouse_id", v)}
                   placeholder="— to —"
                   accent={accent}
-                  options={warehouseOptions}
+                  options={warehouseOptions.filter((w) => w.value !== form.from_warehouse_id)}
                 />
               </div>
             </div>
@@ -316,8 +392,8 @@ function StockMovementForm() {
 
           {hasCurrentBalance && (
             <div className="rounded-xl bg-muted/40 px-3 py-2 text-xs text-muted-foreground">
-              Current balance: <span className="font-semibold text-foreground">{currentBalance.toFixed(4)}</span>
-              {form.quantity && (
+              Current balance{form.variant_id ? " of this SKU" : ""}: <span className="font-semibold text-foreground">{currentBalance.toFixed(4)}{unitLabel ? ` ${unitLabel}` : ""}</span>
+              {form.quantity && !qtyError && (
                 <> &rarr; resulting balance: <span className="font-semibold text-foreground">{previewBalance.toFixed(4)}</span></>
               )}
             </div>
@@ -327,52 +403,49 @@ function StockMovementForm() {
             <div>
               <label className={labelClass}>{quantityLabel}</label>
               <input
-                type="number" min="0.0001" step="0.0001"
+                type="number" min={minQty} step="0.0001"
                 className={inputClass}
                 value={form.quantity}
                 onChange={(e) => set("quantity", e.target.value)}
+                aria-invalid={!!qtyError}
                 required
               />
+              {qtyError && <p className="text-[11px] mt-1" style={{ color: "#1D0DB0" }}>{qtyError}</p>}
             </div>
             <div>
               <label className={labelClass}>Unit</label>
-              <SearchableSelect
-                value={form.unit_id}
-                onChange={(v) => set("unit_id", v)}
-                placeholder="— unit —"
-                accent={accent}
-                options={unitOptions}
-              />
+              {product?.unit_id ? (
+                <div className={`${inputClass} bg-muted/40 text-muted-foreground`} title="Stock is kept in the product's own unit">
+                  {productUnit?.label ?? "—"}
+                </div>
+              ) : (
+                <SearchableSelect
+                  value={form.unit_id}
+                  onChange={(v) => set("unit_id", v)}
+                  placeholder="— unit —"
+                  accent={accent}
+                  options={unitOptions}
+                />
+              )}
             </div>
           </div>
 
-          <div className="grid grid-cols-2 gap-3">
-            {(movementType === "in" || movementType === "transfer") && (
-              <div>
-                <label className={labelClass}>Unit Cost (₹)</label>
-                <input
-                  type="number" min="0" step="0.01"
-                  className={inputClass}
-                  value={form.unit_cost}
-                  onChange={(e) => set("unit_cost", e.target.value)}
-                />
-              </div>
-            )}
+          {movementType === "in" && (
             <div>
-              <label className={labelClass}>Material Type</label>
-              <SearchableSelect
-                value={form.material_type}
-                onChange={(v) => set("material_type", v)}
-                placeholder="Material type"
-                accent={accent}
-                options={MATERIAL_TYPE_OPTIONS}
+              <label className={labelClass}>Unit Cost (₹)</label>
+              <input
+                type="number" min="0" step="0.01"
+                className={inputClass}
+                value={form.unit_cost}
+                onChange={(e) => set("unit_cost", e.target.value)}
               />
             </div>
-          </div>
+          )}
 
           <div>
             <label className={labelClass}>Date</label>
-            <DatePicker value={form.transaction_date} onChange={(v) => set("transaction_date", v)} required />
+            <DatePicker value={form.transaction_date} onChange={(v) => set("transaction_date", v)} max={today} required />
+            {dateError && <p className="text-[11px] mt-1" style={{ color: "#1D0DB0" }}>{dateError}</p>}
           </div>
 
           <div>
@@ -389,7 +462,7 @@ function StockMovementForm() {
 
           <button
             type="submit"
-            disabled={status === "loading"}
+            disabled={status === "loading" || !form.product_id || !form.unit_id || !!qtyError || !!dateError || sameWarehouse}
             className="w-full rounded-xl px-4 py-2.5 text-sm font-semibold text-white transition-all hover:opacity-90 active:scale-95 disabled:opacity-50"
             style={{ background: accent }}
           >

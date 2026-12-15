@@ -163,6 +163,12 @@ class FabricDyeing(Base):
     notes: Mapped[Optional[str]] = mapped_column(Text)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now(), nullable=False)
     created_by: Mapped[Optional[uuid.UUID]] = mapped_column(UUID(as_uuid=True), ForeignKey("users.id"))
+    # done / cancelled. A cancelled dyeing's stock movements are taken back.
+    status: Mapped[str] = mapped_column(String(20), nullable=False, default="done", server_default="done")
+    cancelled_at: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True))
+    cancelled_by: Mapped[Optional[uuid.UUID]] = mapped_column(UUID(as_uuid=True), ForeignKey("users.id"))
+    cancel_reason: Mapped[Optional[str]] = mapped_column(Text)
+    updated_at: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True))
 
     lines: Mapped[list["FabricDyeingLine"]] = relationship(back_populates="dyeing", cascade="all, delete-orphan", lazy="selectin")
 

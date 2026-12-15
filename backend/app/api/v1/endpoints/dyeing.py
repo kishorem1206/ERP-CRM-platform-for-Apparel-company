@@ -5,16 +5,17 @@ from uuid import UUID
 
 from fastapi import APIRouter, HTTPException
 from pydantic import BaseModel, Field
-from sqlalchemy import select, text
+from sqlalchemy import func, or_, select, text
 
 from app.services.sku import line_sku
 from app.api.v1.deps import AuthUser, DBSession
 from app.domain.business_rules import BusinessRulesError
-from app.models.inventory import FabricDyeing
+from app.models.inventory import FabricDyeing, FabricDyeingLine
 from app.models.master import Colour, Product, ProductVariant, Warehouse
 from app.models.purchase import Vendor
-from app.schemas.base import ApiResponse
+from app.schemas.base import ApiResponse, PaginatedMeta
 from app.services.dyeing import DyeingService
+from app.utils.search import like_contains
 
 router = APIRouter(prefix="/inventory/dyeings", tags=["inventory"])
 
@@ -59,7 +60,7 @@ async def _out(db, rows: list[FabricDyeing]) -> list[dict]:
         "vendor_id": r.vendor_id, "vendor_name": vendors.get(r.vendor_id),
         "input_qty": r.input_qty, "output_qty": r.output_qty, "gain_loss_qty": r.output_qty - r.input_qty,
         "grey_cost": r.grey_cost, "rate_per_kg": r.rate_per_kg, "dyeing_charge": r.dyeing_charge, "notes": r.notes,
-        "created_at": r.created_at,
+        "created_at": r.created_at, "status": r.status, "cancelled_at": r.cancelled_at, "cancel_reason": r.cancel_reason,
         "lines": [{
             "id": l.id, "colour_id": l.colour_id, "colour_name": colours.get(l.colour_id),
             "variant_id": l.variant_id, "sku": skus.get(l.variant_id), "quantity": l.quantity, "unit_cost": l.unit_cost,
@@ -67,14 +68,64 @@ async def _out(db, rows: list[FabricDyeing]) -> list[dict]:
     } for r in rows]
 
 
+_COSTS = ("grey_cost", "rate_per_kg", "dyeing_charge")
+
+
+def _hide_costs(rows: list[dict], user) -> list[dict]:
+    """Costs only for users with inventory.value, as on the other stock pages."""
+    if user.has_permission("inventory.value"):
+        return rows
+    for r in rows:
+        for k in _COSTS:
+            r[k] = None
+        for l in r["lines"]:
+            l["unit_cost"] = None
+    return rows
+
+
 @router.get("")
-async def list_dyeings(db: DBSession, user: AuthUser, product_id: UUID | None = None):
+async def list_dyeings(
+    db: DBSession, user: AuthUser, product_id: UUID | None = None, vendor_id: UUID | None = None,
+    from_date: date | None = None, to_date: date | None = None, status: str | None = None,
+    q: str | None = None, page: int = 1, page_size: int = 50,
+):
+    """Dyeings, newest first, a page at a time. q matches the dyeing number,
+    the fabric, its SKUs, the dyer and the notes."""
     user.require("inventory.view")
-    q = select(FabricDyeing).where(FabricDyeing.company_id == user.company_id)
+    page, page_size = max(page, 1), min(max(page_size, 1), 200)
+    cond = [FabricDyeing.company_id == user.company_id]
     if product_id:
-        q = q.where(FabricDyeing.product_id == product_id)
-    rows = (await db.execute(q.order_by(FabricDyeing.dyeing_date.desc(), FabricDyeing.dyeing_number.desc()).limit(300))).scalars().all()
-    return ApiResponse(success=True, data=await _out(db, list(rows)))
+        cond.append(FabricDyeing.product_id == product_id)
+    if vendor_id:
+        cond.append(FabricDyeing.vendor_id == vendor_id)
+    if from_date:
+        cond.append(FabricDyeing.dyeing_date >= from_date)
+    if to_date:
+        cond.append(FabricDyeing.dyeing_date <= to_date)
+    if status in ("done", "cancelled"):
+        cond.append(FabricDyeing.status == status)
+    if q and q.strip():
+        pat = like_contains(q.strip())
+        line_sku = select(FabricDyeingLine.dyeing_id).join(ProductVariant, ProductVariant.id == FabricDyeingLine.variant_id) \
+            .where(ProductVariant.sku.ilike(pat, escape="\\"))
+        cond.append(or_(
+            FabricDyeing.dyeing_number.ilike(pat, escape="\\"),
+            FabricDyeing.notes.ilike(pat, escape="\\"),
+            FabricDyeing.product_id.in_(select(Product.id).where(
+                Product.company_id == user.company_id,
+                or_(Product.name.ilike(pat, escape="\\"), Product.code.ilike(pat, escape="\\")))),
+            FabricDyeing.vendor_id.in_(select(Vendor.id).where(Vendor.company_id == user.company_id, Vendor.name.ilike(pat, escape="\\"))),
+            FabricDyeing.from_variant_id.in_(select(ProductVariant.id).where(ProductVariant.sku.ilike(pat, escape="\\"))),
+            FabricDyeing.id.in_(line_sku),
+        ))
+    total = (await db.execute(select(func.count()).select_from(FabricDyeing).where(*cond))).scalar() or 0
+    rows = (await db.execute(
+        select(FabricDyeing).where(*cond)
+        .order_by(FabricDyeing.dyeing_date.desc(), FabricDyeing.dyeing_number.desc())
+        .offset((page - 1) * page_size).limit(page_size)
+    )).scalars().all()
+    return ApiResponse(success=True, data=_hide_costs(await _out(db, list(rows)), user),
+                       meta=PaginatedMeta(page=page, page_size=page_size, total=total))
 
 
 @router.get("/sources")
@@ -96,14 +147,18 @@ async def grey_sources(product_id: UUID, warehouse_id: UUID, db: DBSession, user
     return ApiResponse(success=True, data=[dict(r) for r in rows])
 
 
+def _fail(e: BusinessRulesError):
+    raise HTTPException(404 if e.code == "NOT_FOUND" else 422, e.message)
+
+
 @router.post("", status_code=201)
 async def create_dyeing(body: DyeingCreate, db: DBSession, user: AuthUser):
     user.require("inventory.create")
     try:
         dyeing = await DyeingService(db).create(body, user.company_id, user.user_id)
     except BusinessRulesError as e:
-        raise HTTPException(400, e.message)
-    return ApiResponse(success=True, data=(await _out(db, [dyeing]))[0], message=f"Dyeing {dyeing.dyeing_number} recorded")
+        _fail(e)
+    return ApiResponse(success=True, data=_hide_costs(await _out(db, [dyeing]), user)[0], message=f"Dyeing {dyeing.dyeing_number} recorded")
 
 
 @router.get("/{dyeing_id}")
@@ -114,4 +169,32 @@ async def get_dyeing(dyeing_id: UUID, db: DBSession, user: AuthUser):
     )).scalar_one_or_none()
     if not row:
         raise HTTPException(404, "Dyeing not found")
-    return ApiResponse(success=True, data=(await _out(db, [row]))[0])
+    return ApiResponse(success=True, data=_hide_costs(await _out(db, [row]), user)[0])
+
+
+@router.put("/{dyeing_id}")
+async def update_dyeing(dyeing_id: UUID, body: DyeingCreate, db: DBSession, user: AuthUser):
+    """Correct a dyeing while none of its dyed fabric has been used: its stock
+    is taken back and booked again from the corrected figures."""
+    user.require("inventory.create")
+    try:
+        dyeing = await DyeingService(db).update(dyeing_id, body, user.company_id, user.user_id)
+    except BusinessRulesError as e:
+        _fail(e)
+    return ApiResponse(success=True, data=_hide_costs(await _out(db, [dyeing]), user)[0], message=f"Dyeing {dyeing.dyeing_number} corrected")
+
+
+class DyeingCancel(BaseModel):
+    reason: str | None = None
+
+
+@router.post("/{dyeing_id}/cancel")
+async def cancel_dyeing(dyeing_id: UUID, body: DyeingCancel, db: DBSession, user: AuthUser):
+    """Cancel a dyeing: grey fabric returns to stock and the colour batches
+    are removed. The record is kept, marked cancelled."""
+    user.require("inventory.create")
+    try:
+        dyeing = await DyeingService(db).cancel(dyeing_id, body.reason, user.company_id, user.user_id)
+    except BusinessRulesError as e:
+        _fail(e)
+    return ApiResponse(success=True, data=_hide_costs(await _out(db, [dyeing]), user)[0], message=f"Dyeing {dyeing.dyeing_number} cancelled")

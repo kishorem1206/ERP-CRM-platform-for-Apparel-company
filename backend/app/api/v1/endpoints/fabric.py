@@ -3,6 +3,7 @@ stock by batch and by SKU with reserved / available / FIFO value / age, a
 batch's ledger, and its traceability (supplier or the yarn batches it was
 made from, and the garment lots that used it)."""
 from datetime import date
+from types import SimpleNamespace
 from decimal import Decimal
 from uuid import UUID
 
@@ -18,6 +19,8 @@ from app.models.purchase import Vendor
 from app.schemas.base import ApiResponse
 from app.services.fabric_production import FabricProductionService
 from app.services.inventory import InventoryService
+from app.services.stock_references import attach_references
+from app.utils.search import like_contains
 
 router = APIRouter(prefix="/inventory", tags=["inventory"])
 # Yarn to Fabric Production sits in the Production module.
@@ -766,13 +769,25 @@ _UNTRACKED_SQL = """
 _UNTRACKED_GROUP = " GROUP BY p.product_type, t.product_id, p.name, p.code, t.variant_id, v.sku, t.warehouse_id, w.name, p.gsm, v.dia, p.construction, p.fabric_composition, p.fabric_type, u.abbreviation HAVING SUM(t.quantity * t.direction) > 0"
 
 
+_COST_KEYS = ("unit_cost", "value", "fifo_value", "avg_cost", "total_cost", "cost")
+
+
+def _hide_costs(rows: list[dict], user) -> list[dict]:
+    """Costs and values only for users with inventory.value, as on Stock
+    Balance and the Transaction Log."""
+    if user.has_permission("inventory.value"):
+        return rows
+    return [{k: (None if k in _COST_KEYS else v) for k, v in r.items()} for r in rows]
+
+
 @router.get("/batches")
 async def list_batches(
     db: DBSession, user: AuthUser, material_type: str | None = "fabric", product_id: UUID | None = None,
-    warehouse_id: UUID | None = None, colour: str | None = None, gsm: Decimal | None = None,
+    variant_id: str | None = None, warehouse_id: UUID | None = None, colour: str | None = None, gsm: Decimal | None = None,
     count: str | None = None, fabric_type: str | None = None, q: str | None = None, in_stock: bool = True,
 ):
-    """Stock by batch and warehouse, oldest first (FIFO order)."""
+    """Stock by batch and warehouse, oldest first (FIFO order). variant_id
+    narrows to one SKU; "none" means the item's stock with no SKU."""
     user.require("inventory.view")
     sql, params = _BATCH_SQL, {"c": str(user.company_id)}
     older = _UNTRACKED_SQL
@@ -780,25 +795,37 @@ async def list_batches(
         sql += " AND p.product_type = :mt"; older += " AND p.product_type = :mt"; params["mt"] = material_type
     if product_id:
         sql += " AND l.product_id = :p"; older += " AND t.product_id = :p"; params["p"] = str(product_id)
+    if variant_id == "none":
+        sql += " AND l.variant_id IS NULL"; older += " AND t.variant_id IS NULL"
+    elif variant_id:
+        try:
+            params["v"] = str(UUID(variant_id))
+        except ValueError:
+            raise HTTPException(422, "variant_id must be a SKU id or 'none'")
+        sql += " AND l.variant_id = :v"; older += " AND t.variant_id = :v"
     if warehouse_id:
         sql += " AND bal.warehouse_id = :w"; older += " AND t.warehouse_id = :w"; params["w"] = str(warehouse_id)
+    # User-typed text: % and _ are taken literally.
     if colour:
-        sql += " AND l.colour ILIKE :col"; older += " AND false"; params["col"] = f"%{colour}%"
+        sql += r" AND l.colour ILIKE :col ESCAPE '\'"; older += " AND false"; params["col"] = like_contains(colour)
     if gsm is not None:
         sql += " AND l.gsm = :gsm"; older += " AND p.gsm = :gsm"; params["gsm"] = gsm
     if count:
-        sql += " AND (l.yarn_count ILIKE :cnt OR p.name ILIKE :cnt)"; older += " AND p.name ILIKE :cnt"; params["cnt"] = f"%{count}%"
+        sql += r" AND (l.yarn_count ILIKE :cnt ESCAPE '\' OR p.name ILIKE :cnt ESCAPE '\')"
+        older += r" AND p.name ILIKE :cnt ESCAPE '\'"; params["cnt"] = like_contains(count)
     if fabric_type:
-        sql += " AND (p.fabric_type ILIKE :ft OR l.construction ILIKE :ft)"; older += " AND p.fabric_type ILIKE :ft"; params["ft"] = f"%{fabric_type}%"
+        sql += r" AND (p.fabric_type ILIKE :ft ESCAPE '\' OR l.construction ILIKE :ft ESCAPE '\')"
+        older += r" AND p.fabric_type ILIKE :ft ESCAPE '\'"; params["ft"] = like_contains(fabric_type)
     if q:
-        sql += " AND (p.name ILIKE :q OR p.code ILIKE :q OR l.lot_number ILIKE :q OR v.sku ILIKE :q OR l.supplier_batch_no ILIKE :q)"
-        older += " AND (p.name ILIKE :q OR p.code ILIKE :q OR v.sku ILIKE :q)"
-        params["q"] = f"%{q}%"
+        sql += (r" AND (p.name ILIKE :q ESCAPE '\' OR p.code ILIKE :q ESCAPE '\' OR l.lot_number ILIKE :q ESCAPE '\'"
+                r" OR v.sku ILIKE :q ESCAPE '\' OR l.supplier_batch_no ILIKE :q ESCAPE '\')")
+        older += r" AND (p.name ILIKE :q ESCAPE '\' OR p.code ILIKE :q ESCAPE '\' OR v.sku ILIKE :q ESCAPE '\')"
+        params["q"] = like_contains(q)
     if in_stock:
         sql += " AND bal.on_hand > 0"
     sql = f"SELECT * FROM (({sql}) UNION ALL ({older}{_UNTRACKED_GROUP})) x ORDER BY product_name, sku NULLS FIRST, received_date, lot_number"
     rows = (await db.execute(text(sql), params)).mappings().all()
-    return ApiResponse(success=True, data=[dict(r) for r in rows])
+    return ApiResponse(success=True, data=_hide_costs([dict(r) for r in rows], user))
 
 
 @router.get("/stock-by-sku")
@@ -820,7 +847,7 @@ async def stock_by_sku(db: DBSession, user: AuthUser, material_type: str = "fabr
     if warehouse_id:
         params["w"] = str(warehouse_id)
     rows = (await db.execute(text(sql), params)).mappings().all()
-    return ApiResponse(success=True, data=[dict(r) for r in rows])
+    return ApiResponse(success=True, data=_hide_costs([dict(r) for r in rows], user))
 
 
 @router.get("/fifo-sources")
@@ -837,12 +864,12 @@ async def fifo_sources(product_id: UUID, warehouse_id: UUID, db: DBSession, user
             FROM inventory_lots l LEFT JOIN product_variants v ON v.id = l.variant_id WHERE l.id = ANY(:ids)
         """), {"ids": batch_ids})).mappings():
             info[r["id"]] = dict(r)
-    return ApiResponse(success=True, data=[{
+    return ApiResponse(success=True, data=_hide_costs([{
         "inventory_lot_id": lid, "lot_number": info.get(lid, {}).get("lot_number") if lid else None,
         "label": info.get(lid, {}).get("lot_number") if lid else "Older stock (before batches)",
         **{k: v for k, v in info.get(lid, {}).items() if k != "id"},
         "unit_cost": cost, "available": qty,
-    } for lid, cost, qty in layers])
+    } for lid, cost, qty in layers], user))
 
 
 @router.get("/batches/{lot_id}")
@@ -881,7 +908,7 @@ async def batch_detail(lot_id: UUID, db: DBSession, user: AuthUser):
         source.update({"production": dict(fp) if fp else None, "yarn_batches": [dict(y) for y in yarns]})
     elif lot.source_type == "purchase" and lot.source_id:
         pe = (await db.execute(text("""
-            SELECT pe.id, pe.entry_number, pe.entry_date, po.po_number, ven.name AS supplier_name
+            SELECT pe.id, pe.entry_number, pe.entry_date, po.id AS po_id, po.po_number, ven.name AS supplier_name
             FROM purchase_entries pe LEFT JOIN purchase_orders po ON po.id = pe.purchase_order_id
             LEFT JOIN vendors ven ON ven.id = pe.vendor_id WHERE pe.id = :i
         """), {"i": str(lot.source_id)})).mappings().first()
@@ -904,11 +931,23 @@ async def batch_detail(lot_id: UUID, db: DBSession, user: AuthUser):
         FROM lot_material_allocations a JOIN production_lots pl ON pl.id = a.production_lot_id
         LEFT JOIN warehouses w ON w.id = a.warehouse_id WHERE a.inventory_lot_id = :l ORDER BY a.created_at
     """), {"l": str(lot_id)})).mappings().all()
+    # Each movement's document, with its page in the app.
+    ledger_rows = [SimpleNamespace(**dict(r), reference_link=None) for r in ledger]
+    for r in ledger_rows:
+        r.reference_number = r.reference_number or None
+    await attach_references(db, ledger_rows)
+    ledger_out = [vars(r) for r in ledger_rows]
+    yarn_batches = source.get("yarn_batches")
+    batch = {"id": lot.id, "lot_number": lot.lot_number, "unit_cost": lot.unit_cost, "material_type": lot.material_type,
+             "source_type": lot.source_type, "quality_status": lot.quality_status, "rejected_qty": lot.rejected_qty}
+    if not user.has_permission("inventory.value"):
+        batch["unit_cost"] = None
+        if yarn_batches:
+            source["yarn_batches"] = _hide_costs(yarn_batches, user)
     return ApiResponse(success=True, data={
-        "batch": {"id": lot.id, "lot_number": lot.lot_number, "unit_cost": lot.unit_cost, "material_type": lot.material_type,
-                  "source_type": lot.source_type, "quality_status": lot.quality_status, "rejected_qty": lot.rejected_qty},
-        "stock": [dict(r) for r in rows], "ledger": [dict(r) for r in ledger], "source": source,
-        "used_in_lots": [dict(r) for r in used_in], "made_into": [dict(r) for r in made_into],
+        "batch": batch,
+        "stock": _hide_costs([dict(r) for r in rows], user), "ledger": _hide_costs(ledger_out, user), "source": source,
+        "used_in_lots": _hide_costs([dict(r) for r in used_in], user), "made_into": [dict(r) for r in made_into],
         "reservations": [dict(r) for r in reservations],
     })
 

@@ -9,7 +9,7 @@ from sqlalchemy import select
 from app.api.v1.deps import AuthUser, DBSession
 from app.domain.business_rules import BusinessRulesError
 from app.models.inventory import InventoryTransaction
-from app.models.master import Product, ProductVariant, Warehouse
+from app.models.master import Product, ProductVariant, Unit, Warehouse
 from app.models.user import User
 from app.schemas.base import ApiResponse, PaginatedMeta
 from app.schemas.inventory import (
@@ -23,6 +23,7 @@ from app.schemas.inventory import (
 from app.services.sku import attach_skus
 from app.services.stock_references import attach_references
 from app.services.inventory import InventoryService
+from app.utils.dates import future_date_error
 
 router = APIRouter(prefix="/inventory", tags=["inventory"])
 
@@ -42,11 +43,42 @@ async def _enrich(db: DBSession, tx: InventoryTransaction) -> TransactionOut:
     return out
 
 
+async def _movement_product(
+    db: DBSession, user: AuthUser, product_id: UUID, variant_id: UUID | None, unit_id: UUID, transaction_date: date,
+) -> Product:
+    """Checks shared by every manual movement: the product is this company's
+    and switched on, the SKU is one of its own, the unit is the product's
+    own unit (there is no unit conversion), and the date isn't in the future."""
+    product = (await db.execute(
+        select(Product).where(Product.id == product_id, Product.company_id == user.company_id, Product.deleted_at.is_(None))
+    )).scalar_one_or_none()
+    if product is None:
+        raise HTTPException(404, "Product not found")
+    if not product.is_active:
+        raise HTTPException(422, f"{product.name} is switched off. Switch it on in Products before moving its stock.")
+    if variant_id is not None:
+        variant = (await db.execute(
+            select(ProductVariant).where(ProductVariant.id == variant_id, ProductVariant.product_id == product.id)
+        )).scalar_one_or_none()
+        if variant is None:
+            raise HTTPException(422, f"That SKU doesn't belong to {product.name}.")
+        if not variant.is_active:
+            raise HTTPException(422, f"SKU {variant.sku} is switched off.")
+    if product.unit_id is not None and unit_id != product.unit_id:
+        unit = (await db.execute(select(Unit.abbreviation, Unit.name).where(Unit.id == product.unit_id))).first()
+        label = (unit.abbreviation or unit.name) if unit else "its own unit"
+        raise HTTPException(422, f"{product.name} is kept in {label}. Enter the quantity in {label}.")
+    if (msg := future_date_error(transaction_date)):
+        raise HTTPException(422, msg)
+    return product
+
+
 # ── Manual Stock-In ────────────────────────────────────────────────────────────
 
 @router.post("/stock-in", status_code=201)
 async def stock_in(body: StockInRequest, db: DBSession, user: AuthUser):
-    user.require("inventory.create")
+    user.require("inventory.receive")
+    product = await _movement_product(db, user, body.product_id, body.variant_id, body.unit_id, body.transaction_date)
     svc = InventoryService(db)
     tx = await svc.receive(
         ReceiveParams(
@@ -57,7 +89,7 @@ async def stock_in(body: StockInRequest, db: DBSession, user: AuthUser):
             quantity=body.quantity,
             unit_id=body.unit_id,
             unit_cost=body.unit_cost,
-            material_type=body.material_type,
+            material_type=product.product_type,
             transaction_date=body.transaction_date,
             reference_type="manual",
             notes=body.notes,
@@ -71,7 +103,8 @@ async def stock_in(body: StockInRequest, db: DBSession, user: AuthUser):
 
 @router.post("/stock-out", status_code=201)
 async def stock_out(body: StockOutRequest, db: DBSession, user: AuthUser):
-    user.require("inventory.create")
+    user.require("inventory.issue")
+    product = await _movement_product(db, user, body.product_id, body.variant_id, body.unit_id, body.transaction_date)
     svc = InventoryService(db)
     try:
         tx = await svc.issue(
@@ -83,7 +116,7 @@ async def stock_out(body: StockOutRequest, db: DBSession, user: AuthUser):
                 quantity=body.quantity,
                 unit_id=body.unit_id,
                 unit_cost=body.unit_cost,
-                material_type=body.material_type,
+                material_type=product.product_type,
                 transaction_date=body.transaction_date,
                 reference_type="manual",
                 notes=body.notes,
@@ -99,9 +132,10 @@ async def stock_out(body: StockOutRequest, db: DBSession, user: AuthUser):
 
 @router.post("/transfer", status_code=201)
 async def transfer(body: TransferRequest, db: DBSession, user: AuthUser):
-    user.require("inventory.create")
+    user.require("inventory.transfer")
     if body.from_warehouse_id == body.to_warehouse_id:
         raise HTTPException(400, "Source and destination warehouse must differ")
+    product = await _movement_product(db, user, body.product_id, body.variant_id, body.unit_id, body.transaction_date)
     svc = InventoryService(db)
     try:
         out_tx, in_tx = await svc.transfer(
@@ -114,7 +148,7 @@ async def transfer(body: TransferRequest, db: DBSession, user: AuthUser):
                 quantity=body.quantity,
                 unit_id=body.unit_id,
                 unit_cost=body.unit_cost,
-                material_type=body.material_type,
+                material_type=product.product_type,
                 transaction_date=body.transaction_date,
                 notes=body.notes,
             ),
@@ -132,7 +166,8 @@ async def transfer(body: TransferRequest, db: DBSession, user: AuthUser):
 
 @router.post("/adjust", status_code=201)
 async def adjust(body: AdjustRequest, db: DBSession, user: AuthUser):
-    user.require("inventory.create")
+    user.require("inventory.adjust")
+    product = await _movement_product(db, user, body.product_id, body.variant_id, body.unit_id, body.transaction_date)
     svc = InventoryService(db)
     try:
         tx = await svc.adjust(
@@ -145,7 +180,7 @@ async def adjust(body: AdjustRequest, db: DBSession, user: AuthUser):
                 quantity=body.quantity,
                 unit_id=body.unit_id,
                 unit_cost=body.unit_cost,
-                material_type=body.material_type,
+                material_type=product.product_type,
                 transaction_date=body.transaction_date,
                 reason=body.reason,
             ),

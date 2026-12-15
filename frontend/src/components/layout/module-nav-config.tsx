@@ -180,8 +180,9 @@ export { Star as SavedFilterIcon };
  * Permission needed to open this exact path, for create and edit pages, which
  * have no module-level entry of their own. Undefined = no extra check.
  */
-export function requiredPathPermission(pathname: string): string | undefined {
-  if (/^\/inventory\/stock-movement$/.test(pathname)) return "inventory.create";
+export function requiredPathPermission(pathname: string): string | string[] | undefined {
+  // Any one of the movement permissions opens the page; it shows only the types allowed.
+  if (/^\/inventory\/stock-movement$/.test(pathname)) return ["inventory.receive", "inventory.issue", "inventory.transfer", "inventory.adjust"];
   if (/^\/(crm|sales)\/customers\/new$/.test(pathname)) return "sales.create";
   const mod = findActiveModule(pathname);
   if (/\/new(\/|$)/.test(pathname)) return mod.createPermission;
