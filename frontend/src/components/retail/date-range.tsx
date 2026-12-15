@@ -26,10 +26,10 @@ export function DateRangeBar({ from, to, onChange }: { from: string; to: string;
           </button>
         ))}
       </div>
-      <input type="date" value={from} max={to} onChange={(e) => e.target.value && onChange(e.target.value, to)}
+      <input type="date" value={from} max={to < daysAgo(0) ? to : daysAgo(0)} onChange={(e) => e.target.value && onChange(e.target.value, to)}
         className="rounded-lg border border-input bg-background px-2 py-1.5 text-xs" style={{ accentColor: RETAIL_ACCENT }} />
       <span className="text-xs text-muted-foreground">to</span>
-      <input type="date" value={to} min={from} onChange={(e) => e.target.value && onChange(from, e.target.value)}
+      <input type="date" value={to} min={from} max={daysAgo(0)} onChange={(e) => e.target.value && onChange(from, e.target.value)}
         className="rounded-lg border border-input bg-background px-2 py-1.5 text-xs" />
     </div>
   );

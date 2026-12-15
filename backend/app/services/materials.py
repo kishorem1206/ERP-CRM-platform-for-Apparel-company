@@ -331,17 +331,41 @@ class MaterialsService:
     async def list_lots(
         self, company_id: UUID, material_type: str | None = None,
         trim_type: str | None = None,
-        page: int = 1, page_size: int = 50,
+        page: int = 1, page_size: int = 50, q: str | None = None, sort: str = "newest",
     ) -> tuple[list[InventoryLot], int]:
-        q = select(InventoryLot).where(InventoryLot.company_id == company_id)
+        """One page of lots. `q` matches the lot number, item, SKU, colour,
+        invoice, supplier and specification (typed % and _ are literal)."""
+        from sqlalchemy import func, or_
+        from app.models.master import Product, ProductVariant
+        from app.models.purchase import Vendor
+        from app.utils.search import like_contains
+        stmt = select(InventoryLot).where(InventoryLot.company_id == company_id)
         if material_type:
-            q = q.where(InventoryLot.material_type == material_type)
+            stmt = stmt.where(InventoryLot.material_type == material_type)
         if trim_type:
-            q = q.where(InventoryLot.trim_type == trim_type)
-        from sqlalchemy import func
-        total = (await self.db.execute(select(func.count()).select_from(q.subquery()))).scalar() or 0
-        q = q.order_by(InventoryLot.created_at.desc()).offset((page - 1) * page_size).limit(page_size)
-        rows = (await self.db.execute(q)).scalars().all()
+            stmt = stmt.where(InventoryLot.trim_type == trim_type)
+        if q and q.strip():
+            pat = like_contains(q.strip())
+            fields = [InventoryLot.lot_number, InventoryLot.colour, InventoryLot.invoice_number, InventoryLot.yarn_count,
+                      InventoryLot.blend_composition, InventoryLot.fibre_type, InventoryLot.construction,
+                      InventoryLot.trim_type, InventoryLot.supplier_batch_no]
+            stmt = stmt.where(or_(
+                *[f.ilike(pat, escape="\\") for f in fields],
+                InventoryLot.product_id.in_(select(Product.id).where(
+                    Product.company_id == company_id,
+                    or_(Product.name.ilike(pat, escape="\\"), Product.code.ilike(pat, escape="\\")))),
+                InventoryLot.variant_id.in_(select(ProductVariant.id).where(ProductVariant.sku.ilike(pat, escape="\\"))),
+                InventoryLot.supplier_id.in_(select(Vendor.id).where(
+                    Vendor.company_id == company_id, Vendor.name.ilike(pat, escape="\\"))),
+            ))
+        total = (await self.db.execute(select(func.count()).select_from(stmt.subquery()))).scalar() or 0
+        order = {
+            "lot": [InventoryLot.lot_number.asc()],
+            "-lot": [InventoryLot.lot_number.desc()],
+            "oldest": [InventoryLot.created_at.asc()],
+        }.get(sort, [InventoryLot.created_at.desc()])
+        stmt = stmt.order_by(*order, InventoryLot.id).offset((page - 1) * page_size).limit(page_size)
+        rows = (await self.db.execute(stmt)).scalars().all()
         return list(rows), total
 
     async def list_trim_types(self, company_id: UUID) -> list[tuple[str, int]]:

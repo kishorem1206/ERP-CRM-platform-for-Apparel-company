@@ -26,12 +26,18 @@ function Reports() {
   const router = useRouter();
   const params = useSearchParams();
   const selected = params?.get("r") ?? "fabric_valuation";
-  const [[from, to], setRange] = useState(defaultRange);
+  // The range lives in the URL so a reload or a shared link keeps it.
+  const isDate = (v: string | null | undefined) => !!v && /^\d{4}-\d{2}-\d{2}$/.test(v);
+  const [defFrom, defTo] = defaultRange();
+  const from = isDate(params?.get("f")) ? params!.get("f")! : defFrom;
+  const to = isDate(params?.get("t")) ? params!.get("t")! : defTo;
+  const go = (r: string, f = from, t = to) => router.replace(`/inventory/fabric-reports?r=${r}&f=${f}&t=${t}`);
   const [busy, setBusy] = useState("");
   const [error, setError] = useState("");
 
   const list = useQuery({ queryKey: ["fabric-report-list"], queryFn: async () => (await api.get("/inventory/fabric-reports")).data.data as ReportMeta[] });
   const meta = (list.data ?? []).find((r) => r.key === selected);
+  const unknown = list.isSuccess && !meta;
   const ready = !!meta;
   const query = { from_date: from, to_date: to };
   const report = useQuery({
@@ -72,7 +78,7 @@ function Reports() {
       <div className="grid gap-5 lg:grid-cols-[260px_1fr]">
         <nav className="space-y-1">
           {(list.data ?? []).map((m) => (
-            <button key={m.key} onClick={() => router.replace(`/inventory/fabric-reports?r=${m.key}`)}
+            <button key={m.key} onClick={() => go(m.key)}
               className={`w-full text-left rounded-xl px-3 py-2 text-sm ${m.key === selected ? "bg-card border border-border font-semibold shadow-sm" : "text-muted-foreground hover:text-foreground hover:bg-muted/40"}`}>
               {m.title}
             </button>
@@ -97,11 +103,32 @@ function Reports() {
               </div>
             </div>
           )}
-          <div className="flex flex-wrap items-center gap-3">
-            {meta?.as_of ? <p className="text-xs text-muted-foreground">Shows the position as of today.</p> : <DateRangeBar from={from} to={to} onChange={(f, t) => setRange([f, t])} />}
-          </div>
+          {list.isLoading && <p className="text-sm text-muted-foreground">Loading reports…</p>}
+          {list.isError && (
+            <div className="rounded-2xl border border-destructive/30 bg-destructive/5 p-4 text-sm">
+              <p className="text-destructive">{parseApiError(list.error, "Couldn't load the reports.")}</p>
+              <button onClick={() => list.refetch()} className="mt-2 rounded-lg border border-border bg-card px-3 py-1.5 text-xs font-semibold hover:bg-muted">Try again</button>
+            </div>
+          )}
+          {unknown && (
+            <div className="rounded-2xl border border-border bg-card p-4 text-sm">
+              <p className="font-semibold">Report not found</p>
+              <p className="text-muted-foreground mt-1">There is no report called &ldquo;{selected}&rdquo;. Pick one from the list.</p>
+              <button onClick={() => go("fabric_valuation")} className="mt-2 rounded-lg border border-border bg-card px-3 py-1.5 text-xs font-semibold hover:bg-muted">Open Fabric FIFO Valuation</button>
+            </div>
+          )}
+          {meta && (
+            <div className="flex flex-wrap items-center gap-3">
+              {meta.as_of ? <p className="text-xs text-muted-foreground">Shows the position as of today.</p> : <DateRangeBar from={from} to={to} onChange={(f, t) => go(selected, f > defTo ? defTo : f, t > defTo ? defTo : t)} />}
+            </div>
+          )}
           {error && <p className="text-sm text-destructive">{error}</p>}
-          {report.isError && <p className="text-sm text-destructive">{parseApiError(report.error, "Could not run this report.")}</p>}
+          {report.isError && (
+            <div className="rounded-2xl border border-destructive/30 bg-destructive/5 p-4 text-sm">
+              <p className="text-destructive">{parseApiError(report.error, "Could not run this report.")}</p>
+              <button onClick={() => report.refetch()} className="mt-2 rounded-lg border border-border bg-card px-3 py-1.5 text-xs font-semibold hover:bg-muted">Try again</button>
+            </div>
+          )}
           {report.isLoading && ready && <p className="text-sm text-muted-foreground">Loading…</p>}
           {r && (
             <>

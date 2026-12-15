@@ -180,7 +180,13 @@ class LotOut(BaseModel):
     compositions: list[CompositionItemOut] = []
     fabric_variants: list[FabricVariantOut] = []
     trim_variants: list[TrimVariantOut] = []
-    stock_qty: Optional[Decimal] = None
+    stock_qty: Optional[Decimal] = None          # in stock now (ins less outs)
+    received_qty: Optional[Decimal] = None       # what the lot first received
+    received_date: Optional[date] = None
+    sku: Optional[str] = None                    # the SKU, else the item code
+    unit: Optional[str] = None
+    warehouse_name: Optional[str] = None
+    supplier_name: Optional[str] = None
     stock_product_ids: list[UUID] = []   # products this lot's stock records are under; see lot_stock_product_ids
     model_config = {"from_attributes": True, "populate_by_name": True}
 

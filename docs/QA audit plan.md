@@ -283,14 +283,14 @@ The counts are taken from each page's own files (buttons, pickers, inputs or tex
 | 31 | `/purchase/grn` | 8 | 6 | 8 | 2 | 2 | 3 | Pending | Pending | Pending | Pending |
 | 32 | `/purchase/grn/[id]` | 4 | 0 | 5 | 2 | 1 | 2 | Pending | Pending | Pending | Pending |
 | 33 | `/inventory` | 0 (12 links) | 0 | 0 | 0 | 0 | 0 | Failed | Failed | Passed | Fixed, retest passed (was 1 Medium, 3 Low) |
-| 34 | `/inventory/lots` | 5 | 0 | 1 | 0 | 1 | 0 | Pending | Pending | Pending | Pending |
+| 34 | `/inventory/lots` | 6 tabs + trim chips + pager | 1 | 1 | 0 | 1 | 0 | Passed | Passed | Passed | Fixed, retest passed (was 1 High, 4 Medium, 3 Low) |
 | 35 | `/inventory/lots/[id]` | 2 | 1 | 0 | 0 | 2 | 0 | Pending | Pending | Pending | Pending |
 | 36 | `/inventory/balance` | 3 | 4 | 1 | 0 | 1 | 0 | Failed | Failed | Passed | Fixed, retest passed (was 1 High, 1 Medium, 1 Low) |
 | 37 | `/inventory/transactions` | 6+ (tabs), pager | 2 | 1 | 2 | 1 | 0 | Passed | Passed | Passed | Fixed, retest passed (was 3 Medium, 4 Low) |
 | 38 | `/inventory/stock-movement` | 4 tabs + 3 + submit | 7 | 3 | 1 | 0 | 0 | Passed | Passed | Passed | Fixed, retest passed (was 1 High, 4 Medium, 5 Low) |
 | 39 | `/inventory/fabric-stock` | 5 tabs + 1 | 1 | 4 | 0 | 3 | 1 | Passed | Passed | Passed | Fixed, retest passed (was 1 High, 1 Medium, 5 Low) |
 | 40 | `/inventory/dyeing` | 6 | 5 | 4 | 1 | 1 | 1 | Passed | Passed | Passed | Fixed, retest passed (was 1 High, 3 Medium, 3 Low) |
-| 41 | `/inventory/fabric-reports` | 3 | 0 | 0 | 0 | 1 | 0 | Pending | Pending | Pending | Pending |
+| 41 | `/inventory/fabric-reports` | 9 reports + 6 ranges + 2 exports | 0 | 0 | 2 | 1 | 0 | Passed | Passed | Passed | Fixed, retest passed (was 1 High, 5 Medium, 2 Low) |
 
 **5. Production**
 
@@ -849,6 +849,145 @@ Company B received 10 kg of its own QA-FAB-001 at ₹99.
 - The costing, the SKU naming and the stock movements are correct (Y05–Y07, Y09).
 - The new colour SKUs show up in Fabric Stock.
 
+### 11.8 `/inventory/fabric-reports` (tested 15 Dec 2026)
+
+**Elements:**
+- **Side list:** 9 reports.
+  - Yarn: Purchase & Consumption, FIFO Valuation.
+  - Fabric: Production Batches, Purchase History, FIFO Valuation, Wastage & Rejection, Cost per Kg, Stock Ageing, Consumption by Garment Lot.
+- **Date range:** 6 preset buttons plus From and To date boxes. The 3 "as of today" reports have no range.
+- **Export:** Excel and PDF buttons.
+- **Output:** total cards and one table.
+- **Dropdowns:** none on this page. The presets are buttons, and the dates are plain browser date boxes, not the app's date picker.
+
+**Test data:**
+- **Company A (QA):** 8 fabric batches (59.9 kg, ₹7,248), 1 fabric GRN, and the dyeing batches from page 7. It has no yarn and no fabric productions.
+- **Yarn and fabric-production reports:** run read-only on the local copy of PERFECT APPAREL. That copy has 13 yarn batches, 3 draft fabric productions and 12 fabric issues to lots. Nothing was changed.
+- **Harness:** `qa-evidence/harness/fabric-reports.mjs`. Evidence is in `qa-evidence/fabric-reports/`.
+
+**Results:** 38 cases; 26 passed, 12 failed.
+
+| ID | Area | Case | Result |
+|---|---|---|---|
+| R01 | API | The list has 9 reports; each runs (owner) | Pass |
+| R02 | Data | Each report's totals equal the sum of its rows (6 reports with totals) | Pass |
+| R03 | Data | Company A: Fabric FIFO Valuation equals the Fabric Stock page (59.9 kg, ₹7,248) | Pass |
+| R04 | Data | Ageing value equals the valuation; the buckets add up to each row's total | Pass |
+| R05 | Data | PERFECT APPAREL (local copy): valuation equals stock on hand | **Fail** (D-055) |
+| R06 | Data | Yarn Purchase & Consumption reconciles: bought − used = in stock | **Fail** (D-056) |
+| R07 | Data | Cost per Kg: every batch counted as made, bought or other; no 0 kg rows with a price | **Fail** (D-057) |
+| R08 | Data | Consumption by Lot: returns taken off the value | **Fail** (D-058) |
+| R09 | Data | Fabric Production / Wastage show only real production | **Fail** (D-061) |
+| R10 | Export | All 18 exports (9 × Excel, PDF) are real files | Pass |
+| R11 | Export | The file name matches what was exported | **Fail** (D-060: an as-of valuation is named "…_20261116-20261215") |
+| R12 | API | An unknown report gives 404 "No such report" | Pass |
+| R13 | API | From after To gives 400 "The start date is after the end date." | Pass |
+| R14 | API | A bad date gives 422 | Pass |
+| R15 | API | A very wide range (1900–2100) runs | Pass |
+| R16 | API | Not logged in is refused | Pass (403, as on every page) |
+| R17 | Dates | "As of" date and ages follow India time | **Fail** (D-060: as-of date uses server UTC) |
+| R18 | Isolation | Company B sees none of A's batches. B's own "FAB00001" is "B fabric". | Pass |
+| R19 | Permissions | Viewer (no `inventory.value`): costs withheld on screen, in the API and in exports | **Fail** (D-054) |
+| R20 | UI | 9 reports in the side list; Fabric FIFO Valuation opens by default with "as of today" | Pass |
+| R21 | UI | Screen rows equal API rows (valuation 8 / 8, 90-day purchases 1 / 1) | Pass |
+| R22 | UI | Every report opens without an error | Pass |
+| R23 | UI | "Last 7 days" sends 9–15 Dec; "Last 90 days" matches the API | Pass |
+| R24 | UI | From after To (typed) shows "The start date is after the end date." | Pass |
+| R25 | UI | To date can't be in the future | **Fail** (D-060) |
+| R26 | UI | Excel and PDF download with a proper file name | Pass |
+| R27 | UI | An unknown `?r=` says so | **Fail** (D-059: blank) |
+| R28 | Errors | The report list failing is reported, with Try again | **Fail** (D-059: blank) |
+| R29 | Errors | A report failing is reported | Pass |
+| R30 | Errors | …with Try again | **Fail** (D-059) |
+| R31 | Phone | 390 px: no sideways scroll on the page; the table scrolls inside its box | Pass |
+| R32 | UI | Numbers right-aligned; dates as "15 Dec 2026"; "—" for blanks | Pass |
+| R33 | UI | The chosen range survives a reload | Fail (minor, in D-060) |
+| R34 | API | An unknown export format is refused | Fail (minor, in D-061: returns JSON) |
+| R35–R38 | Console | Only the errors the harness caused on purpose (400 from From after To, 500 from blocked calls) | Pass |
+
+**Defects:**
+
+| ID | Severity | Element | Expected | Actual | Root cause | Evidence | Recommended fix |
+|---|---|---|---|---|---|---|---|
+| D-054 | **High** (cost data) | Every report and both exports | Without `inventory.value`, a user sees no costs or values (as fixed in D-040 and D-047) | qa-a-viewer sees "FIFO value ₹7,248.00", the per-unit cost and the value of every batch. The API sends them, and the Excel export downloads with all costs. | `run_fabric_report` checks only `inventory.view` (`backend/app/api/v1/endpoints/fabric.py:964-988`) | R19, `viewer/01-viewer-valuation.png` | Without `inventory.value`, drop the money columns and totals on the server, for screen, Excel and PDF alike |
+| D-055 | Medium (wrong totals) | Yarn and Fabric FIFO Valuation, Ageing, Yarn "Stock value" | Every batch with stock is valued | On the PERFECT APPAREL local copy, batches YRN-26-0001 (50 kg yarn, ₹10,000) and FAB-26-0004 (500 kg fabric) are left out. Valuation shows 1,641.5 kg of yarn against 1,691.5 kg on hand, and 1,436.25 kg of fabric against 1,936.25 kg. Kishore_Yarn shows "In stock 50" at ₹0. | `_valuation` takes the item from the batch (`l.product_id`), not from the stock rows (`backend/app/services/fabric_reports.py:63-95`). Older batches made in the yarn / fabric batch form have no item linked (`inventory_lots.product_id` is NULL). The Fabric Stock page's `_BATCH_SQL` (`fabric.py:705-725`) has the same gap. | R05 | Take the item and SKU from the stock rows (`t.product_id`, `t.variant_id`) in both places. Optionally, with your approval, link those 2 batches to their items. Production has not been checked. |
+| D-056 | Medium | Yarn Purchase & Consumption | Bought − used equals stock, and the period can be read on its own | It counts only GRN / yarn-batch receipts and fabric-production use. Opening and manual stock, issues to garment lots, deliveries and adjustments are missing. Example: 30s RL bought 601, used 0, in stock 750. "In stock now" is today's stock even for a past period. | The SQL counts only `reference_type` `purchase_entry`, `lot` and `fabric_production` (`fabric_reports.py:113-129`). `closing_qty` covers all dates. | R06 | Columns: Opening (at From), Bought, Other in, Used in fabric, Issued to lots, Other out, Closing (at To), with value at FIFO |
+| D-057 | Medium | Fabric Cost per Kg | Each SKU's batches are split into made, bought and other, with a true quantity and range | Dyed, opening and manual batches count in Quantity but in neither Made nor Bought. QA-Fabric-30s-SJ-R2-34dia-Black shows 3.5 kg with 0 made and 0 bought. Batches created by a split or a transfer count as 0 kg but still set Lowest / Highest (30s-VL-SJ-Renamed-34dia-Black: 0 kg, Lowest ₹243.55). | Counts only `source_type` `production` / `purchase`. Quantity counts only `stock_in` / `adjustment` rows, while min/max cover every batch (`fabric_reports.py:220-242`). | R07 | Add "Dyed" and "Other" batch counts. Count `batch_split` / `transfer_in` receipts, or leave 0 kg batches out of min/max. |
+| D-058 | Medium | Fabric Consumption by Garment Lot | Value is what the lot actually used | Returns are shown but not deducted. MIS00006: 80 kg issued, 15 kg returned, Value ₹9,600 (should be ₹7,800). The totals (1,113.25 kg, ₹2,18,445.62) overstate use. | `total_cost` and `issued_qty` are taken from the issue line; `returned_qty` is only displayed (`fabric_reports.py:271-295`) | R08 | Add "Net used" and "Net value", and total on those |
+| D-059 | Medium | Page states | A failed load or a bad link says what happened | The report list failing leaves a blank page with only the date bar. An unknown `?r=` shows a blank panel. A failed report has a message but no Try again. | Only `list.data` is used and `list.isError` is never checked. With no `meta`, nothing renders (`frontend/src/app/(app)/inventory/fabric-reports/page.tsx:32-34, 78-88`). | R27, R28, R30; `05-list-error.png`, `04-bogus-report.png` | "Couldn't load the reports" with Try again; "Report not found", falling back to the first report; Try again on a failed report |
+| D-060 | Low | Dates and file names | India-time dates; file names that match the content | "As of" uses the server's UTC date (`date.today()`), so between midnight and 5:30 am it shows yesterday, while ages use India time. As-of exports are named with a 30-day range. The To box accepts future dates. The range is lost on reload. The boxes are plain browser date inputs, not the app's date picker. | `fabric.py:978-979` and `retail_reports.default_range` use `date.today()`. The filename always uses `start-end`. `DateRangeBar` sets no `max` and keeps the range in state only. | R11, R17, R25, R33 | Use `business_today()`; name as-of files "…_as_of_20261215"; cap To at today; keep the range in the URL |
+| D-061 | Low | Production and Wastage reports; export format | Only real work is listed; bad input is refused | All 3 draft productions are listed with blank figures, and Wastage lists their 9 "pending" steps. `format=csv` silently returns JSON. | Filters exclude only `cancelled` / `skipped` (`fabric_reports.py:149-150, 200-201`). `format` is not checked (`fabric.py:966`). | R09, R34 | Leave out drafts and pending steps (or add a Status filter); refuse unknown formats with 422 |
+
+**Notes:**
+- **What is right:** company isolation, the totals arithmetic, Company A's valuation matching Fabric Stock, ageing, all 18 exports, the date-range checks and the phone layout.
+- **Not defects:**
+  - The reports have no item, warehouse or SKU filter. That is a possible improvement.
+  - Not logged in returns 403 rather than 401. Every page does this.
+
+### 11.9 `/inventory/lots` Material Lots (tested 15 Dec 2026)
+
+**Elements:**
+- **Search box** (filters the rows already loaded).
+- **Type tabs:** All, Yarn, Fabric, Trims. The Trims tab adds trim-type chips.
+- **Table:** Lot #, Type, Specification, Product, Colour, Qty, Rate, Invoice. Clicking a row opens the lot.
+- **Prev / Next pager.**
+- **Dropdowns:** none on this page.
+
+**Test data:** Company A's 72 lots: 8 fabric, 56 trim, 2 packing, 6 finished goods and no yarn. Read-only; nothing was changed.
+- **Harness:** `qa-evidence/harness/material-lots.mjs`. Evidence is in `qa-evidence/material-lots/`.
+- **Viewer case:** a local token with `materials.view` but no `inventory.value` was used for it.
+
+**Results:** 36 cases; 21 passed, 15 failed.
+
+| ID | Area | Case | Result |
+|---|---|---|---|
+| L01 | API | The list pages through all 72 lots | Pass |
+| L02 | Data | Each lot's Qty equals its stock in the ledger (in − out) | **Fail** (D-062) |
+| L03 | API | page=0, page=-1, page_size=0 refused cleanly | **Fail** (D-067: 500) |
+| L04 | API | page_size=100000 is capped | **Fail** (D-067: returns everything) |
+| L05 | API | Unknown type gives an empty list; page=abc gives 422 | Pass |
+| L06 | Isolation | B's list has none of A's lots; B opening A's lot → 404 | Pass |
+| L07 | Permissions | `materials.view` without `inventory.value`: no rates | **Fail** (D-065) |
+| L08 | Permissions | Viewer without `materials.view`: no menu link | Pass |
+| L09 | Permissions | …and a direct visit says "no access" | **Fail** (D-066: says "No material lots found — add…") |
+| L10 | UI | Header count = API total (72) | Pass |
+| L11 | UI | One pager; all 50 rows of a page visible | **Fail** (D-064: 20 shown, plus a second pager) |
+| L12 | UI | Fabric / Trims / Yarn tab counts = API (8 / 56 / 0) | Pass |
+| L13 | UI | Trim-type chips match the API | Pass |
+| L14 | UI | Every kind of lot has a tab | **Fail** (D-068: 2 packing and 6 finished-goods lots only under All) |
+| L15 | UI | Type label readable | **Fail** (D-068: "Finished_good") |
+| L16 | Data | FAB00005 shows 0.5 kg (2 in, 1.5 out) | **Fail** (D-062: 3.5 kg) |
+| L17 | Search | A lot on page 1 by number | Pass |
+| L18 | Search | A lot on page 2 by number | **Fail** (D-063: not found; header still "72 records") |
+| L19 | Search | By product name | **Fail** (D-063) |
+| L20 | Search | No match says so | Pass (but see D-069 on the wording) |
+| L21 | UI | Page 2 shows lots 51–72 | **Fail** (D-064: 20 of 22, inner pager again) |
+| L22 | UI | Lots of different SKUs can be told apart | **Fail** (D-069: FAB00006–8 all "QA Fabric 30s SJ R2", no SKU) |
+| L23 | UI | Qty has its unit | **Fail** (D-069: trims "1", finished goods "30") |
+| L24 | UI | Sort by Lot # | Pass (sorts only the loaded page; see D-064) |
+| L25 | UI | Row opens `/inventory/lots/{id}` | Pass |
+| L26 | Errors | A failed load says so, with Try again | **Fail** (D-066) |
+| L27 | UI | The "add" the empty text mentions exists on the page | **Fail** (D-069) |
+| L28 | Phone | 390 px: no page-level sideways scroll | Pass |
+| L29–L36 | Console | No console errors besides the forced 500; isolation and paging repeat checks | Pass |
+
+**Defects:**
+
+| ID | Severity | Element | Expected | Actual | Root cause | Evidence | Recommended fix |
+|---|---|---|---|---|---|---|---|
+| D-062 | **High** (wrong stock) | Qty column | The stock the lot has now | Ins and outs are added together. FAB00005 shows 3.5 kg; it has 0.5. FAB00002 shows 22; it has 18. TRM00053 shows 11; it has 1. PKG-00001 shows 400; it is used up (0). Yarn lots show bags × kg per bag, which is what was received, never what is left. | `SUM(quantity)` without `direction` (`backend/app/api/v1/endpoints/materials.py:108-113`). The yarn branch uses `bags * kg_per_bag` (`frontend/src/app/(app)/inventory/lots/page.tsx`, Qty column). | L02, L16 | `SUM(quantity * direction)` per lot; show "Received" and "In stock" for every type, yarn included |
+| D-063 | Medium | Search | Finds any lot by number, item, SKU, colour, invoice or supplier | It searches only the 50 lots loaded, and only number and specification fields. A lot on page 2 or a search by item name finds nothing, while the header still says "72 records". | Client-side filter over `data` (`page.tsx:113-122`); the API has no `q` | L18, L19 | Search on the server (`q`, with `like_contains`), reset to page 1, and count the matches |
+| D-064 | Medium | Paging and sort | One pager over all lots, "Showing 1–50 of 72"; sort covers every lot | The server sends 50, then the table pages them again by 20. Lots 21–50 sit behind an inner pager under an outer Prev / "Page 1" / Next with no total. Sorting Lot # reorders only the 50 loaded. | `DataTable` keeps its default `pageSize = 20` inside the server page (`components/shared/data-table.tsx:34`) | L11, L21, L24 | One server pager (as on the Transaction Log), with server sort, newest first by default |
+| D-065 | Medium (cost data) | Rate column | Rates only with `inventory.value`, as on every other stock page | The list and the lot API send `unit_cost` to anyone with `materials.view`. The "Testing" role in PERFECT APPAREL (local copy) has that without `inventory.value`. Zero rates show as "₹0.00" because the value arrives as the string "0.0000". | `list_lots` and `get_lot` never check `inventory.value` (`materials.py:89-163`) | L07 | Blank `unit_cost` without `inventory.value` and hide the Rate column; show "—" for no rate |
+| D-066 | Medium | Page states | A failed load, or no access, says so | Both show "0 records" and "No material lots found — add yarn, fabric, or trims to begin" | Only `isLoading` is used; errors are ignored (`page.tsx:92-101`) | L09, L26; `04-load-error.png`, `viewer/01-viewer.png` | Error box with Try again; "You don't have access to material lots" on 403 |
+| D-067 | Low | API paging | Bad paging values are refused; page size is capped | page=0, -1 or page_size=0 gives a 500; page_size=100000 returns every lot | `page` / `page_size` are plain ints (`materials.py:94-95`); a negative offset reaches the database | L03, L04 | `Query(ge=1)` and `page_size le=200` |
+| D-068 | Low | Type tabs and labels | Every kind of lot can be filtered, with plain names | The 2 packing and 6 finished-goods lots have no tab. Finished goods show as "Finished_good". The subtitle says "Yarn, fabric, and trim stock". | `TYPE_FILTERS` lists 3 types; `TypeDot` only capitalises the raw value (`page.tsx:15-33, 56-61`) | L14, L15 | Add Packing and Finished goods tabs, with labels from one map, and reword the subtitle |
+| D-069 | Low | Columns and empty text | A lot is identifiable, and empty text points somewhere real | No SKU: three 34dia-Black lots all read "QA Fabric 30s SJ R2". There is no warehouse, received date or supplier. Trims and finished goods show no unit. The empty text says "add yarn, fabric, or trims to begin", but the page has no add button (that is in Create, or a GRN). | Columns built from lot fields only; the unit only for trims and fabric (`page.tsx:124-180`) | L22, L23, L27 | Add SKU, Warehouse, Received and Supplier columns, and the item's unit. Use empty text like "No lots yet. Lots are created when stock is received (GRN, Stock In or Create)." |
+
+**Notes:**
+- Isolation, the tab counts, the trim chips, opening a lot and the phone layout are right.
+- The lot detail page (`/inventory/lots/[id]`) is the next tracker row and was not tested here.
+
 ## 12. Fixes for pages 1–3 (approved 14 Dec 2026)
 
 All 22 defects from pages 1–3 are fixed. Each was retested in the browser (`qa-evidence/fix-verification/`, 18 of 18 checks; D-012 is checked by the tests below), and the backend suite passes (120 of 120, including 8 new tests in `backend/tests/test_qa_fixes.py`). Not yet committed or deployed.
@@ -999,3 +1138,69 @@ Backend tests `tests/test_stock_movement.py` (4): positive quantities and the 0 
 Backend tests: `tests/test_fabric_stock_qa.py` (costs hidden, SKU filter, literal search, document links) and `tests/test_dyeing_qa.py` (3: gain limit, future date and supplier refused; correct and cancel with stock and audit checks, and refused once dyed fabric is used; costs hidden and list search/paging).
 
 **Also fixed while doing this:** the audit-log helper (`app/services/audit.py`) failed when a field was in the new values but not the old; and migration 089's id was longer than the 32 characters `alembic_version` allows, so it was renamed `089_inventory_move_perms` before it was ever deployed.
+
+## 19. Fixes for page 8, `/inventory/fabric-reports` (approved 15 Dec 2026)
+
+| Defect | Fix |
+|---|---|
+| D-054 | Without `inventory.value`, the server leaves the money columns and totals out of every report. This applies to the screen, Excel and PDF alike (`hide_money` in `app/services/fabric_reports.py`). The viewer still sees quantities, ages and batch details. |
+| D-055 | Valuation, ageing and the yarn report take the item and SKU from the stock rows, not from the batch. Batches with no item linked are now valued. The Fabric Stock page's batch query has the same fix. On the local PERFECT APPAREL copy, valuation now equals stock on hand: 1,691.5 kg of yarn and 1,936.25 kg of fabric. **The two unlinked batches were not changed.** |
+| D-056 | **Decision: full yarn layout.** The yarn report is now "Yarn Purchase & Consumption" with these columns: Opening (stock and FIFO value at From), Bought, Other in, Used in fabric, Issued to lots, Other out, Closing (stock and FIFO value at To). Every movement falls in exactly one column, so opening + in − out = closing. Batch splits and transfers move stock inside the company and are left out. |
+| D-057 | Cost per Kg counts Made, Bought, Dyed and Other batches, with a Dyed / kg column. A batch's quantity is what it first received, including opening splits. Batches that only moved stock are left out, so no row shows 0 kg with a price. |
+| D-058 | Consumption by Lot adds Net used and Net value (issued less returned). The totals are Issued, Returned, Net used and Net value. |
+| D-059 | A failed report list shows the error with Try again. An unknown report shows "Report not found" with a button to open the valuation. A failed report has Try again. |
+| D-060 | "As of" and the default range use India time. As-of exports are named "…_as_of_20261215". The From and To dates are kept in the URL, so a reload, a shared link or a switch to another report keeps them. The To date stops at today, and a typed future date is pulled back to today. The date bar is shared with the Retail reports, so they get the same limit. |
+| D-061 | Fabric Production and Wastage list only started or finished work: no drafts and no pending steps. An unknown export format is refused with 422. |
+
+**Retest (15 Dec 2026):** 28 of 28 passed (`qa-evidence/harness/fabric-reports-retest.mjs`, local QA Co A, owner and viewer, read-only). It covers:
+- the viewer seeing no costs, in the API, the screen and Excel;
+- valuation matching Fabric Stock;
+- the new yarn, cost-per-kg and lot columns;
+- the as-of date and file names;
+- the range kept on reload and on switching reports;
+- the future To date;
+- the error states with Try again;
+- no unexpected console errors.
+
+The yarn and fabric-production reports were also checked read-only on the local PERFECT APPAREL copy. All 6 yarns reconcile, and the 3 draft productions are no longer listed.
+
+Backend test: `tests/test_fabric_reports_qa.py`. It covers:
+- a batch with no item linked is valued and listed;
+- the yarn report reconciles (opening 20, out 5, closing 15; ₹1,000 → ₹750);
+- the viewer gets no money columns, in JSON or Excel;
+- the India-time as-of date and file name;
+- the unknown format is refused.
+
+## 20. Fixes for page 9, `/inventory/lots` (approved 15 Dec 2026)
+
+| Defect | Fix |
+|---|---|
+| D-062 | Each lot's stock is its ins less its outs. "Qty received" (the first receipt, not counting transfers) and "In stock" are shown for every type, yarn included; "Used up" when nothing is left. The lot API (`GET /materials/lots`, `/materials/lots/{id}`) returns `stock_qty`, `received_qty` and `received_date`. |
+| D-063 | Search runs on the server, over every lot. It matches lot number, item name or code, SKU, colour, invoice, supplier, supplier batch and specification; typed % and _ are literal. The header counts the matches, and paging restarts at 1. |
+| D-064 | One server pager, "Showing 1–50 of 72", with Previous / Next. The table no longer pages again inside it. A Sort dropdown (Newest first, Oldest first, Lot number A–Z / Z–A) sorts on the server. |
+| D-065 | Without `inventory.value`, the list, the lot API and the link-item response leave `unit_cost` blank, and the Rate column is hidden. A rate of 0 shows as "—". |
+| D-066 | A failed load shows the error with Try again, never the "No lots" text. A user without `materials.view` who opens the page directly sees "You don't have access to material lots." |
+| D-067 | `page` must be at least 1, and `page_size` between 1 and 200 (422 otherwise). |
+| D-068 | Tabs for Packing and Finished goods; labels from one map ("Finished good"); new subtitle. |
+| D-069 | New columns: Item / SKU, Warehouse, Received date, Supplier. Quantities carry the item's unit; if the item has none, the unit recorded on its stock rows is used. The empty text now says where lots come from (GRN, Stock In or the Create menu), and a search with no match says so. |
+
+**Retest (15 Dec 2026):** 26 of 26 passed (`qa-evidence/harness/material-lots-retest.mjs`, local QA Co A, owner and viewer, read-only). It covers:
+- every lot's stock against the ledger;
+- no rates without `inventory.value`;
+- bad paging;
+- one pager, both pages;
+- the Sort dropdown: options, search, and sorting across all lots;
+- search by a page-2 lot, item name and SKU, and the no-match text;
+- the Packing and Finished goods tabs and labels;
+- FAB00005 received 2 kg, in stock 0.5 kg;
+- the new columns and units;
+- the error state with Try again;
+- the no-access message;
+- opening a lot, the phone layout, and no unexpected console errors.
+
+Backend test: `tests/test_material_lots_qa.py`. It covers:
+- stock after 10 in and 4 out is 6;
+- server search by item name, with "_" taken literally;
+- rates hidden in the list and on one lot without `inventory.value`;
+- bad paging refused;
+- the sort.

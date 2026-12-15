@@ -1,11 +1,10 @@
 """Materials endpoints: yarn, fabric, trims, fabric runs, lots."""
 from uuid import UUID
 
-from fastapi import APIRouter, HTTPException
-from sqlalchemy import func, select
+from fastapi import APIRouter, HTTPException, Query
+from sqlalchemy import select
 
 from app.api.v1.deps import AuthUser, DBSession
-from app.models.inventory import InventoryTransaction
 from app.models.master import Brand, Product
 from app.schemas.base import ApiResponse, PaginatedMeta
 from app.schemas.materials import (
@@ -86,58 +85,73 @@ async def list_trim_types(db: DBSession, user: AuthUser):
     return ApiResponse(success=True, data=[{"trim_type": t, "count": c} for t, c in rows])
 
 
+_LOT_EXTRAS_SQL = """
+    SELECT l.id,
+           COALESCE(SUM(t.quantity * t.direction), 0) AS stock_qty,
+           COALESCE(NULLIF(SUM(t.quantity) FILTER (WHERE t.direction = 1 AND t.transaction_type <> 'transfer_in'), 0),
+                    SUM(t.quantity) FILTER (WHERE t.direction = 1)) AS received_qty,
+           COALESCE(l.received_date, l.invoice_date, l.created_at::date) AS received_date,
+           COALESCE(v.sku, p.code) AS sku, COALESCE(u.abbreviation, l.trim_unit, (array_agg(tu.abbreviation) FILTER (WHERE tu.abbreviation IS NOT NULL))[1]) AS unit,
+           w.name AS warehouse_name, ven.name AS supplier_name, p.name AS product_name
+    FROM inventory_lots l
+    LEFT JOIN inventory_transactions t ON t.lot_id = l.id AND t.company_id = l.company_id
+    LEFT JOIN units tu ON tu.id = t.unit_id
+    LEFT JOIN products p ON p.id = l.product_id
+    LEFT JOIN product_variants v ON v.id = l.variant_id
+    LEFT JOIN units u ON u.id = p.unit_id
+    LEFT JOIN warehouses w ON w.id = l.warehouse_id
+    LEFT JOIN vendors ven ON ven.id = l.supplier_id
+    WHERE l.company_id = :c AND l.id = ANY(:ids)
+    GROUP BY l.id, l.received_date, l.invoice_date, l.created_at, v.sku, p.code, u.abbreviation, l.trim_unit, w.name, ven.name, p.name
+"""
+
+
+async def _lot_rows(db, user, lots) -> list[LotOut]:
+    """LotOut for each lot, with its stock (ins less outs), what it received,
+    SKU, unit, warehouse and supplier. Rates only with inventory.value."""
+    from sqlalchemy import text
+    ids = [lt.id for lt in lots]
+    extras = {}
+    if ids:
+        res = await db.execute(text(_LOT_EXTRAS_SQL), {"c": str(user.company_id), "ids": ids})
+        extras = {r["id"]: r for r in res.mappings().all()}
+    brand_ids = {lt.brand_id for lt in lots if lt.brand_id}
+    brands = {}
+    if brand_ids:
+        brands = {b.id: b.name for b in await db.execute(select(Brand.id, Brand.name).where(Brand.id.in_(brand_ids)))}
+    see_cost = user.has_permission("inventory.value")
+    out = []
+    for lt in lots:
+        o = LotOut.model_validate(lt)
+        x = extras.get(lt.id) or {}
+        for k in ("stock_qty", "received_qty", "received_date", "sku", "unit", "warehouse_name", "supplier_name", "product_name"):
+            setattr(o, k, x.get(k))
+        o.brand_name = brands.get(lt.brand_id)
+        if not see_cost:
+            o.unit_cost = None
+        out.append(o)
+    return out
+
+
 @router.get("/lots")
 async def list_lots(
     db: DBSession, user: AuthUser,
     material_type: str | None = None,
     trim_type: str | None = None,
-    page: int = 1,
-    page_size: int = 50,
+    q: str | None = None,
+    sort: str = "newest",
+    page: int = Query(1, ge=1),
+    page_size: int = Query(50, ge=1, le=200),
 ):
+    """Lots, newest first (sort=lot / -lot / oldest), searchable with q."""
     user.require("materials.view")
-    svc = MaterialsService(db)
-    rows, total = await svc.list_lots(
+    rows, total = await MaterialsService(db).list_lots(
         user.company_id, material_type=material_type, trim_type=trim_type,
-        page=page, page_size=page_size,
+        page=page, page_size=page_size, q=q, sort=sort,
     )
-
-    # Compute stock per lot from the ledger
-    lot_ids = [r.id for r in rows]
-    stock_map: dict[str, float] = {}
-    if lot_ids:
-        stock_rows = await db.execute(
-            select(InventoryTransaction.lot_id, func.sum(InventoryTransaction.quantity).label("qty"))
-            .where(InventoryTransaction.lot_id.in_(lot_ids))
-            .group_by(InventoryTransaction.lot_id)
-        )
-        stock_map = {str(row.lot_id): float(row.qty or 0) for row in stock_rows}
-
-    # Resolve linked product names in one batch — same source of truth the
-    # Products catalog itself uses, so a lot's category can never silently
-    # drift from the product it's linked to.
-    product_ids = {r.product_id for r in rows if r.product_id}
-    product_name_map: dict[str, str] = {}
-    if product_ids:
-        product_rows = await db.execute(select(Product.id, Product.name).where(Product.id.in_(product_ids)))
-        product_name_map = {str(p.id): p.name for p in product_rows}
-
-    brand_ids = {r.brand_id for r in rows if r.brand_id}
-    brand_name_map: dict[str, str] = {}
-    if brand_ids:
-        brand_rows = await db.execute(select(Brand.id, Brand.name).where(Brand.id.in_(brand_ids)))
-        brand_name_map = {str(b.id): b.name for b in brand_rows}
-
-    data = []
-    for r in rows:
-        out = LotOut.model_validate(r)
-        out.stock_qty = stock_map.get(str(r.id))
-        out.product_name = product_name_map.get(str(r.product_id)) if r.product_id else None
-        out.brand_name = brand_name_map.get(str(r.brand_id)) if r.brand_id else None
-        data.append(out)
-
     return ApiResponse(
         success=True,
-        data=data,
+        data=await _lot_rows(db, user, rows),
         meta=PaginatedMeta(page=page, page_size=page_size, total=total),
     )
 
@@ -145,7 +159,6 @@ async def list_lots(
 @router.get("/lots/{lot_id}")
 async def get_lot(lot_id: UUID, db: DBSession, user: AuthUser):
     user.require("materials.view")
-    from sqlalchemy import select
     from app.models.inventory import InventoryLot
     result = await db.execute(
         select(InventoryLot).where(
@@ -156,9 +169,7 @@ async def get_lot(lot_id: UUID, db: DBSession, user: AuthUser):
     lot = result.scalar_one_or_none()
     if not lot:
         raise HTTPException(404, "Lot not found")
-    out = LotOut.model_validate(lot)
-    out.product_name = await _resolve_product_name(db, lot.product_id)
-    out.brand_name = await _resolve_brand_name(db, lot.brand_id)
+    out = (await _lot_rows(db, user, [lot]))[0]
     out.stock_product_ids = await MaterialsService(db).lot_stock_product_ids(lot.id)
     return ApiResponse(success=True, data=out)
 
@@ -172,9 +183,7 @@ async def link_lot_product(lot_id: UUID, body: LotProductUpdate, db: DBSession, 
         raise HTTPException(404, "Lot not found")
     await db.commit()
     await db.refresh(lot)
-    out = LotOut.model_validate(lot)
-    out.product_name = await _resolve_product_name(db, lot.product_id)
-    out.brand_name = await _resolve_brand_name(db, lot.brand_id)
+    out = (await _lot_rows(db, user, [lot]))[0]
     out.stock_product_ids = await svc.lot_stock_product_ids(lot.id)
     return ApiResponse(success=True, data=out)
 

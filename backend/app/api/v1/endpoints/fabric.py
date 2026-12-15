@@ -2,7 +2,7 @@
 stock by batch and by SKU with reserved / available / FIFO value / age, a
 batch's ledger, and its traceability (supplier or the yarn batches it was
 made from, and the garment lots that used it)."""
-from datetime import date
+from datetime import date, timedelta
 from types import SimpleNamespace
 from decimal import Decimal
 from uuid import UUID
@@ -705,6 +705,7 @@ async def close_production(production_id: UUID, db: DBSession, user: AuthUser):
 _BATCH_SQL = """
     WITH bal AS (
         SELECT t.lot_id, t.warehouse_id,
+               (array_agg(t.product_id))[1] AS product_id, (array_agg(t.variant_id))[1] AS variant_id,
                SUM(t.quantity * t.direction) AS on_hand,
                SUM(CASE WHEN t.direction = 1 AND t.transaction_type IN ('stock_in', 'adjustment') THEN t.quantity ELSE 0 END) AS received,
                SUM(CASE WHEN t.direction = -1 AND t.reference_type IN ('material_issue', 'fabric_production') THEN t.quantity ELSE 0 END) AS issued
@@ -716,8 +717,8 @@ _BATCH_SQL = """
         FROM lot_material_allocations WHERE company_id = :c AND status = 'reserved'
         GROUP BY inventory_lot_id, warehouse_id
     )
-    SELECT l.id, l.lot_number, l.material_type, l.product_id, p.name AS product_name, p.code AS product_code,
-           l.variant_id, v.sku, bal.warehouse_id, w.name AS warehouse_name, loc.name AS location_name,
+    SELECT l.id, l.lot_number, l.material_type, p.id AS product_id, p.name AS product_name, p.code AS product_code,
+           v.id AS variant_id, v.sku, bal.warehouse_id, w.name AS warehouse_name, loc.name AS location_name,
            l.source_type, l.source_id, l.supplier_id, ven.name AS supplier_name, l.invoice_number, l.supplier_batch_no,
            COALESCE(l.received_date, l.invoice_date, l.created_at::date) AS received_date, l.manufactured_date,
            l.colour, l.gsm, l.diameter_inches AS dia, l.yarn_count, l.construction AS knit_type,
@@ -730,8 +731,8 @@ _BATCH_SQL = """
            u.abbreviation AS unit
     FROM bal
     JOIN inventory_lots l ON l.id = bal.lot_id
-    JOIN products p ON p.id = l.product_id
-    LEFT JOIN product_variants v ON v.id = l.variant_id
+    JOIN products p ON p.id = COALESCE(l.product_id, bal.product_id)
+    LEFT JOIN product_variants v ON v.id = CASE WHEN l.product_id IS NULL THEN bal.variant_id ELSE l.variant_id END
     LEFT JOIN warehouses w ON w.id = bal.warehouse_id
     LEFT JOIN warehouse_locations loc ON loc.id = l.location_id
     LEFT JOIN vendors ven ON ven.id = l.supplier_id
@@ -794,15 +795,15 @@ async def list_batches(
     if material_type:
         sql += " AND p.product_type = :mt"; older += " AND p.product_type = :mt"; params["mt"] = material_type
     if product_id:
-        sql += " AND l.product_id = :p"; older += " AND t.product_id = :p"; params["p"] = str(product_id)
+        sql += " AND p.id = :p"; older += " AND t.product_id = :p"; params["p"] = str(product_id)
     if variant_id == "none":
-        sql += " AND l.variant_id IS NULL"; older += " AND t.variant_id IS NULL"
+        sql += " AND v.id IS NULL"; older += " AND t.variant_id IS NULL"
     elif variant_id:
         try:
             params["v"] = str(UUID(variant_id))
         except ValueError:
             raise HTTPException(422, "variant_id must be a SKU id or 'none'")
-        sql += " AND l.variant_id = :v"; older += " AND t.variant_id = :v"
+        sql += " AND v.id = :v"; older += " AND t.variant_id = :v"
     if warehouse_id:
         sql += " AND bal.warehouse_id = :w"; older += " AND t.warehouse_id = :w"; params["w"] = str(warehouse_id)
     # User-typed text: % and _ are taken literally.
@@ -964,19 +965,30 @@ async def list_fabric_reports(user: AuthUser):
 @router.get("/fabric-reports/{key}")
 async def run_fabric_report(key: str, db: DBSession, user: AuthUser, from_date: date | None = None,
                             to_date: date | None = None, format: str = "json"):
-    """One yarn / fabric report as JSON, Excel (format=xlsx) or PDF (format=pdf)."""
+    """One yarn / fabric report as JSON, Excel (format=xlsx) or PDF (format=pdf).
+    Without inventory.value the money columns and totals are left out, on
+    screen and in the files alike."""
     user.require("inventory.view")
     from fastapi.responses import Response
     from app.models.company import Company
-    from app.services.fabric_reports import REPORTS, FabricReports
-    from app.services.retail_reports import default_range, to_pdf, to_xlsx
-    start, end = default_range(from_date, to_date)
+    from app.services.fabric_reports import REPORTS, FabricReports, hide_money
+    from app.services.retail_reports import to_pdf, to_xlsx
+    from app.utils.dates import business_today
+    if format not in ("json", "xlsx", "pdf"):
+        raise HTTPException(422, "format must be json, xlsx or pdf")
+    today = business_today()
+    end = to_date or today
+    start = from_date or (end - timedelta(days=29))
     try:
         report = await FabricReports(db).run(key, user.company_id, start, end)
     except BusinessRulesError as e:
         _fail(e)
-    subtitle = "As of " + date.today().strftime("%d %b %Y") if REPORTS[key].get("as_of") else f"{start:%d %b %Y} – {end:%d %b %Y}"
-    filename = f"{report['title'].replace(' ', '_').replace('&', 'and')}_{start:%Y%m%d}-{end:%Y%m%d}"
+    if not user.has_permission("inventory.value"):
+        report = hide_money(report)
+    as_of = bool(REPORTS[key].get("as_of"))
+    subtitle = f"As of {today:%d %b %Y}" if as_of else f"{start:%d %b %Y} – {end:%d %b %Y}"
+    stem = report["title"].replace(" ", "_").replace("&", "and")
+    filename = f"{stem}_as_of_{today:%Y%m%d}" if as_of else f"{stem}_{start:%Y%m%d}-{end:%Y%m%d}"
     if format == "xlsx":
         return Response(content=to_xlsx(report, subtitle),
                         media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",

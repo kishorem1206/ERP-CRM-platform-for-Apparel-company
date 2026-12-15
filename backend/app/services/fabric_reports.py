@@ -9,7 +9,7 @@ is shown as "Older stock" at the average of those receipts.
 Same report shape as Retail ({title, columns, rows, totals}) so the screen,
 Excel and PDF all match; exports reuse retail_reports.to_xlsx / to_pdf.
 """
-from datetime import date
+from datetime import date, timedelta
 from decimal import Decimal
 from typing import Any
 from uuid import UUID
@@ -21,7 +21,7 @@ from app.domain.business_rules import BusinessRulesError
 ZERO = Decimal("0")
 
 REPORTS: dict[str, dict[str, Any]] = {
-    "yarn_movement": {"title": "Yarn Purchase & Consumption", "description": "Yarn bought, used in fabric production and in stock, per yarn."},
+    "yarn_movement": {"title": "Yarn Purchase & Consumption", "description": "Per yarn: opening stock, bought, used in fabric, issued to lots, other moves and closing stock, with FIFO values."},
     "yarn_valuation": {"title": "Yarn FIFO Valuation", "description": "Every yarn batch in stock at its own cost.", "as_of": True},
     "fabric_production": {"title": "Fabric Production Batches", "description": "Each yarn-to-fabric production: yarn in, fabric out, cost per kg."},
     "fabric_purchases": {"title": "Fabric Purchase History", "description": "Fabric received on GRNs, batch by batch, at landed cost."},
@@ -29,7 +29,7 @@ REPORTS: dict[str, dict[str, Any]] = {
     "fabric_wastage": {"title": "Fabric Wastage & Rejection", "description": "Loss at each process against its tolerance."},
     "fabric_cost_per_kg": {"title": "Fabric Cost per Kg", "description": "Batches received per fabric SKU: made vs bought, cost per kg."},
     "fabric_ageing": {"title": "Fabric Stock Ageing", "description": "Fabric in stock by how long it has been held.", "as_of": True},
-    "fabric_by_lot": {"title": "Fabric Consumption by Garment Lot", "description": "Fabric batches issued to each production lot, at FIFO cost."},
+    "fabric_by_lot": {"title": "Fabric Consumption by Garment Lot", "description": "Fabric batches issued to each production lot, less returns, at FIFO cost."},
 }
 
 
@@ -39,6 +39,16 @@ def _col(key: str, header: str, kind: str = "text") -> dict:
 
 def _total(label: str, value, kind: str = "money") -> dict:
     return {"label": label, "value": value, "type": kind}
+
+
+def hide_money(report: dict) -> dict:
+    """The report without its money columns and totals, for users who may
+    see stock but not its cost (no inventory.value)."""
+    money = {c["key"] for c in report["columns"] if c["type"] == "money"}
+    return {**report,
+            "columns": [c for c in report["columns"] if c["key"] not in money],
+            "rows": [{k: v for k, v in r.items() if k not in money} for r in report["rows"]],
+            "totals": [t for t in report["totals"] if t["type"] != "money"]}
 
 
 class FabricReports:
@@ -61,15 +71,18 @@ class FabricReports:
         return {"key": key, "title": REPORTS[key]["title"], **out}
 
     # Batches with stock, valued FIFO; untracked stock is one "Older stock" row.
-    async def _valuation(self, cid: str, kind: str) -> list[dict]:
-        return await self._rows("""
+    # The item and SKU come from the stock rows, not the batch: batches made in
+    # the older yarn / fabric batch form may have no item linked.
+    async def _valuation(self, cid: str, kind: str, as_of: date | None = None) -> list[dict]:
+        upto = "AND t.transaction_date <= :asof" if as_of else ""
+        return await self._rows(f"""
             WITH tracked AS (
-                SELECT l.id AS lot_id, l.lot_number, l.product_id, l.variant_id, t.warehouse_id,
+                SELECT l.id AS lot_id, l.lot_number, t.product_id, t.variant_id, t.warehouse_id,
                        SUM(t.quantity * t.direction) AS qty, l.unit_cost,
                        COALESCE(l.received_date, l.invoice_date, l.created_at::date) AS received_date, l.source_type
                 FROM inventory_transactions t JOIN inventory_lots l ON l.id = t.lot_id
-                WHERE t.company_id = :cid
-                GROUP BY l.id, l.lot_number, l.product_id, l.variant_id, t.warehouse_id, l.unit_cost, received_date, l.source_type
+                WHERE t.company_id = :cid {upto}
+                GROUP BY l.id, l.lot_number, t.product_id, t.variant_id, t.warehouse_id, l.unit_cost, received_date, l.source_type
                 HAVING SUM(t.quantity * t.direction) > 0
             ), untracked AS (
                 SELECT NULL::uuid AS lot_id, 'Older stock' AS lot_number, t.product_id, t.variant_id, t.warehouse_id,
@@ -78,12 +91,12 @@ class FabricReports:
                          / NULLIF(SUM(CASE WHEN t.direction = 1 THEN t.quantity END), 0) AS unit_cost,
                        MIN(t.transaction_date) AS received_date, 'before batches' AS source_type
                 FROM inventory_transactions t
-                WHERE t.company_id = :cid AND t.lot_id IS NULL
+                WHERE t.company_id = :cid AND t.lot_id IS NULL {upto}
                 GROUP BY t.product_id, t.variant_id, t.warehouse_id
                 HAVING SUM(t.quantity * t.direction) > 0
             )
-            SELECT x.lot_number, p.name AS product, COALESCE(v.sku, p.code) AS sku, w.name AS warehouse, x.source_type, x.received_date,
-                   GREATEST(0, (now() AT TIME ZONE 'Asia/Kolkata')::date - x.received_date) AS age_days, x.qty, ROUND(x.unit_cost, 4) AS unit_cost,
+            SELECT x.product_id, x.lot_number, p.name AS product, COALESCE(v.sku, p.code) AS sku, w.name AS warehouse, x.source_type, x.received_date,
+                   GREATEST(0, COALESCE(CAST(:asof AS date), (now() AT TIME ZONE 'Asia/Kolkata')::date) - x.received_date) AS age_days, x.qty, ROUND(x.unit_cost, 4) AS unit_cost,
                    ROUND(x.qty * COALESCE(x.unit_cost, 0), 2) AS value
             FROM (SELECT * FROM tracked UNION ALL SELECT * FROM untracked) x
             JOIN products p ON p.id = x.product_id
@@ -91,7 +104,7 @@ class FabricReports:
             LEFT JOIN warehouses w ON w.id = x.warehouse_id
             WHERE p.product_type = :kind
             ORDER BY p.name, v.sku NULLS FIRST, x.received_date
-        """, cid=cid, kind=kind)
+        """, cid=cid, kind=kind, asof=as_of)
 
     async def _valuation_report(self, cid: str, kind: str) -> dict:
         rows = await self._valuation(cid, kind)
@@ -109,38 +122,61 @@ class FabricReports:
     async def fabric_valuation(self, cid, start, end):
         return await self._valuation_report(cid, "fabric")
 
+    # Every movement is in exactly one column, so
+    # opening + bought + other in - used - issued - other out = closing.
+    # Batch splits and transfers move stock within the company and are left out.
     async def yarn_movement(self, cid, start, end):
         rows = await self._rows("""
-            SELECT p.name AS yarn,
-                   SUM(CASE WHEN t.direction = 1 AND t.reference_type IN ('purchase_entry', 'lot') THEN t.quantity ELSE 0 END) AS purchased_qty,
-                   SUM(CASE WHEN t.direction = 1 AND t.reference_type IN ('purchase_entry', 'lot') THEN t.total_cost ELSE 0 END) AS purchased_value,
-                   SUM(CASE WHEN t.reference_type = 'fabric_production' THEN t.quantity ELSE 0 END)
-                     - SUM(CASE WHEN t.reference_type = 'fabric_production_return' THEN t.quantity ELSE 0 END) AS consumed_qty,
-                   SUM(CASE WHEN t.reference_type = 'fabric_production' THEN t.total_cost ELSE 0 END)
-                     - SUM(CASE WHEN t.reference_type = 'fabric_production_return' THEN t.total_cost ELSE 0 END) AS consumed_value,
-                   (SELECT COALESCE(SUM(t2.quantity * t2.direction), 0) FROM inventory_transactions t2
-                     WHERE t2.product_id = p.id AND t2.company_id = :cid) AS closing_qty
-            FROM products p
-            LEFT JOIN inventory_transactions t ON t.product_id = p.id AND t.company_id = :cid
-                 AND t.transaction_date BETWEEN :f AND :t
+            WITH m AS (
+                SELECT t.product_id, t.transaction_date AS d, t.quantity * t.direction AS q,
+                       COALESCE(t.total_cost, t.quantity * t.unit_cost, 0) * t.direction AS v, t.direction,
+                       CASE WHEN t.reference_type IN ('purchase_entry', 'lot') THEN 'bought'
+                            WHEN t.reference_type IN ('fabric_production', 'fabric_production_return') THEN 'used'
+                            WHEN t.reference_type IN ('material_issue', 'mis_return') THEN 'issued'
+                            ELSE 'other' END AS kind
+                FROM inventory_transactions t
+                WHERE t.company_id = :cid AND t.transaction_date <= :t
+                  AND t.transaction_type NOT IN ('batch_split', 'transfer_in', 'transfer_out')
+            )
+            SELECT p.id AS product_id, p.name AS yarn,
+                   COALESCE(SUM(m.q) FILTER (WHERE m.d < :f), 0) AS opening_qty,
+                   COALESCE(SUM(m.q) FILTER (WHERE m.d >= :f AND m.kind = 'bought'), 0) AS bought_qty,
+                   COALESCE(SUM(m.v) FILTER (WHERE m.d >= :f AND m.kind = 'bought'), 0) AS bought_value,
+                   COALESCE(SUM(m.q) FILTER (WHERE m.d >= :f AND m.kind = 'other' AND m.direction = 1), 0) AS other_in_qty,
+                   COALESCE(-SUM(m.q) FILTER (WHERE m.d >= :f AND m.kind = 'used'), 0) AS used_qty,
+                   COALESCE(-SUM(m.v) FILTER (WHERE m.d >= :f AND m.kind = 'used'), 0) AS used_value,
+                   COALESCE(-SUM(m.q) FILTER (WHERE m.d >= :f AND m.kind = 'issued'), 0) AS issued_qty,
+                   COALESCE(-SUM(m.v) FILTER (WHERE m.d >= :f AND m.kind = 'issued'), 0) AS issued_value,
+                   COALESCE(-SUM(m.q) FILTER (WHERE m.d >= :f AND m.kind = 'other' AND m.direction = -1), 0) AS other_out_qty,
+                   COALESCE(SUM(m.q), 0) AS closing_qty,
+                   COUNT(*) FILTER (WHERE m.d >= :f) AS moves
+            FROM products p JOIN m ON m.product_id = p.id
             WHERE p.company_id = :cid AND p.product_type = 'yarn'
-            GROUP BY p.id, p.name
-            HAVING COUNT(t.id) > 0 OR (SELECT COALESCE(SUM(t2.quantity * t2.direction), 0) FROM inventory_transactions t2
-                                       WHERE t2.product_id = p.id AND t2.company_id = :cid) <> 0
+            GROUP BY p.id, p.name, p.code
             ORDER BY p.name
         """, cid=cid, f=start, t=end)
-        closing: dict = {}
-        for v in await self._valuation(cid, "yarn"):
-            closing[v["product"]] = closing.get(v["product"], ZERO) + Decimal(v["value"] or 0)
+        rows = [r for r in rows if r["moves"] or r["opening_qty"] or r["closing_qty"]]
+
+        async def values(as_of):
+            out: dict = {}
+            for v in await self._valuation(cid, "yarn", as_of):
+                out[v["product_id"]] = out.get(v["product_id"], ZERO) + Decimal(v["value"] or 0)
+            return out
+        opening, closing = await values(start - timedelta(days=1)), await values(end)
         for r in rows:
-            r["closing_value"] = closing.get(r["yarn"], ZERO)
+            r["opening_value"] = opening.get(r["product_id"], ZERO)
+            r["closing_value"] = closing.get(r["product_id"], ZERO)
         return {
-            "columns": [_col("yarn", "Yarn"), _col("purchased_qty", "Bought (qty)", "qty"), _col("purchased_value", "Bought (₹)", "money"),
-                        _col("consumed_qty", "Used in fabric (qty)", "qty"), _col("consumed_value", "Used (₹, FIFO)", "money"),
-                        _col("closing_qty", "In stock now", "qty"), _col("closing_value", "Stock value (FIFO)", "money")],
+            "columns": [_col("yarn", "Yarn"), _col("opening_qty", "Opening", "qty"), _col("opening_value", "Opening (₹)", "money"),
+                        _col("bought_qty", "Bought", "qty"), _col("bought_value", "Bought (₹)", "money"),
+                        _col("other_in_qty", "Other in", "qty"), _col("used_qty", "Used in fabric", "qty"),
+                        _col("used_value", "Used (₹, FIFO)", "money"), _col("issued_qty", "Issued to lots", "qty"),
+                        _col("issued_value", "Issued (₹, FIFO)", "money"), _col("other_out_qty", "Other out", "qty"),
+                        _col("closing_qty", "Closing", "qty"), _col("closing_value", "Closing (₹, FIFO)", "money")],
             "rows": rows,
-            "totals": [_total("Bought", self._sum(rows, "purchased_value")), _total("Used", self._sum(rows, "consumed_value")),
-                       _total("In stock", self._sum(rows, "closing_value"))],
+            "totals": [_total("Opening", self._sum(rows, "opening_value")), _total("Bought", self._sum(rows, "bought_value")),
+                       _total("Used in fabric", self._sum(rows, "used_value")), _total("Issued to lots", self._sum(rows, "issued_value")),
+                       _total("Closing", self._sum(rows, "closing_value"))],
         }
 
     async def fabric_production(self, cid, start, end):
@@ -157,7 +193,7 @@ class FabricReports:
             FROM fabric_productions fp JOIN products p ON p.id = fp.product_id
             LEFT JOIN product_variants v ON v.id = fp.variant_id
             LEFT JOIN inventory_lots ol ON ol.id = fp.output_lot_id
-            WHERE fp.company_id = :cid AND fp.status <> 'cancelled'
+            WHERE fp.company_id = :cid AND fp.status IN ('in_process', 'completed')
               AND COALESCE(fp.completed_date, fp.start_date, fp.created_at::date) BETWEEN :f AND :t
             ORDER BY day, fp.production_number
         """, cid=cid, f=start, t=end)
@@ -213,7 +249,7 @@ class FabricReports:
             JOIN fabric_productions fp ON fp.id = pr.production_id
             JOIN products p ON p.id = fp.product_id
             LEFT JOIN vendors ven ON ven.id = pr.vendor_id
-            WHERE fp.company_id = :cid AND fp.status <> 'cancelled' AND pr.status <> 'skipped'
+            WHERE fp.company_id = :cid AND fp.status IN ('in_process', 'completed') AND pr.status IN ('in_process', 'completed')
               AND COALESCE(pr.completed_date, pr.start_date, fp.created_at::date) BETWEEN :f AND :t
             ORDER BY fp.production_number, pr.seq
         """, cid=cid, f=start, t=end)
@@ -228,31 +264,46 @@ class FabricReports:
             "totals": [_total("Wastage", self._sum(rows, "wastage_qty"), "qty"), _total("Rejected", self._sum(rows, "rejected_qty"), "qty")],
         }
 
+    # A batch's quantity is what it first received (stock in, opening split,
+    # adjustment); batches that only moved stock (transfers) are left out.
     async def fabric_cost_per_kg(self, cid, start, end):
         rows = await self._rows("""
+            WITH rec AS (
+                SELECT t.lot_id, (array_agg(t.product_id))[1] AS product_id, (array_agg(t.variant_id))[1] AS variant_id,
+                       SUM(t.quantity) AS qty
+                FROM inventory_transactions t
+                WHERE t.company_id = :cid AND t.lot_id IS NOT NULL AND t.direction = 1
+                  AND t.transaction_type IN ('stock_in', 'adjustment', 'batch_split', 'receipt')
+                GROUP BY t.lot_id
+            )
             SELECT p.name AS fabric, COALESCE(v.sku, p.code) AS sku,
                    COUNT(*) FILTER (WHERE l.source_type = 'production') AS made_batches,
                    COUNT(*) FILTER (WHERE l.source_type = 'purchase') AS bought_batches,
+                   COUNT(*) FILTER (WHERE l.source_type = 'dyeing') AS dyed_batches,
+                   COUNT(*) FILTER (WHERE l.source_type NOT IN ('production', 'purchase', 'dyeing')) AS other_batches,
                    SUM(r.qty) AS qty, ROUND(SUM(r.qty * l.unit_cost) / NULLIF(SUM(r.qty), 0), 2) AS avg_cost,
                    ROUND(MIN(l.unit_cost), 2) AS min_cost, ROUND(MAX(l.unit_cost), 2) AS max_cost,
                    ROUND(SUM(r.qty * l.unit_cost) FILTER (WHERE l.source_type = 'production')
                          / NULLIF(SUM(r.qty) FILTER (WHERE l.source_type = 'production'), 0), 2) AS made_cost,
                    ROUND(SUM(r.qty * l.unit_cost) FILTER (WHERE l.source_type = 'purchase')
-                         / NULLIF(SUM(r.qty) FILTER (WHERE l.source_type = 'purchase'), 0), 2) AS bought_cost
-            FROM inventory_lots l
-            JOIN products p ON p.id = l.product_id
-            LEFT JOIN product_variants v ON v.id = l.variant_id
-            JOIN LATERAL (SELECT COALESCE(SUM(t.quantity), 0) AS qty FROM inventory_transactions t
-                          WHERE t.lot_id = l.id AND t.direction = 1 AND t.transaction_type IN ('stock_in', 'adjustment')) r ON true
-            WHERE l.company_id = :cid AND p.product_type = 'fabric' AND l.unit_cost IS NOT NULL
+                         / NULLIF(SUM(r.qty) FILTER (WHERE l.source_type = 'purchase'), 0), 2) AS bought_cost,
+                   ROUND(SUM(r.qty * l.unit_cost) FILTER (WHERE l.source_type = 'dyeing')
+                         / NULLIF(SUM(r.qty) FILTER (WHERE l.source_type = 'dyeing'), 0), 2) AS dyed_cost
+            FROM rec r
+            JOIN inventory_lots l ON l.id = r.lot_id
+            JOIN products p ON p.id = r.product_id
+            LEFT JOIN product_variants v ON v.id = r.variant_id
+            WHERE l.company_id = :cid AND p.product_type = 'fabric' AND l.unit_cost IS NOT NULL AND r.qty > 0
               AND COALESCE(l.received_date, l.invoice_date, l.created_at::date) BETWEEN :f AND :t
-            GROUP BY p.name, v.sku, p.code ORDER BY p.name, v.sku NULLS FIRST
+            GROUP BY p.id, p.name, v.id, v.sku, p.code ORDER BY p.name, v.sku NULLS FIRST
         """, cid=cid, f=start, t=end)
         return {
-            "columns": [_col("fabric", "Fabric"), _col("sku", "SKU"), _col("made_batches", "Made batches", "int"),
-                        _col("bought_batches", "Bought batches", "int"), _col("qty", "Quantity", "qty"),
+            "columns": [_col("fabric", "Fabric"), _col("sku", "SKU"), _col("made_batches", "Made", "int"),
+                        _col("bought_batches", "Bought", "int"), _col("dyed_batches", "Dyed", "int"),
+                        _col("other_batches", "Other", "int"), _col("qty", "Quantity", "qty"),
                         _col("avg_cost", "Avg cost / kg", "money"), _col("made_cost", "Made / kg", "money"),
-                        _col("bought_cost", "Bought / kg", "money"), _col("min_cost", "Lowest", "money"), _col("max_cost", "Highest", "money")],
+                        _col("bought_cost", "Bought / kg", "money"), _col("dyed_cost", "Dyed / kg", "money"),
+                        _col("min_cost", "Lowest", "money"), _col("max_cost", "Highest", "money")],
             "rows": rows,
             "totals": [_total("Quantity", self._sum(rows, "qty"), "qty")],
         }
@@ -284,8 +335,10 @@ class FabricReports:
     async def fabric_by_lot(self, cid, start, end):
         rows = await self._rows("""
             SELECT pl.lot_number, CASE WHEN coalesce(s.code, '') IN ('', s.name) THEN s.name ELSE s.code || ' · ' || s.name END AS style, mi.issue_number, mi.issue_date AS day, p.name AS fabric, COALESCE(v.sku, p.code) AS sku,
-                   l.lot_number AS batch, l.source_type, it.issued_qty AS qty, it.unit_cost, it.total_cost,
-                   COALESCE(it.returned_qty, 0) AS returned_qty
+                   l.lot_number AS batch, l.source_type, it.issued_qty AS qty, it.unit_cost,
+                   COALESCE(it.returned_qty, 0) AS returned_qty,
+                   it.issued_qty - COALESCE(it.returned_qty, 0) AS net_qty,
+                   ROUND((it.issued_qty - COALESCE(it.returned_qty, 0)) * COALESCE(it.unit_cost, 0), 2) AS net_value
             FROM material_issue_items it
             JOIN material_issues mi ON mi.id = it.material_issue_id
             JOIN production_lots pl ON pl.id = mi.production_lot_id
@@ -299,8 +352,9 @@ class FabricReports:
         return {
             "columns": [_col("lot_number", "Lot"), _col("style", "Style"), _col("day", "Date", "date"), _col("issue_number", "MIS"),
                         _col("fabric", "Fabric"), _col("sku", "SKU"), _col("batch", "Batch"), _col("source_type", "Source"),
-                        _col("qty", "Issued", "qty"), _col("returned_qty", "Returned", "qty"),
-                        _col("unit_cost", "FIFO cost", "money"), _col("total_cost", "Value", "money")],
+                        _col("qty", "Issued", "qty"), _col("returned_qty", "Returned", "qty"), _col("net_qty", "Net used", "qty"),
+                        _col("unit_cost", "FIFO cost", "money"), _col("net_value", "Net value", "money")],
             "rows": rows,
-            "totals": [_total("Fabric issued", self._sum(rows, "qty"), "qty"), _total("Value", self._sum(rows, "total_cost"))],
+            "totals": [_total("Issued", self._sum(rows, "qty"), "qty"), _total("Returned", self._sum(rows, "returned_qty"), "qty"),
+                       _total("Net used", self._sum(rows, "net_qty"), "qty"), _total("Net value", self._sum(rows, "net_value"))],
         }
