@@ -936,12 +936,56 @@ class StageOut(BaseModel):
     weight_per_piece: Decimal | None = None
     effective_rate_per_kg: Decimal | None = None
     operations: list["StageOperationOut"] = []
+    sub_processes: list["StageSubProcessOut"] = []
+    # True when the stage's rate_per_pc is the total of its sub-process rates
+    # (then it is set through the sub-processes, not directly).
+    rate_from_sub_processes: bool = False
     sizes: list[StageSizeOut] = []
     # What still looks unrecorded on this stage — shown as a warning (not a
     # block) when the user marks it complete.
     completion_warnings: list[str] = []
     entries: list[StageEntryOut] = []
     challans: list[StageChallanOut] = []
+    model_config = {"from_attributes": True}
+
+
+_RATE = Field(None, ge=0, le=10_000_000)
+
+
+class StageSubProcessCreate(BaseModel):
+    """Add a sub-process (operation) to one lot stage."""
+    model_config = {"str_strip_whitespace": True}
+    name: str = Field(..., min_length=1, max_length=100)
+    min_rate: Decimal | None = _RATE
+    max_rate: Decimal | None = _RATE
+    planned_rate: Decimal | None = _RATE
+    rate_per_pc: Decimal | None = _RATE
+    rate_reason: str | None = Field(None, max_length=500)
+
+
+class StageSubProcessUpdate(BaseModel):
+    """Edit a lot stage's sub-process; only the fields sent change (send null to clear one)."""
+    model_config = {"str_strip_whitespace": True}
+    name: str | None = Field(None, min_length=1, max_length=100)
+    min_rate: Decimal | None = _RATE
+    max_rate: Decimal | None = _RATE
+    planned_rate: Decimal | None = _RATE
+    rate_per_pc: Decimal | None = _RATE
+    rate_reason: str | None = Field(None, max_length=500)
+
+
+class StageSubProcessOut(BaseModel):
+    id: UUID
+    seq: int
+    name: str
+    min_rate: Decimal | None = None
+    max_rate: Decimal | None = None
+    planned_rate: Decimal | None = None
+    rate_per_pc: Decimal | None = None
+    rate_reason: str | None = None
+    from_style: bool = False          # copied from the style (vs added on this lot)
+    out_of_band: bool = False         # rate below min or above max
+    amount: Decimal | None = None     # rate × the stage's accepted pieces
     model_config = {"from_attributes": True}
 
 

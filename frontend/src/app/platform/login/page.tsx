@@ -1,5 +1,5 @@
 "use client";
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
 import { useForm } from "react-hook-form";
 import { zodResolver } from "@hookform/resolvers/zod";
@@ -25,6 +25,12 @@ export default function PlatformLoginPage() {
   const { register, handleSubmit, formState: { errors, isSubmitting } } = useForm<FormData>({
     resolver: zodResolver(schema),
   });
+
+  // Already signed in (and the session still works): straight to Companies.
+  useEffect(() => {
+    if (!localStorage.getItem(PLATFORM_TOKEN_KEY)) return;
+    platformApi.get("/auth/me").then(() => router.replace("/platform/companies")).catch(() => {});
+  }, [router]);
 
   function signedIn(token: string) {
     localStorage.setItem(PLATFORM_TOKEN_KEY, token);
@@ -73,8 +79,10 @@ export default function PlatformLoginPage() {
         {sessionId ? (
           <form onSubmit={onVerify} className="space-y-4 bg-card border rounded-xl p-6">
             <div className="space-y-1">
-              <label className="text-sm font-medium">Authentication code</label>
+              <label htmlFor="pl-code" className="text-sm font-medium">Authentication code</label>
               <input
+                id="pl-code"
+                autoComplete="one-time-code"
                 value={code}
                 onChange={(e) => setCode(e.target.value.replace(/\D/g, "").slice(0, 6))}
                 inputMode="numeric"
@@ -90,17 +98,24 @@ export default function PlatformLoginPage() {
             >
               {verifying ? "Verifying…" : "Verify"}
             </button>
+            <button
+              type="button"
+              onClick={() => { setSessionId(null); setCode(""); setError(null); }}
+              className="w-full text-xs text-muted-foreground hover:underline"
+            >
+              Back to sign in
+            </button>
           </form>
         ) : (
           <form onSubmit={handleSubmit(onSubmit)} className="space-y-4 bg-card border rounded-xl p-6">
             <div className="space-y-1">
-              <label className="text-sm font-medium">Email</label>
-              <input {...register("email")} type="email" autoComplete="username" className={input} />
+              <label htmlFor="pl-email" className="text-sm font-medium">Email</label>
+              <input id="pl-email" {...register("email")} type="email" autoComplete="username" className={input} />
               {errors.email && <p className="text-xs text-violet-500">{errors.email.message}</p>}
             </div>
             <div className="space-y-1">
-              <label className="text-sm font-medium">Password</label>
-              <input {...register("password")} type="password" autoComplete="current-password" className={input} />
+              <label htmlFor="pl-password" className="text-sm font-medium">Password</label>
+              <input id="pl-password" {...register("password")} type="password" autoComplete="current-password" maxLength={256} className={input} />
               {errors.password && <p className="text-xs text-violet-500">{errors.password.message}</p>}
             </div>
             {error && (

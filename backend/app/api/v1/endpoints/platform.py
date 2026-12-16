@@ -8,10 +8,11 @@ from datetime import datetime, timedelta, timezone
 from uuid import UUID
 
 from fastapi import APIRouter, HTTPException, Query, Request
-from pydantic import BaseModel, EmailStr
+from pydantic import BaseModel, EmailStr, Field
 from sqlalchemy import func, select, update
 
 from app.api.v1.deps import DBSession
+from app.api.v1.endpoints.auth import LOCKED_MESSAGE, MAX_PASSWORD, _spend_password_check
 from app.api.v1.platform_deps import PlatformAdminUser
 from app.core.config import settings
 from app.core.security import (
@@ -52,7 +53,7 @@ def _raise(e: PlatformError):
 
 class LoginBody(BaseModel):
     email: EmailStr
-    password: str
+    password: str = Field(max_length=MAX_PASSWORD)
 
 
 class Verify2FABody(BaseModel):
@@ -65,7 +66,7 @@ class CodeBody(BaseModel):
 
 
 class PasswordBody(BaseModel):
-    password: str
+    password: str = Field(max_length=MAX_PASSWORD)
 
 
 async def _start_session(db, admin: PlatformAdmin) -> dict:
@@ -91,14 +92,22 @@ async def platform_login(body: LoginBody, request: Request, db: DBSession):
         select(PlatformAdmin).where(func.lower(PlatformAdmin.email) == normalize_email(body.email))
     )).scalar_one_or_none()
     if not admin or not admin.is_active:
+        _spend_password_check(body.password)  # an unknown email takes as long as a known one
         raise _invalid()
-    if admin.locked_until and admin.locked_until > datetime.now(timezone.utc):
-        raise HTTPException(status_code=401, detail={"code": "ACCOUNT_LOCKED", "message": "Account temporarily locked."})
+    now = datetime.now(timezone.utc)
+    if admin.locked_until and admin.locked_until > now:
+        raise HTTPException(status_code=401, detail={"code": "ACCOUNT_LOCKED", "message": LOCKED_MESSAGE})
     if not verify_password(body.password, admin.hashed_password):
-        admin.failed_login_count = (admin.failed_login_count or 0) + 1
+        # A lock that has run out starts the count again.
+        expired = bool(admin.locked_until and admin.locked_until <= now)
+        admin.failed_login_count = (0 if expired else (admin.failed_login_count or 0)) + 1
+        if expired:
+            admin.locked_until = None
         if admin.failed_login_count >= MAX_FAILED_ATTEMPTS:
-            admin.locked_until = datetime.now(timezone.utc) + timedelta(minutes=LOCKOUT_MINUTES)
+            admin.locked_until = now + timedelta(minutes=LOCKOUT_MINUTES)
         await db.commit()
+        if admin.failed_login_count >= MAX_FAILED_ATTEMPTS:
+            raise HTTPException(status_code=401, detail={"code": "ACCOUNT_LOCKED", "message": LOCKED_MESSAGE})
         raise _invalid()
     if admin.totp_enabled and admin.totp_secret:
         session_id = _2FA_PREFIX + str(uuid.uuid4())

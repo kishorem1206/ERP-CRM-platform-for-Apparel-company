@@ -706,6 +706,37 @@ class ProductionStage(Base):
     challans: Mapped[list["ProductionStageChallan"]] = relationship(back_populates="stage", cascade="all, delete-orphan")
     style_process: Mapped[Optional["StyleProcess"]] = relationship()
     sizes: Mapped[list["ProductionStageSize"]] = relationship(back_populates="stage", cascade="all, delete-orphan")
+    sub_processes: Mapped[list["ProductionStageSubProcess"]] = relationship(
+        back_populates="stage", cascade="all, delete-orphan", order_by="ProductionStageSubProcess.seq")
+
+
+class ProductionStageSubProcess(Base):
+    """A lot stage's own sub-process (operation), e.g. Stitching > Power Table.
+
+    Copied from the style's sub-processes when the lot is created, then the
+    lot's own: added, priced, edited or removed without touching the style.
+    rate_per_pc is the actual rate paid per piece; outside the min–max band it
+    carries rate_reason. When any of a stage's sub-processes has a rate, the
+    stage's rate_per_pc is their total (see ProductionService._sync_stage_rate).
+    """
+    __tablename__ = "production_stage_sub_processes"
+
+    id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
+    company_id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), ForeignKey("companies.id"), nullable=False)
+    production_stage_id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), ForeignKey("production_stages.id", ondelete="CASCADE"), nullable=False)
+    style_sub_process_id: Mapped[Optional[uuid.UUID]] = mapped_column(UUID(as_uuid=True), ForeignKey("style_sub_processes.id", ondelete="SET NULL"))
+    seq: Mapped[int] = mapped_column(SmallInteger, nullable=False, default=0)
+    name: Mapped[str] = mapped_column(String(100), nullable=False)
+    min_rate: Mapped[Optional[Decimal]] = mapped_column(Numeric(15, 2))
+    max_rate: Mapped[Optional[Decimal]] = mapped_column(Numeric(15, 2))
+    planned_rate: Mapped[Optional[Decimal]] = mapped_column(Numeric(15, 2))
+    rate_per_pc: Mapped[Optional[Decimal]] = mapped_column(Numeric(15, 2))
+    rate_reason: Mapped[Optional[str]] = mapped_column(Text)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    created_by: Mapped[Optional[uuid.UUID]] = mapped_column(UUID(as_uuid=True), ForeignKey("users.id"))
+
+    stage: Mapped["ProductionStage"] = relationship(back_populates="sub_processes")
 
 
 class ProductionAuditLog(Base):

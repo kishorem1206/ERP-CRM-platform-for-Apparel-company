@@ -237,7 +237,7 @@ The counts are taken from each page's own files (buttons, pickers, inputs or tex
 | 3 | `/reset-password` | 1 | 0 | 4 | 0 | 0 | 0 | Passed | Passed | Passed | Fixed, retest passed (D-261–D-265) |
 | 4 | `/change-password` | 1 | 0 | 3 | 0 | 0 | 0 | Passed | Passed | Passed | Fixed, retest passed (D-266–D-269) |
 | 5 | `/settings/security` | 7 | 0 | 3 | 0 | 0 | 0 | Passed | Passed | Passed | Fixed, retest passed (D-270–D-272) |
-| 6 | `/platform/login` | 2 | 0 | 3 | 0 | 0 | 0 | Pending | Pending | Pending | Pending |
+| 6 | `/platform/login` | 2 | 0 | 3 | 0 | 0 | 0 | Passed | Passed | Passed | Fixed, retest passed (D-273–D-276) |
 | 7 | `/platform/companies` | 0 | 1 | 1 | 0 | 1 | 0 | Pending | Pending | Pending | Pending |
 | 8 | `/platform/companies/new` | 2 | 0 | 4 | 0 | 0 | 0 | Pending | Pending | Pending | Pending |
 | 9 | `/platform/companies/[id]` | 10 | 0 | 2 | 0 | 1 | 0 | Pending | Pending | Pending | Pending |
@@ -2508,6 +2508,28 @@ Finding for page 13: only a company owner made on the platform has to change the
 | D-271 | Medium | 2FA on / off | Only the account holder can change 2FA | <ul><li>Turning 2FA off needs only the password, and wrong passwords are unlimited.</li><li>Turning it on needs only an open session. Someone at an unlocked browser can add their own authenticator and lock the owner out.</li></ul> | No re-check of the person; no attempt limit | Setting up 2FA needs the password. Turning it off needs the password and a current code. Wrong passwords share the per-user limit used by change password (5 in 15 minutes → 429). |
 | D-272 | Low | Page | Labels belong to their fields; the user knows what a change did; server messages show | <ul><li>The labels aren't tied to their inputs.</li><li>After a password change, the page doesn't say other devices were signed out.</li><li>2FA errors are always "Invalid code" or "Incorrect password", even for a 429.</li><li>The code box takes letters.</li><li>The header promises "session management" that isn't there.</li></ul> | Markup; fixed messages | Tie the labels; say "Other devices have been signed out"; use `parseApiError`; accept digits only; header "Password and two-factor sign-in". |
 
+### 11.62 Page 6: Platform login
+
+**Harness:** `qa-evidence/harness/platform-login.mjs`, run locally. Each run creates throwaway platform admins in the local database and switches them off afterwards; the real Platform Owner account is never used.
+
+| ID | Case | Result |
+|---|---|---|
+| PL01 | A wrong password is counted; 5 lock the account; while locked even the right password waits | Pass. The counting is committed here, unlike company login before §54. |
+| PL02 | The lock message says how long | **Fail** (D-276: "Invalid credentials" on the fifth, then "Account temporarily locked.") |
+| PL03 | Once a lock runs out, one wrong password doesn't lock the account again | **Fail** (D-273: the count goes 5 → 6 and locks for another 15 minutes) |
+| PL04 | An oversized password is refused | **Fail** (D-275: no limit; passlib raises above 4,096 characters. The test account happened to be locked, which hid the 500.) |
+| PL05 | An unknown email can't be told apart | **Fail** (D-274: 2–3 ms vs 181 ms) |
+| PL06 | Company users and company sessions can't use the platform; switched-off admins can't sign in | Pass |
+| PL07 | Page: the wrong password's message stays with the email; the right one → Companies; 2FA: a wrong code says so, the right one signs in | Pass |
+| PL08 | Labels; a way back from the code step; a signed-in admin is taken to Companies | **Fail** (D-276) |
+
+| ID | Severity | Area | Expected | Actual | Root cause | Recommended fix |
+|---|---|---|---|---|---|---|
+| D-273 | Medium | Platform login API | A lock lasts 15 minutes, then the count starts again | After a lock runs out the count stays at 5, so the next wrong password locks the Platform Owner out for another 15 minutes | The count isn't reset when a lock expires | As on company login: an expired lock starts the count from 0. |
+| D-274 | Medium | Platform login API | The response doesn't reveal platform admin emails | An unknown email answers in 2–3 ms; a known one in about 180 ms | No password check when no admin matches | Check against a dummy hash. |
+| D-275 | Medium | Platform login and 2FA API | An oversized password is refused | No length limit on platform passwords | `password: str` | 256 characters at most (422). |
+| D-276 | Low | Platform login page | Labels; a clear lock message; a way back from the code step; no form for a signed-in admin | <ul><li>The labels aren't tied to their inputs.</li><li>The lock message doesn't say how long.</li><li>The code step has no way back.</li><li>A signed-in admin sees the form again.</li></ul> | Markup and messages | Tie the labels; say "locked for 15 minutes"; add "Back to sign in"; go to Companies when the saved session works. |
+
 ## 12. Fixes for pages 1–3 (approved 14 Dec 2026)
 
 All 22 defects from pages 1–3 are fixed. Each was retested in the browser (`qa-evidence/fix-verification/`, 18 of 18 checks; D-012 is checked by the tests below), and the backend suite passes (120 of 120, including 8 new tests in `backend/tests/test_qa_fixes.py`). Not yet committed or deployed.
@@ -3555,3 +3577,74 @@ Backend test `tests/test_change_password_qa.py::test_wrong_current_passwords_are
 Backend test `tests/test_two_factor_qa.py::test_two_factor_needs_the_account_holder` fails with each of four fixes removed in turn: setup without the password, an outside QR, turning off without the code check, and turning off without the password check. The change-password test still passes with the shared limit.
 
 **For page 13 (`/admin/users`):** a user who loses their phone can't sign in, and an administrator has no way to turn their 2FA off. Add "Reset 2FA" there.
+
+## 58. Fixes for page 6: Platform login (17 Dec 2026)
+
+| Defect | Fix |
+|---|---|
+| D-273 | A lock that has run out starts the count again from 0, as on company login. |
+| D-274 | When no active admin matches, the password is checked against the same dummy hash company login uses. Unknown and known emails now both take about 180 ms. |
+| D-275 | Platform passwords on login and turning 2FA off are at most 256 characters (422). |
+| D-276 | <ul><li>The fifth wrong password, and any sign-in while locked, say "This account is locked for 15 minutes…".</li><li>The Email, Password and Authentication code labels are tied to their inputs.</li><li>The code step has "Back to sign in".</li><li>A signed-in admin opening /platform/login goes to Companies.</li></ul> |
+
+**Retest (17 Dec 2026):** `platform-login.mjs` 18 of 18, run twice, using throwaway admins that it switches off afterwards. It covered:
+- counting, locking and the lock message;
+- an expired lock starting again;
+- an oversized password checked on an unlocked admin;
+- equal timing for known and unknown emails;
+- company users and company sessions shut out;
+- the page and the 2FA step.
+
+Backend test `tests/test_platform_login_qa.py::test_platform_login_rules` fails with each of four fixes removed in turn: an expired lock keeping its count, the vague lock message, no length limit, and no dummy check.
+
+## 59. Change request: sub-processes on a production lot (17 Dec 2026)
+
+**Asked for:**
+- Sub-processes can be set in style creation; they should also be addable during the production lot workflow (optional).
+- A stage can have several sub-processes, each with its own min and max price.
+
+**Decided:**
+- **Rate:** each sub-process on a lot's stage gets its own actual rate per piece, and the stage's cost is the sum of rate × pieces.
+- **Copy:** the lot gets its own copy of the style's sub-processes, which can then be edited, added to or removed.
+- **Out-of-band rates:** a rate outside min–max is allowed with a reason, and stays flagged.
+
+**Built:**
+- **Data:** migration `093_stage_sub_processes` adds `production_stage_sub_processes`:
+  - columns: name, band (min / max / planned), actual `rate_per_pc` and `rate_reason`, and a link to the style sub-process it came from;
+  - `company_id` with the tenant policy.
+  - Existing lots got a copy of their style's current sub-processes, unpriced, so no cost changed. Locally that was 39 sub-processes on 34 stages.
+- **Lot creation:** each stage gets its own copy of the style's sub-processes. Later style edits leave running lots alone.
+- **API:**
+  - `POST /production/stages/{id}/sub-processes`, `PATCH …/{sub_process_id}` and `DELETE …/{sub_process_id}`, under `production.edit`.
+  - Refused: a closed lot, a duplicate name in the stage, min above max, and a rate outside the band without a reason (3+ characters). Moving back inside the band drops the reason.
+  - Another company gets 404.
+- **Cost:**
+  - Once any of a stage's sub-processes has a rate, the stage's rate per piece is their total, and the change is audited. Its bill, lot costing, wages and ROI all follow from that one figure.
+  - Clearing the last rate clears the stage's rate.
+  - The stage's own rate can't then be set directly; the Edit stage dialog shows it locked, with the reason.
+- **Lot page:** each stage has a Sub-processes table showing name ("added on lot" for extras), band, planned rate, actual rate, and amount (rate × the stage's accepted pieces).
+  - A rate outside the band turns amber and asks for a reason before Save.
+  - "Add sub-process" adds one; Remove asks for confirmation.
+  - Closed lots show the table read-only.
+  - The old "estimated split" line shows only while no sub-process has a rate.
+
+**Verified (17 Dec 2026):**
+- `stage-sub-processes.mjs` 13 of 13, run twice, on a QA lot's Knitting stage, which it restores afterwards. It covered:
+  - the copied sub-processes;
+  - a rate inside the band making the stage's rate;
+  - out-of-band needing a reason, then flagged;
+  - adding one on the lot;
+  - a duplicate name refused;
+  - the locked stage rate;
+  - the style unchanged;
+  - removing one;
+  - no console errors.
+- The layout was checked in a screenshot.
+- Backend test `tests/test_stage_sub_processes.py::test_stage_sub_processes` fails with each of seven parts removed in turn:
+  - the copy at lot creation;
+  - the stage-rate sync;
+  - the reason rule;
+  - duplicate names;
+  - closed lots;
+  - the stage-rate lock;
+  - clearing the last rate.

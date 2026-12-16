@@ -28,7 +28,7 @@ from app.models.production import (
     ProcessMaster, StyleProcess, StyleSubProcess, StyleTrim, StyleTrimSize, StylePackingMaterial, StylePackingMaterialSize,
     StyleAdditionalCost,
     ProductionLot, ProductionLotSize,
-    ProductionStage, ProductionStageEntry, ProductionStageChallan,
+    ProductionStage, ProductionStageEntry, ProductionStageChallan, ProductionStageSubProcess,
     LotAdditionalCost, LotTrim, LotPackingMaterial, FabricProcessingEntry, InternalWorker,
     MaterialIssue, MaterialIssueItem, ProductionOutput, LotDispatch, LotDispatchLine,
 )
@@ -68,7 +68,7 @@ __all__ = [
     "ProcessMaster", "StyleProcess", "StyleSubProcess", "StyleTrim", "StyleTrimSize", "StylePackingMaterial", "StylePackingMaterialSize",
     "StyleAdditionalCost",
     "ProductionLot", "ProductionLotSize",
-    "ProductionStage", "ProductionStageEntry", "ProductionStageChallan",
+    "ProductionStage", "ProductionStageEntry", "ProductionStageChallan", "ProductionStageSubProcess",
     "LotAdditionalCost", "LotTrim", "LotPackingMaterial", "FabricProcessingEntry",
     "MaterialIssue", "MaterialIssueItem", "ProductionOutput", "LotDispatch", "LotDispatchLine",
     "Payment", "PaymentAllocation",

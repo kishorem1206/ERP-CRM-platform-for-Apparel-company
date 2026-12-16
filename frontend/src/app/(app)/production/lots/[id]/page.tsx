@@ -18,6 +18,7 @@ import { DatePicker, todayString } from "@/components/shared/date-picker";
 import { Can } from "@/lib/permissions";
 import { styleLabel } from "@/lib/style-label";
 import { LotDispatchList, SendEarlyModal, SkuProgressTable } from "@/components/production/lot-send-early";
+import { StageSubProcesses, type StageSubProcess } from "@/components/production/stage-sub-processes";
 
 const INDIGO = "#0049A7";
 const inputCls =
@@ -95,6 +96,7 @@ interface Stage {
   variance_kg: number | null; permitted_tolerance_kg: number | null; within_tolerance: boolean | null;
   weight_per_piece: number | null; effective_rate_per_kg: number | null;
   operations: { name: string; planned_rate: number | null; estimated_cost_share: number | null }[];
+  sub_processes: StageSubProcess[]; rate_from_sub_processes: boolean;
   sizes: StageSize[];
   completion_warnings: string[];
   entries: StageEntry[]; challans: StageChallan[];
@@ -312,7 +314,8 @@ function EditStageModal({ stage, lotId, onClose }: { stage: Stage; lotId: string
   const mut = useMutation({
     mutationFn: () =>
       api.patch(`/production/stages/${stage.id}`, {
-        rate_per_pc: ratePerPc ? Number(ratePerPc) : null,
+        // A rate made of sub-process rates is changed there, not here.
+        ...(stage.rate_from_sub_processes ? {} : { rate_per_pc: ratePerPc ? Number(ratePerPc) : null }),
         ...(isAssigned
           ? { sent_qty: Number(sentQty) || 0, received_qty: Number(receivedQty) || 0, rejected_qty: Number(rejectedQty) || 0 }
           : {}),
@@ -336,7 +339,11 @@ function EditStageModal({ stage, lotId, onClose }: { stage: Stage; lotId: string
       <div className="p-6 space-y-4">
         <div>
           <label className="block text-xs font-medium text-muted-foreground mb-1">Rate per Piece (₹)</label>
-          <input type="number" min="0" step="0.01" className={inputCls} value={ratePerPc} onChange={(e) => setRatePerPc(e.target.value)} />
+          <input type="number" min="0" step="0.01" className={inputCls} value={ratePerPc} onChange={(e) => setRatePerPc(e.target.value)}
+            disabled={stage.rate_from_sub_processes} aria-label="Rate per Piece" />
+          {stage.rate_from_sub_processes && (
+            <p className="text-[11px] text-muted-foreground mt-1">This is the total of the stage&apos;s sub-process rates; change those on the stage.</p>
+          )}
           {stage.planned_rate != null && (
             <p className="text-[11px] text-muted-foreground mt-1">Style's planned rate: {INR(stage.planned_rate)}</p>
           )}
@@ -2722,14 +2729,14 @@ function ChallanRow({ challan, lotId, assigneeName, onReceive }: { challan: Stag
 // ── Stage Card ────────────────────────────────────────────────────────────────
 function StageCard({
   stage, idx, lotId, vendorById, workerById, onEditRate, onAddEntry, onSendToVendor, onReceiveChallan, sizeById,
-  isCurrent, canReopen, nextStageName, trims, onRecordTrim,
+  isCurrent, canReopen, nextStageName, trims, onRecordTrim, lotOpen,
 }: {
   stage: Stage; idx: number; lotId: string; vendorById: Map<string, string>; workerById: Map<string, string>;
   onEditRate: () => void; onAddEntry: () => void; onSendToVendor: () => void;
   onReceiveChallan: (challan: StageChallan) => void;
   sizeById: Map<string, string>;
   isCurrent: boolean; canReopen: boolean; nextStageName: string | null;
-  trims: LotTrim[]; onRecordTrim: (trim: LotTrim) => void;
+  trims: LotTrim[]; onRecordTrim: (trim: LotTrim) => void; lotOpen: boolean;
 }) {
   const qc = useQueryClient();
   const [sizeDraft, setSizeDraft] = useState<Record<string, { accepted_qty: string; rejected_qty: string; rework_qty: string; defect_reason: string }>>({});
@@ -2983,7 +2990,11 @@ function StageCard({
         </div>
         <div><p className="text-muted-foreground">Bill Amount</p><p className="font-semibold mt-0.5" style={{ color: INDIGO }}>{stage.bill_amount != null ? INR(Number(stage.bill_amount)) : "—"}</p></div>
       </div>
-      {stage.operations.length > 0 && (
+      <StageSubProcesses
+        stageId={stage.id} lotId={lotId} subProcesses={stage.sub_processes ?? []} editable={lotOpen}
+        acceptedQty={stage.accepted_qty} rateFromSubProcesses={stage.rate_from_sub_processes}
+      />
+      {!stage.rate_from_sub_processes && stage.operations.some((op) => op.estimated_cost_share != null) && (
         <div className="px-4 py-3 border-b border-border">
           <p className="text-[11px] font-semibold uppercase tracking-wide text-muted-foreground mb-2">
             Operations <span className="normal-case font-normal">(estimated split of the Bill Amount above — not a separate charge)</span>
@@ -3930,6 +3941,7 @@ export default function LotDetailPage() {
                 nextStageName={lot.stages.slice(idx + 1).find((n) => n.status !== "skipped")?.stage_name ?? null}
                 trims={lot.trims.filter((t) => t.stage_id === s.id)}
                 onRecordTrim={(t) => setActualTrim(t)}
+                lotOpen={lotOpen}
               />
             ))}
             {upcomingStages.length > 0 && (

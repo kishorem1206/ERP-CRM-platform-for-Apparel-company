@@ -14,7 +14,7 @@ from app.models.production import (
     FabricProcessingEntry, InternalWorker, LotAdditionalCost, LotFabric, LotMaterial, LotPackingMaterial, LotPartColour, LotPartSize,
     LotTrim, LotYarn, MaterialIssue, MaterialIssueItem, ProductionMistakeLog,
     LotDispatch, LotDispatchLine, ProcessMaster, ProductionAuditLog, ProductionLot, ProductionLotSize, ProductionOutput,
-    ProductionStage, ProductionStageChallan, ProductionStageEntry, ProductionStageSize, SizeChart, SizeChartItem, Style, StyleAdditionalCost,
+    ProductionStage, ProductionStageChallan, ProductionStageEntry, ProductionStageSize, ProductionStageSubProcess, SizeChart, SizeChartItem, Style, StyleAdditionalCost,
     StyleColour, StyleFabric, StyleFabricSize, StylePackingMaterial, StylePackingMaterialSize, StylePart, StylePartColour, StylePartSize, StyleProcess,
     StyleSize, StyleSubProcess, StyleTrim, StyleTrimSize, StyleYarn,
 )
@@ -29,7 +29,7 @@ from app.schemas.production import (
     LotMaterialCreate, LotMaterialUpdate,
     LotPackingActualUpdate, LotTrimActualUpdate,
     MaterialIssueCreate, MISItemCreate, MISItemReturnUpdate, MistakeLogCreate,
-    ProductionLotCreate, ProductionLotUpdate,
+    ProductionLotCreate, ProductionLotUpdate, StageSubProcessCreate, StageSubProcessUpdate,
     ProductionOutputBatchCreate, ProductionOutputCreate, ProductionOutputLine, SizeChartCreate, StyleSizeIn,
     StageChallanBillUpdate, StageChallanCreate, StageChallanReceive,
     StageCreate, StageEntryCreate, StageSizeUpdate, StageUpdate, StyleCreate, StyleProcessIn,
@@ -48,6 +48,7 @@ _STAGE_OUT_LOADS = (
     selectinload(ProductionStage.challans),
     selectinload(ProductionStage.sizes),
     selectinload(ProductionStage.style_process).selectinload(StyleProcess.sub_processes),
+    selectinload(ProductionStage.sub_processes),
 )
 
 
@@ -69,6 +70,7 @@ _LOT_FULL_LOADS = (
     selectinload(ProductionLot.stages).selectinload(ProductionStage.challans),
     selectinload(ProductionLot.stages).selectinload(ProductionStage.style_process).selectinload(StyleProcess.sub_processes),
     selectinload(ProductionLot.stages).selectinload(ProductionStage.sizes),
+    selectinload(ProductionLot.stages).selectinload(ProductionStage.sub_processes),
     selectinload(ProductionLot.additional_costs),
     selectinload(ProductionLot.trims),
     selectinload(ProductionLot.packing_materials).selectinload(LotPackingMaterial.product),
@@ -118,6 +120,14 @@ def _stage_actual_cost(stage: ProductionStage) -> Decimal:
     if stage.rate_per_pc is not None:
         return (stage.rate_per_pc * _stage_accepted_qty(stage)).quantize(Decimal("0.01"))
     return sum((c.bill_amount or Decimal("0") for c in stage.challans), Decimal("0"))
+
+
+def _rated_sub_processes(stage: ProductionStage) -> list:
+    return [sp for sp in stage.sub_processes if sp.rate_per_pc is not None]
+
+
+def _out_of_band(rate: Decimal | None, lo: Decimal | None, hi: Decimal | None) -> bool:
+    return rate is not None and ((lo is not None and rate < lo) or (hi is not None and rate > hi))
 
 
 class QuantityValidationError(ValueError):
@@ -1818,6 +1828,14 @@ class ProductionService:
                 )
                 self.db.add(st)
                 created_stages.append(st)
+                # The lot's own copy of the style's sub-processes: from here on they are
+                # edited and priced on the lot, and later style edits leave them alone.
+                for sub in sorted(proc.sub_processes, key=lambda x: x.seq):
+                    st.sub_processes.append(ProductionStageSubProcess(
+                        company_id=company_id, style_sub_process_id=sub.id, seq=sub.seq, name=sub.name,
+                        min_rate=sub.min_rate, max_rate=sub.max_rate, planned_rate=sub.planned_rate,
+                        created_at=stage_time, updated_at=stage_time, created_by=user_id,
+                    ))
                 # Trims belong to the stage of the process they're used in.
                 for lot_trim in trims_by_process_seq.get(proc.seq, []):
                     lot_trim.stage = st
@@ -2457,6 +2475,10 @@ class ProductionService:
             return None
 
         updates = body.model_dump(exclude_unset=True)
+        if "rate_per_pc" in updates and updates["rate_per_pc"] != stage.rate_per_pc and _rated_sub_processes(stage):
+            raise QuantityValidationError(
+                f"{stage.stage_name}'s rate is the total of its sub-process rates; change those instead."
+            )
 
         # Stages are completed in order: a stage can't be completed while an
         # earlier one is still open, and a completed stage can't be reopened
@@ -2509,6 +2531,103 @@ class ProductionService:
             stage.bill_amount = _stage_actual_cost(stage)
         if {"sent_qty", "received_qty", "rejected_qty", "assignment_type", "status"} & updates.keys():
             await self._propagate_to_next_stage(stage)
+        await self.db.flush()
+        return stage
+
+    # ── Stage sub-processes (operations) ─────────────────────────────────────
+
+    async def _stage_for_edit(self, stage_id: UUID, company_id: UUID) -> ProductionStage | None:
+        stage = (await self.db.execute(
+            select(ProductionStage)
+            .join(ProductionLot, ProductionLot.id == ProductionStage.production_lot_id)
+            .where(ProductionStage.id == stage_id, ProductionLot.company_id == company_id)
+            .options(*_STAGE_OUT_LOADS, selectinload(ProductionStage.production_lot))
+        )).scalar_one_or_none()
+        if stage and stage.production_lot.status in ("completed", "cancelled"):
+            raise QuantityValidationError(f"The lot is {stage.production_lot.status}; its sub-processes can't be changed.")
+        return stage
+
+    @staticmethod
+    def _check_sub_process(stage: ProductionStage, sp: ProductionStageSubProcess) -> None:
+        """Band in order, a name used once per stage, and a reason for a rate outside the band."""
+        if sp.min_rate is not None and sp.max_rate is not None and sp.min_rate > sp.max_rate:
+            raise QuantityValidationError(f"{sp.name}: the minimum rate (₹{sp.min_rate}) is above the maximum (₹{sp.max_rate}).")
+        if any(o is not sp and o.name.strip().lower() == sp.name.strip().lower() for o in stage.sub_processes):
+            raise QuantityValidationError(f"{stage.stage_name} already has a sub-process called {sp.name}.")
+        if _out_of_band(sp.rate_per_pc, sp.min_rate, sp.max_rate):
+            if not (sp.rate_reason or "").strip() or len(sp.rate_reason.strip()) < 3:
+                band = f"₹{sp.min_rate if sp.min_rate is not None else '—'}–₹{sp.max_rate if sp.max_rate is not None else '—'}"
+                raise QuantityValidationError(
+                    f"{sp.name}: ₹{sp.rate_per_pc} is outside its band ({band}). Give a reason to use it."
+                )
+        else:
+            sp.rate_reason = None   # a reason only belongs to a rate outside the band
+
+    def _sync_stage_rate(self, stage: ProductionStage, company_id: UUID, user_id: UUID | None, had_rated: bool) -> None:
+        """The stage's rate per piece is the total of its sub-process rates once any has one;
+        if the last one is cleared, the stage has no rate again. Its cost follows."""
+        rated = _rated_sub_processes(stage)
+        new_rate = sum((sp.rate_per_pc for sp in rated), Decimal("0")) if rated else (None if had_rated else stage.rate_per_pc)
+        if new_rate != stage.rate_per_pc:
+            self._audit(company_id=company_id, production_lot_id=stage.production_lot_id,
+                        entity_type="production_stage", entity_id=stage.id, action="corrected",
+                        field_name=f"{stage.stage_name}.rate_per_pc", old_value=stage.rate_per_pc,
+                        new_value=new_rate, user_id=user_id)
+            stage.rate_per_pc = new_rate
+        if stage.rate_per_pc is not None or any(c.bill_amount for c in stage.challans):
+            stage.bill_amount = _stage_actual_cost(stage)
+        elif had_rated:
+            stage.bill_amount = None
+        stage.updated_at = datetime.now(timezone.utc)
+
+    async def add_stage_sub_process(
+        self, stage_id: UUID, body: StageSubProcessCreate, company_id: UUID, user_id: UUID,
+    ) -> ProductionStage | None:
+        stage = await self._stage_for_edit(stage_id, company_id)
+        if not stage:
+            return None
+        had_rated = bool(_rated_sub_processes(stage))
+        now = datetime.now(timezone.utc)
+        sp = ProductionStageSubProcess(
+            company_id=company_id, seq=max((x.seq for x in stage.sub_processes), default=-1) + 1,
+            name=body.name, min_rate=body.min_rate, max_rate=body.max_rate, planned_rate=body.planned_rate,
+            rate_per_pc=body.rate_per_pc, rate_reason=body.rate_reason,
+            created_at=now, updated_at=now, created_by=user_id,
+        )
+        stage.sub_processes.append(sp)
+        self._check_sub_process(stage, sp)
+        self._sync_stage_rate(stage, company_id, user_id, had_rated)
+        await self.db.flush()
+        return stage
+
+    async def update_stage_sub_process(
+        self, stage_id: UUID, sub_process_id: UUID, body: StageSubProcessUpdate, company_id: UUID, user_id: UUID,
+    ) -> ProductionStage | None:
+        stage = await self._stage_for_edit(stage_id, company_id)
+        sp = next((x for x in stage.sub_processes if x.id == sub_process_id), None) if stage else None
+        if not sp:
+            return None
+        had_rated = bool(_rated_sub_processes(stage))
+        for field, val in body.model_dump(exclude_unset=True).items():
+            if field == "name" and val is None:
+                continue
+            setattr(sp, field, val)
+        sp.updated_at = datetime.now(timezone.utc)
+        self._check_sub_process(stage, sp)
+        self._sync_stage_rate(stage, company_id, user_id, had_rated)
+        await self.db.flush()
+        return stage
+
+    async def delete_stage_sub_process(
+        self, stage_id: UUID, sub_process_id: UUID, company_id: UUID, user_id: UUID,
+    ) -> ProductionStage | None:
+        stage = await self._stage_for_edit(stage_id, company_id)
+        sp = next((x for x in stage.sub_processes if x.id == sub_process_id), None) if stage else None
+        if not sp:
+            return None
+        had_rated = bool(_rated_sub_processes(stage))
+        stage.sub_processes.remove(sp)
+        self._sync_stage_rate(stage, company_id, user_id, had_rated)
         await self.db.flush()
         return stage
 

@@ -18,6 +18,7 @@ from app.models.sales import Customer
 from app.models.user import User
 from app.schemas.base import ApiResponse, PaginatedMeta
 from app.schemas.production import (
+    StageSubProcessCreate, StageSubProcessOut, StageSubProcessUpdate,
     FabricProcessingComplete, FabricProcessingCreate, FabricProcessingOut, FabricProcessingUpdate,
     InternalWorkerCreate, InternalWorkerOut,
     LotAdditionalCostCreate, LotAdditionalCostOut, LotAdditionalCostUpdate,
@@ -62,11 +63,27 @@ def _stage_out(s: ProductionStage) -> StageOut:
     for sz_out in out.sizes:
         sz_out.pending_qty = max(sz_out.input_qty - sz_out.accepted_qty - sz_out.rejected_qty - sz_out.rework_qty, 0)
 
-    # Operation cost attribution (Phase 7 — Wages): apportion this stage's
-    # own actual cost across its configured Operations by relative
-    # planned_rate weight — a computed view of the one existing total,
-    # never a second stored amount, so it can't double-count against it.
-    sub_processes = s.style_process.sub_processes if s.style_process else []
+    # The lot stage's own sub-processes: each with its band check and, when it has
+    # a rate, its amount (rate × the stage's accepted pieces).
+    rated = [sp for sp in s.sub_processes if sp.rate_per_pc is not None]
+    out.rate_from_sub_processes = bool(rated)
+    out.sub_processes = []
+    for sp in s.sub_processes:
+        o = StageSubProcessOut.model_validate(sp)
+        o.from_style = sp.style_sub_process_id is not None
+        o.out_of_band = sp.rate_per_pc is not None and (
+            (sp.min_rate is not None and sp.rate_per_pc < sp.min_rate) or (sp.max_rate is not None and sp.rate_per_pc > sp.max_rate))
+        o.amount = (sp.rate_per_pc * out.accepted_qty).quantize(Decimal("0.01")) if sp.rate_per_pc is not None else None
+        out.sub_processes.append(o)
+    if rated:
+        out.operations = [StageOperationOut(name=o.name, planned_rate=o.planned_rate, estimated_cost_share=o.amount)
+                          for o in out.sub_processes]
+        sub_processes = []   # exact amounts above; nothing to apportion
+    else:
+        # No sub-process rates yet: apportion the stage's own cost across them by
+        # relative planned_rate weight — a computed view of the one existing total,
+        # never a second stored amount, so it can't double-count against it.
+        sub_processes = list(s.sub_processes)
     actual_total = s.bill_amount if s.bill_amount is not None else (
         s.rate_per_pc * out.accepted_qty if s.rate_per_pc is not None and out.accepted_qty else None
     )
@@ -672,6 +689,43 @@ async def update_stage(stage_id: UUID, body: StageUpdate, db: DBSession, user: A
     if not stage:
         raise HTTPException(404, "Stage not found")
     return ApiResponse(success=True, data=_stage_out(stage), message="Stage updated")
+
+
+@router.post("/stages/{stage_id}/sub-processes", status_code=201)
+async def add_stage_sub_process(stage_id: UUID, body: StageSubProcessCreate, db: DBSession, user: AuthUser):
+    """Add a sub-process (operation) to a lot stage, optionally with its actual rate."""
+    user.require("production.edit")
+    try:
+        stage = await ProductionService(db).add_stage_sub_process(stage_id, body, user.company_id, user.user_id)
+    except QuantityValidationError as exc:
+        raise HTTPException(422, str(exc))
+    if not stage:
+        raise HTTPException(404, "Stage not found")
+    return ApiResponse(success=True, data=_stage_out(stage), message="Sub-process added")
+
+
+@router.patch("/stages/{stage_id}/sub-processes/{sub_process_id}")
+async def update_stage_sub_process(stage_id: UUID, sub_process_id: UUID, body: StageSubProcessUpdate, db: DBSession, user: AuthUser):
+    user.require("production.edit")
+    try:
+        stage = await ProductionService(db).update_stage_sub_process(stage_id, sub_process_id, body, user.company_id, user.user_id)
+    except QuantityValidationError as exc:
+        raise HTTPException(422, str(exc))
+    if not stage:
+        raise HTTPException(404, "Sub-process not found")
+    return ApiResponse(success=True, data=_stage_out(stage), message="Sub-process updated")
+
+
+@router.delete("/stages/{stage_id}/sub-processes/{sub_process_id}")
+async def delete_stage_sub_process(stage_id: UUID, sub_process_id: UUID, db: DBSession, user: AuthUser):
+    user.require("production.edit")
+    try:
+        stage = await ProductionService(db).delete_stage_sub_process(stage_id, sub_process_id, user.company_id, user.user_id)
+    except QuantityValidationError as exc:
+        raise HTTPException(422, str(exc))
+    if not stage:
+        raise HTTPException(404, "Sub-process not found")
+    return ApiResponse(success=True, data=_stage_out(stage), message="Sub-process removed")
 
 
 @router.patch("/stages/{stage_id}/sizes/{size_id}")
