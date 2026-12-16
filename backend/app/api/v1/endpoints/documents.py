@@ -19,7 +19,7 @@ from app.api.v1.endpoints.sales import get_delivery, get_invoice, get_quotation,
 from app.models.company import Company
 from app.models.master import Product, ProductVariant, Unit
 from app.models.purchase import PurchaseEntry, PurchaseOrder
-from app.models.sales import CustomerAddress, Invoice, SalesOrder
+from app.models.sales import CustomerAddress, Invoice, SalesOrder, SalesOrderItem
 from app.services.business_document import date_text, document_filename, inr, qty, render_business_document_pdf
 
 router = APIRouter(prefix="/documents", tags=["documents"])
@@ -219,7 +219,9 @@ async def sales_return_pdf(return_id: UUID, db: DBSession, user: AuthUser, hide:
         }
         for i in r.items
     ]
-    meta = [("Disposition", ", ".join(sorted({i.disposition for i in r.items})))]
+    meta = [("Disposition", ", ".join(sorted({i.disposition.replace("_", " ") for i in r.items})))]
+    if r.delivery_number:
+        meta.insert(0, ("Against challan", r.delivery_number))
     doc = {
         "title": "Sales return", "number": r.return_number, "date": date_text(r.return_date),
         "status": r.status, "meta": meta,
@@ -240,14 +242,25 @@ async def invoice_pdf(invoice_id: UUID, db: DBSession, user: AuthUser, hide: str
             db, {i.product_id for i in d.items}, {i.variant_id for i in d.items if i.variant_id},
             {i.unit_id for i in d.items},
         )
-        items = [
-            {
+        # The invoice bills at the order line's price, discount and HSN, so the
+        # lines must too, or they won't add up to the taxable amount.
+        so_lines = {
+            si.id: si for si in (await db.execute(
+                select(SalesOrderItem).where(SalesOrderItem.id.in_({i.so_item_id for i in d.items}))
+            )).scalars().all()
+        }
+
+        def _line(i):
+            si = so_lines.get(i.so_item_id)
+            rate = si.unit_price if si else i.unit_price
+            disc = (si.discount_pct or Decimal("0")) if si else Decimal("0")
+            return {
                 "description": _item_name(i, products, variants)[0], "sub": _item_name(i, products, variants)[1],
-                "hsn": None, "qty": qty(i.quantity), "unit": units.get(i.unit_id),
-                "rate": inr(i.unit_price), "discount": None, "amount": inr(i.total_amount),
+                "hsn": si.hsn_code if si else None, "qty": qty(i.quantity), "unit": units.get(i.unit_id),
+                "rate": inr(rate), "discount": qty(disc) if disc else None,
+                "amount": inr(i.quantity * rate * (Decimal("100") - disc) / Decimal("100")),
             }
-            for i in d.items
-        ]
+        items = [_line(i) for i in d.items]
     elif inv.sales_order_id:
         so = (await get_sales_order(inv.sales_order_id, db, user)).data
         products, variants, units = await _product_names(
@@ -270,6 +283,7 @@ async def invoice_pdf(invoice_id: UUID, db: DBSession, user: AuthUser, hide: str
         "parties": [{"label": "Bill to", "name": inv.customer_name, "lines": await _customer_lines(db, inv.customer_id)}],
         "lines": items,
         "totals": _tax_totals(inv.taxable_amount, inv.cgst_amount, inv.sgst_amount, inv.igst_amount, inv.total_amount)
+        + ([("Credit notes", inr(inv.credited_amount))] if inv.credited_amount > 0 else [])
         + [("Paid", inr(inv.paid_amount)), ("Balance due", inr(inv.balance_amount))],
         "grand_total": inr(inv.total_amount), "notes": inv.notes,
     }
@@ -338,7 +352,7 @@ async def goods_receipt_pdf(entry_id: UUID, db: DBSession, user: AuthUser, hide:
         "meta": meta,
         "parties": [{"label": "Received from", "name": e.vendor_name, "lines": []}],
         "lines": items,
-        "totals": [("Taxable value", inr(e.taxable_amount))],
+        "totals": _tax_totals(e.taxable_amount, e.cgst_amount, e.sgst_amount, e.igst_amount, e.total_amount),
         "grand_total": inr(e.total_amount), "notes": e.notes,
     }
     return _pdf(await _company(db, user.company_id), doc, "GoodsReceipt", e.entry_number, hide=hide)
@@ -378,7 +392,9 @@ async def payment_receipt_pdf(payment_id: UUID, db: DBSession, user: AuthUser, h
         "meta": meta,
         "parties": [{"label": "Received from", "name": p.customer_name, "lines": await _customer_lines(db, p.customer_id)}],
         "lines": lines,
-        "totals": [("Amount received", inr(p.amount))],
+        "totals": [("Amount received", inr(p.amount))]
+        + ([("Applied to invoices", inr(p.applied_amount)), ("Advance (not applied)", inr(p.advance_amount))]
+           if p.advance_amount > 0 else []),
         "grand_total": inr(p.amount), "notes": p.notes,
     }
     return _pdf(await _company(db, user.company_id), doc, "PaymentReceipt", p.payment_number, hide=hide)
@@ -407,7 +423,9 @@ async def vendor_payment_voucher_pdf(payment_id: UUID, db: DBSession, user: Auth
         "meta": meta,
         "parties": [{"label": "Paid to", "name": p.vendor_name, "lines": []}],
         "lines": lines,
-        "totals": [("Amount paid", inr(p.amount))],
+        "totals": [("Amount paid", inr(p.amount))]
+        + ([("Applied to GRNs", inr(p.applied_amount)), ("Advance (not applied)", inr(p.advance_amount))]
+           if p.advance_amount > 0 else []),
         "grand_total": inr(p.amount), "notes": p.notes,
     }
     return _pdf(await _company(db, user.company_id), doc, "PaymentVoucher", p.payment_number, hide=hide)
@@ -417,13 +435,11 @@ async def vendor_payment_voucher_pdf(payment_id: UUID, db: DBSession, user: Auth
 async def credit_note_pdf(cn_id: UUID, db: DBSession, user: AuthUser, hide: str | None = None):
     user.require("finance.view")
     cn = (await get_credit_note(cn_id, db, user)).data
-    invoice_number = None
-    if cn.invoice_id:
-        invoice_number = (await db.execute(select(Invoice.invoice_number).where(Invoice.id == cn.invoice_id))).scalar()
+    invoice_number = cn.invoice_number
     doc = {
         "title": "Credit note", "number": cn.credit_note_number, "date": date_text(cn.credit_note_date),
         "status": cn.status,
-        "meta": [("Against invoice", invoice_number or "—")],
+        "meta": [("Against invoice", invoice_number or "None — credit on account")],
         "parties": [{"label": "Customer", "name": cn.customer_name, "lines": await _customer_lines(db, cn.customer_id)}],
         "lines": [{"description": cn.reason or "Sales return / adjustment", "sub": None, "hsn": None, "qty": "",
                    "unit": None, "rate": "", "discount": None, "amount": inr(cn.taxable_amount)}],

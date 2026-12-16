@@ -1,18 +1,18 @@
 "use client";
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import Link from "next/link";
 import { useParams, useRouter } from "next/navigation";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { ArrowLeft, Trash2 } from "lucide-react";
+import { ArrowLeft } from "lucide-react";
 import api from "@/lib/api";
 import { parseApiError } from "@/lib/api-error";
 import { usePermissions } from "@/lib/permissions";
 import { SearchableSelect } from "@/components/shared/searchable-select";
 import { DatePicker } from "@/components/shared/date-picker";
-import { useVendorOptions, useWarehouseOptions } from "@/components/reports/filter-sources";
+import { useWarehouseOptions } from "@/components/reports/filter-sources";
 import { useCreateMaster } from "@/lib/use-create-master";
-import { FP_ACCENT, FPProcess, FabricProduction, StatusPill, fabricProcessesQuery, fpInr, fpQty } from "@/components/production/fabric-production";
-import { Attachments, Card, Confirm, Done, Fail, YarnSection, inputCls, num, s } from "./_parts";
+import { FP_ACCENT, FPProcess, FabricProduction, StatusPill, fabricProcessesQuery, fpInr, fpQty, vendorAddressQuery } from "@/components/production/fabric-production";
+import { Attachments, Card, Confirm, Done, Fail, Notice, RemoveButton, YarnSection, inputCls, num, s } from "./_parts";
 import { StagedProduction } from "./_staged";
 
 export default function FabricProductionDetail() {
@@ -23,10 +23,13 @@ export default function FabricProductionDetail() {
   const editable = can("production.create");
   const [msg, setMsg] = useState("");
   const [error, setError] = useState("");
-  const { data: p, isLoading } = useQuery({
+  const { data: p, isLoading, isError, error: loadError, refetch } = useQuery({
     queryKey: ["fabric-production", id],
     queryFn: async () => (await api.get(`/production/fabric-productions/${id}`)).data.data as FabricProduction,
+    // A missing or forbidden production won't appear on a retry.
+    retry: (n, e) => ![403, 404, 422].includes((e as { response?: { status?: number } })?.response?.status ?? 0) && n < 2,
   });
+  const clear = useCallback(() => { setMsg(""); setError(""); }, []);
   const apply = (res: { data: { data: FabricProduction; message?: string } }) => {
     qc.setQueryData(["fabric-production", id], res.data.data);
     qc.invalidateQueries({ queryKey: ["fabric-productions"] });
@@ -38,15 +41,30 @@ export default function FabricProductionDetail() {
   const fail = (e: unknown) => { setError(parseApiError(e, "That didn't work")); setMsg(""); };
   const cancel = useMutation({ mutationFn: () => api.post(`/production/fabric-productions/${id}/cancel`), onSuccess: apply, onError: fail });
 
+  if (isError) {
+    const status = (loadError as { response?: { status?: number } })?.response?.status;
+    return (
+      <div className="p-8 space-y-3 max-w-xl">
+        <h1 className="text-xl font-semibold">{status === 404 ? "Fabric production not found" : status === 403 ? "No access" : "Couldn't load this fabric production"}</h1>
+        <p className="text-sm text-muted-foreground">
+          {status === 404 ? "It may have been removed, or it belongs to another company." : status === 403 ? "You don't have permission to view fabric productions." : parseApiError(loadError, "Something went wrong.")}
+        </p>
+        <div className="flex gap-2">
+          {status !== 404 && status !== 403 && <button onClick={() => refetch()} className="rounded-xl px-4 py-2 text-sm font-semibold text-white" style={{ background: FP_ACCENT }}>Try again</button>}
+          <Link href="/production/fabric-production" className="rounded-xl px-4 py-2 text-sm border">Back to fabric productions</Link>
+        </div>
+      </div>
+    );
+  }
   if (isLoading || !p) return <div className="p-8 text-sm text-muted-foreground">Loading…</div>;
-  if (p.workflow === "staged") return <StagedProduction p={p} editable={editable} msg={msg} error={error} onDone={apply} onFail={fail} />;
+  if (p.workflow === "staged") return <StagedProduction p={p} editable={editable} msg={msg} error={error} onClear={clear} onDone={apply} onFail={fail} />;
   const open = editable && p.status !== "completed" && p.status !== "cancelled";
   const activeSteps = p.processes.filter((x) => x.status !== "skipped");
 
   return (
     <div className="p-8 space-y-6 max-w-6xl">
       <div className="flex items-start gap-4">
-        <button onClick={() => router.push("/production/fabric-production")} className="mt-1 p-2 rounded-lg hover:bg-muted text-muted-foreground"><ArrowLeft className="h-4 w-4" /></button>
+        <button onClick={() => router.push("/production/fabric-production")} aria-label="Back to fabric productions" title="Back to fabric productions" className="mt-1 p-2 rounded-lg hover:bg-muted text-muted-foreground"><ArrowLeft className="h-4 w-4" /></button>
         <div className="flex-1 flex items-start justify-between gap-4 flex-wrap">
           <div>
             <p className="text-[11px] font-semibold uppercase tracking-widest text-muted-foreground mb-1">PRODUCTION / YARN TO FABRIC</p>
@@ -68,8 +86,7 @@ export default function FabricProductionDetail() {
             question="Cancel it? Any yarn still issued goes back to the batches it came from, at its original cost." />}
         </div>
       </div>
-      {msg && <p className="text-sm rounded-xl px-3 py-2 bg-muted">{msg}</p>}
-      {error && <p className="text-sm text-destructive">{error}</p>}
+      <Notice msg={msg} error={error} onClose={clear} />
 
       <YarnSection p={p} open={open} onDone={apply} onFail={fail} />
       <ProcessSection p={p} open={open} onDone={apply} onFail={fail} />
@@ -117,7 +134,7 @@ function ProcessSection({ p, open, onDone, onFail }: { p: FabricProduction; open
 }
 
 function ProcessRow({ proc, open, onDone, onFail }: { proc: FPProcess; open: boolean; onDone: Done; onFail: Fail }) {
-  const vendors = useVendorOptions();
+  const vendorRows = useQuery(vendorAddressQuery).data ?? [];
   const init = () => ({
     mode: proc.mode, vendor_id: proc.vendor_id ?? "", input_qty: s(proc.input_qty), output_qty: s(proc.output_qty),
     wastage_qty: s(proc.wastage_qty), rejected_qty: s(proc.rejected_qty), tolerance_pct: s(proc.tolerance_pct),
@@ -152,7 +169,7 @@ function ProcessRow({ proc, open, onDone, onFail }: { proc: FPProcess; open: boo
             onChange={(v) => set("status", v)}
             options={[{ value: "pending", label: "Not started" }, { value: "in_process", label: "In process" }, { value: "completed", label: "Completed" }, { value: "skipped", label: "Skip (not needed)" }]} /></div>
         ) : <StatusPill status={proc.status} />}
-        {open && <RemoveStep id={proc.id} onFail={onFail} />}
+        {open && <RemoveStep id={proc.id} name={proc.process_name} onFail={onFail} />}
       </div>
       {!skipped && (
         <div className="p-4 grid gap-3 grid-cols-2 md:grid-cols-6 text-xs">
@@ -164,7 +181,8 @@ function ProcessRow({ proc, open, onDone, onFail }: { proc: FPProcess; open: boo
                   {m === "internal" ? "In-house" : "Job worker"}
                 </button>
               ))}
-              {f.mode === "external" && <div className="flex-1 min-w-[9rem]"><SearchableSelect value={f.vendor_id} onChange={(v) => set("vendor_id", v)} accent={FP_ACCENT} placeholder="Job worker" disabled={!open} options={vendors} /></div>}
+              {f.mode === "external" && <div className="flex-1 min-w-[9rem]"><SearchableSelect value={f.vendor_id} onChange={(v) => set("vendor_id", v)} accent={FP_ACCENT} placeholder="Job worker" disabled={!open} clearable
+                options={vendorRows.filter((v) => v.is_active !== false || v.id === f.vendor_id).map((v) => ({ value: v.id, label: v.name }))} /></div>}
             </div>
           </div>
           {([["input_qty", "In (kg)"], ["output_qty", "Out (kg)"], ["rejected_qty", "Rejected (kg)"], ["wastage_qty", "Wastage (kg)"]] as const).map(([k, l]) => (
@@ -189,7 +207,7 @@ function ProcessRow({ proc, open, onDone, onFail }: { proc: FPProcess; open: boo
   );
 }
 
-function RemoveStep({ id, onFail }: { id: string; onFail: Fail }) {
+function RemoveStep({ id, name, onFail }: { id: string; name: string; onFail: Fail }) {
   const qc = useQueryClient();
   const params = useParams() as { id: string };
   const del = useMutation({
@@ -197,7 +215,7 @@ function RemoveStep({ id, onFail }: { id: string; onFail: Fail }) {
     onSuccess: () => qc.invalidateQueries({ queryKey: ["fabric-production", params.id] }),
     onError: onFail,
   });
-  return <button onClick={() => del.mutate()} title="Remove this step" className="p-1 rounded hover:bg-muted text-muted-foreground"><Trash2 className="h-3.5 w-3.5" /></button>;
+  return <RemoveButton label={`Remove the ${name} step`} busy={del.isPending} onYes={() => del.mutate()} />;
 }
 
 function CloseSection({ p, open, onDone, onFail }: { p: FabricProduction; open: boolean; onDone: Done; onFail: Fail }) {

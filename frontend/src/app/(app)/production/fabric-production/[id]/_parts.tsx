@@ -1,7 +1,8 @@
 "use client";
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
+import { createPortal } from "react-dom";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { Paperclip, Plus, Trash2 } from "lucide-react";
+import { Paperclip, Plus, Trash2, X } from "lucide-react";
 import api from "@/lib/api";
 import { parseApiError } from "@/lib/api-error";
 import { SearchableSelect } from "@/components/shared/searchable-select";
@@ -30,6 +31,41 @@ export function Card({ n, title, subtitle, children, right }: { n?: number; titl
       </div>
       <div className="p-6">{children}</div>
     </section>
+  );
+}
+
+/** The last action's result, kept in view at the bottom of the screen: the page is long and
+ *  most actions are far below the header. A success fades after a few seconds; an error stays. */
+export function Notice({ msg, error, onClose }: { msg: string; error: string; onClose: () => void }) {
+  useEffect(() => {
+    if (!msg || error) return;
+    const t = setTimeout(onClose, 4000);
+    return () => clearTimeout(t);
+  }, [msg, error, onClose]);
+  // In <body>: the page wrapper is transformed (its enter animation), which would pin a fixed child to it.
+  if ((!msg && !error) || typeof document === "undefined") return null;
+  return createPortal(
+    <div role={error ? "alert" : "status"} className={`fixed bottom-4 left-1/2 -translate-x-1/2 z-50 w-[min(36rem,calc(100vw-2rem))] rounded-xl px-4 py-3 text-sm shadow-lg flex items-start gap-3 border ${error ? "bg-destructive/10 border-destructive/30 text-destructive" : "bg-card border-border"}`}>
+      <span className="flex-1">{error || msg}</span>
+      <button type="button" onClick={onClose} aria-label="Dismiss" className="p-0.5 rounded hover:bg-muted"><X className="h-3.5 w-3.5" /></button>
+    </div>,
+    document.body,
+  );
+}
+
+/** A remove (bin) button that asks once before removing. */
+export function RemoveButton({ label, onYes, busy }: { label: string; onYes: () => void; busy?: boolean }) {
+  const [ask, setAsk] = useState(false);
+  if (!ask) {
+    return <button type="button" onClick={() => setAsk(true)} disabled={busy} title={label} aria-label={label}
+      className="p-1 rounded hover:bg-muted text-muted-foreground disabled:opacity-50"><Trash2 className="h-3.5 w-3.5" /></button>;
+  }
+  return (
+    <span className="inline-flex items-center gap-1 text-xs whitespace-nowrap">
+      <span className="text-muted-foreground">Remove?</span>
+      <button type="button" onClick={() => { setAsk(false); onYes(); }} className="rounded px-2 py-0.5 font-semibold text-white bg-destructive">Yes</button>
+      <button type="button" onClick={() => setAsk(false)} className="rounded px-2 py-0.5 border">No</button>
+    </span>
   );
 }
 
@@ -238,7 +274,7 @@ export function Attachments({ productionId, editable }: { productionId: string; 
           <div key={a.id} className="flex items-center gap-3 text-sm">
             <button onClick={() => openFile(a.id)} className="flex items-center gap-2 underline"><Paperclip className="h-3.5 w-3.5" />{a.file_name}</button>
             {a.file_size != null && <span className="text-xs text-muted-foreground">{a.file_size < 1024 ? "<1" : (a.file_size / 1024).toFixed(0)} KB</span>}
-            {editable && <button onClick={() => remove.mutate(a.id)} title="Remove" className="p-1 rounded hover:bg-muted text-muted-foreground"><Trash2 className="h-3.5 w-3.5" /></button>}
+            {editable && <RemoveButton label={`Remove ${a.file_name}`} busy={remove.isPending} onYes={() => remove.mutate(a.id)} />}
           </div>
         ))}
         {(list.data ?? []).length === 0 && <p className="text-sm text-muted-foreground">Nothing attached.</p>}

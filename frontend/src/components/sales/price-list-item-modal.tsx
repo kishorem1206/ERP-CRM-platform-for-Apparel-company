@@ -4,6 +4,7 @@ import { useMemo, useState } from "react";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { X } from "lucide-react";
 import api from "@/lib/api";
+import { parseApiError } from "@/lib/api-error";
 import { SearchableSelect } from "@/components/shared/searchable-select";
 import { ModalShell } from "@/components/shared/modal-shell";
 import { useCustomerOptions } from "@/components/reports/filter-sources";
@@ -78,16 +79,18 @@ export function PriceListItemModal({
 
   const mutation = useMutation({
     mutationFn: async () => {
+      // On edit an emptied field is sent as null so it's cleared; on create it's just left out.
+      const empty = initial ? null : undefined;
       const payload = {
         product_id: productId,
-        variant_id: variantId || undefined,
-        customer_id: customerId || undefined,
+        variant_id: variantId || empty,
+        customer_id: customerId || empty,
         min_quantity: minQty ? Number(minQty) : 0,
-        max_quantity: maxQty ? Number(maxQty) : undefined,
+        max_quantity: maxQty ? Number(maxQty) : empty,
         unit_price: Number(unitPrice),
         discount_pct: discountPct ? Number(discountPct) : 0,
-        valid_from: validFrom || undefined,
-        valid_to: validTo || undefined,
+        valid_from: validFrom || empty,
+        valid_to: validTo || empty,
       };
       if (initial) {
         await api.patch(`/sales/price-lists/items/${initial.id}`, payload);
@@ -97,21 +100,28 @@ export function PriceListItemModal({
     },
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ["price-list-items", priceListId] });
+      queryClient.invalidateQueries({ queryKey: ["price-lists"] });
+      queryClient.invalidateQueries({ queryKey: ["price-list-detail-items", priceListId] });
       onClose();
     },
-    onError: (e: unknown) => {
-      const msg = (e as { response?: { data?: { detail?: string } } })?.response?.data?.detail;
-      setError(typeof msg === "string" ? msg : "Failed to save");
-    },
+    onError: (e: unknown) => setError(parseApiError(e, "Could not save this price.")),
   });
 
-  const canSave = productId && unitPrice && Number(unitPrice) > 0;
+  // Say what's wrong before saving; the server checks the same rules.
+  const problem =
+    unitPrice !== "" && !(Number(unitPrice) > 0) ? "Unit price must be more than 0."
+    : Number(minQty) < 0 ? "Min qty can't be negative."
+    : maxQty !== "" && Number(maxQty) < Number(minQty || 0) ? "Max qty can't be less than min qty."
+    : discountPct !== "" && (Number(discountPct) < 0 || Number(discountPct) > 100) ? "Discount must be between 0 and 100%."
+    : validFrom && validTo && validTo < validFrom ? "Valid to can't be before valid from."
+    : "";
+  const canSave = productId && unitPrice && !problem;
 
   return (
     <ModalShell maxWidth="max-w-md" onClose={onClose}>
       <div className="flex items-center justify-between p-6 border-b">
         <h2 className="text-lg font-semibold">{initial ? "Edit Price" : "Add Price"}</h2>
-        <button onClick={onClose} className="p-1 rounded hover:bg-muted transition-colors">
+        <button onClick={onClose} aria-label="Close" className="p-1 rounded hover:bg-muted transition-colors">
           <X className="h-4 w-4" />
         </button>
       </div>
@@ -187,7 +197,8 @@ export function PriceListItemModal({
         <p className="text-[11px] text-muted-foreground">
           Leave dates blank to use the price list&rsquo;s own validity window.
         </p>
-        {error && <p className="text-xs text-destructive">{error}</p>}
+        {problem && <p className="text-xs text-destructive">{problem}</p>}
+        {error && <p role="alert" className="text-xs text-destructive">{error}</p>}
       </div>
       <div className="flex justify-end gap-3 p-6 border-t">
         <button onClick={onClose} className="px-4 py-2 text-sm rounded-xl border border-input hover:bg-muted transition-colors">

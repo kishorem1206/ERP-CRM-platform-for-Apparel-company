@@ -30,7 +30,7 @@ from app.models.production import (
     ProductionLot, ProductionLotSize,
     ProductionStage, ProductionStageEntry, ProductionStageChallan,
     LotAdditionalCost, LotTrim, LotPackingMaterial, FabricProcessingEntry, InternalWorker,
-    MaterialIssue, MaterialIssueItem, ProductionOutput,
+    MaterialIssue, MaterialIssueItem, ProductionOutput, LotDispatch, LotDispatchLine,
 )
 from app.models.crm import (
     CrmOrganization, CrmPerson, CrmPipeline, CrmPipelineStage,
@@ -70,7 +70,7 @@ __all__ = [
     "ProductionLot", "ProductionLotSize",
     "ProductionStage", "ProductionStageEntry", "ProductionStageChallan",
     "LotAdditionalCost", "LotTrim", "LotPackingMaterial", "FabricProcessingEntry",
-    "MaterialIssue", "MaterialIssueItem", "ProductionOutput",
+    "MaterialIssue", "MaterialIssueItem", "ProductionOutput", "LotDispatch", "LotDispatchLine",
     "Payment", "PaymentAllocation",
     "VendorPayment", "VendorPaymentAllocation",
     "CreditNote", "DebitNote",

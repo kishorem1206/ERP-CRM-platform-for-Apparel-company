@@ -1,12 +1,13 @@
 "use client";
 
-import { useQuery } from "@tanstack/react-query";
+import Link from "next/link";
 import {
   BarChart, Bar, XAxis, YAxis, CartesianGrid, Tooltip,
   Legend, ResponsiveContainer, RadialBarChart, RadialBar, PolarAngleAxis,
 } from "recharts";
-import api from "@/lib/api";
-import { DataTable, Column } from "@/components/shared/data-table";
+import { Column } from "@/components/shared/data-table";
+import { ReportPage } from "@/components/reports/report-page";
+import { formatDate } from "@/lib/format";
 import { styleLabel } from "@/lib/style-label";
 
 const INDIGO = "#0049A7";
@@ -38,14 +39,17 @@ function StatusDot({ status }: { status: string }) {
 }
 
 type EffRow = Record<string, unknown> & {
-  lot_number: string; style_name: string; style_code?: string | null; planned_qty: number;
+  id: string; lot_number: string; style_name: string; style_code?: string | null; planned_qty: number;
   actual_qty: number; status: string; delivery_date: string | null;
   lot_date: string; efficiency_pct: string; variance: number;
 };
 
 const columns: Column<EffRow>[] = [
-  { key: "lot_date",    header: "Date" },
-  { key: "lot_number",  header: "Lot No.", sortable: true },
+  { key: "lot_date",    header: "Date", sortable: true },
+  {
+    key: "lot_number", header: "Lot No.", sortable: true,
+    render: (r) => <Link href={`/production/lots/${r.id}`} className="font-medium text-primary hover:underline">{r.lot_number}</Link>,
+  },
   { key: "style_name",  header: "Style", render: (r) => styleLabel(r.style_name, r.style_code) },
   {
     key: "status", header: "Status",
@@ -81,7 +85,13 @@ const columns: Column<EffRow>[] = [
       );
     },
   },
-  { key: "delivery_date", header: "Delivery" },
+  { key: "delivery_date", header: "Delivery", render: (r) => (r.delivery_date ? formatDate(r.delivery_date) : "—") },
+];
+
+const STATUS_OPTIONS = [
+  { value: "cutting", label: "Cutting" }, { value: "checking", label: "Checking" },
+  { value: "packing", label: "Packing" }, { value: "completed", label: "Completed" },
+  { value: "cancelled", label: "Cancelled" },
 ];
 
 function ChartTooltip({ active, payload, label }: { active?: boolean; payload?: { name: string; value: number; color: string }[]; label?: string }) {
@@ -96,22 +106,12 @@ function ChartTooltip({ active, payload, label }: { active?: boolean; payload?: 
   );
 }
 
-export default function ProductionEfficiencyPage() {
-  const { data, isLoading } = useQuery({
-    queryKey: ["report-production-efficiency"],
-    queryFn: async () => {
-      const res = await api.get("/reports/production-efficiency");
-      return (res.data.data ?? []) as EffRow[];
-    },
-  });
-
-  const rows      = data ?? [];
+function ProductionSummary({ rows }: { rows: EffRow[] }) {
   const completed = rows.filter((r) => r.status === "completed");
-  const inProd    = rows.filter((r) => r.status === "cutting");
+  const inProd    = rows.filter((r) => ["cutting", "checking", "packing"].includes(r.status));
   const avgEff    = completed.length
     ? Math.round(completed.reduce((s, r) => s + Number(r.efficiency_pct), 0) / completed.length)
     : 0;
-
   const chartData = [...rows]
     .sort((a, b) => b.lot_date.localeCompare(a.lot_date))
     .slice(0, 10)
@@ -121,29 +121,14 @@ export default function ProductionEfficiencyPage() {
       planned: r.planned_qty,
       actual:  r.actual_qty,
     }));
-
   const gaugeData = [{ name: "Efficiency", value: avgEff, fill: avgEff >= 90 ? GREEN : avgEff >= 70 ? AMBER : RED }];
 
   return (
-    <div className="p-8 space-y-8">
-      {/* Page header */}
-      <div className="flex items-start justify-between gap-4 flex-wrap">
-        <div>
-          <p className="text-[11px] font-semibold uppercase tracking-widest text-muted-foreground mb-1">
-            REPORTS / PRODUCTION
-          </p>
-          <h1 className="text-2xl font-bold tracking-tight">Production Report</h1>
-          <p className="text-sm text-muted-foreground mt-1">
-            Planned vs actual output per production lot.
-          </p>
-        </div>
-      </div>
-
-      {/* Stat cards */}
-      <div className="grid grid-cols-2 md:grid-cols-4 gap-4">
+    <div className="space-y-6">
+      <div data-testid="production-cards" className="grid grid-cols-2 md:grid-cols-4 gap-4">
         {[
-          { label: "TOTAL LOTS",      value: rows.length,       color: undefined },
-          { label: "CUTTING",         value: inProd.length,     color: "#0049A7" },
+          { label: "LOTS",            value: rows.length,       color: undefined },
+          { label: "IN PRODUCTION",   value: inProd.length,     color: "#0049A7" },
           { label: "COMPLETED",       value: completed.length,  color: "#0049A7" },
           { label: "AVG EFFICIENCY",  value: avgEff ? `${avgEff}%` : "—",
             color: avgEff >= 90 ? "#0049A7" : "#1D0DB0" },
@@ -156,7 +141,7 @@ export default function ProductionEfficiencyPage() {
       </div>
 
       {/* Charts row */}
-      {rows.length > 0 && (
+      {(
         <div className="grid grid-cols-1 xl:grid-cols-3 gap-6">
           {/* Planned vs Actual bar chart */}
           <div className="xl:col-span-2 bg-card border border-border rounded-2xl p-6">
@@ -202,21 +187,32 @@ export default function ProductionEfficiencyPage() {
           </div>
         </div>
       )}
-
-      {/* Table card */}
-      <div className="bg-card border border-border rounded-2xl overflow-hidden">
-        <div className="flex items-center justify-between px-6 py-4 border-b border-border">
-          <div>
-            <p className="text-[11px] font-semibold uppercase tracking-widest text-muted-foreground">PRODUCTION LOTS</p>
-            <p className="text-sm font-medium mt-0.5">
-              {rows.length} lot{rows.length !== 1 ? "s" : ""}
-            </p>
-          </div>
-        </div>
-        <div className="p-0">
-          <DataTable columns={columns} data={rows} loading={isLoading} />
-        </div>
-      </div>
     </div>
+  );
+}
+
+export default function ProductionEfficiencyPage() {
+  return (
+    <ReportPage<EffRow>
+      breadcrumb="REPORTS / PRODUCTION"
+      title="Production Report"
+      description="Planned vs actual output for the lots made in the period. Cancelled lots show only when you pick Cancelled."
+      queryKey="report-production-efficiency"
+      endpoint="/reports/production-efficiency"
+      filters={[{ key: "status", label: "Status", options: STATUS_OPTIONS }]}
+      columns={columns}
+      csvColumns={[
+        { key: "lot_date", header: "Date" }, { key: "lot_number", header: "Lot No." },
+        { key: "style_name", header: "Style" }, { key: "status", header: "Status" },
+        { key: "planned_qty", header: "Planned" }, { key: "actual_qty", header: "Actual" },
+        { key: "variance", header: "Variance" }, { key: "efficiency_pct", header: "Efficiency %" },
+        { key: "delivery_date", header: "Delivery" },
+      ]}
+      totals={[
+        { key: "planned_qty", label: "PLANNED PIECES" },
+        { key: "actual_qty", label: "ACTUAL PIECES" },
+      ]}
+      extra={(rows) => <ProductionSummary rows={rows} />}
+    />
   );
 }

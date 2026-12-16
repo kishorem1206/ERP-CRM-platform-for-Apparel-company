@@ -3,15 +3,16 @@ from decimal import Decimal
 from math import ceil
 from uuid import UUID
 
-from fastapi import APIRouter, HTTPException, Response
+from fastapi import APIRouter, HTTPException, Query, Response
+from pydantic import BaseModel
 from sqlalchemy import select
 from sqlalchemy.exc import IntegrityError
 
 from app.api.v1.deps import AuthUser, DBSession
 from app.models.company import Company
 from app.models.inventory import InventoryLot
-from app.models.master import Product, Unit, Warehouse
-from app.models.production import InternalWorker, MaterialIssue, ProductionLot, ProductionOutput, ProductionStage, ProductionStageChallan
+from app.models.master import Colour, Product, ProductVariant, Size, Unit, Warehouse
+from app.models.production import InternalWorker, MaterialIssue, ProductionLot, ProductionOutput, ProductionStage, ProductionStageChallan, Style
 from app.models.purchase import Vendor
 from app.models.sales import Customer
 from app.models.user import User
@@ -27,15 +28,17 @@ from app.schemas.production import (
     MaterialIssueCreate, MaterialIssueOut, MISItemOut, MISItemReturnUpdate,
     MistakeLogCreate, MistakeLogOut,
     LotBomOut, LotPartColourOut, LotProductionSummaryOut,
+    LotDispatchCreate, LotDispatchLineOut, LotDispatchOut,
     ProductionLotCreate, ProductionLotOut, ProductionLotUpdate,
     ProductionOutputBatchCreate, ProductionOutputCreate, ProductionOutputOut,
     SizeChartCreate, SizeChartOut,
     StageChallanBillUpdate, StageChallanCreate, StageChallanOut, StageChallanReceive,
     StageCreate, StageEntryCreate, StageEntryOut, StageOperationOut, StageOut, StageSizeOut, StageSizeUpdate, StageUpdate,
-    StyleCreate, StyleOut, StyleDetailOut,
+    StyleCreate, StyleOut, StyleDetailOut, StyleSkuOut,
     LotSizeOut,
 )
 from app.services.sku import attach_skus
+from app.services.tenant import owned
 from app.services.production import (
     DEFAULT_WASTAGE_PCT, ProductionService, QuantityValidationError,
     _stage_accepted_qty, compute_lot_cost_summary, compute_target_price_check,
@@ -181,7 +184,7 @@ async def _lot_out(lot: ProductionLot, svc: ProductionService) -> ProductionLotO
     )
 
 
-def _style_detail_out(s) -> StyleDetailOut:
+async def _style_detail_out(db, s) -> StyleDetailOut:
     out = StyleDetailOut.model_validate(s)
     out.target_price_check = compute_target_price_check(s)
     if s.product:
@@ -206,6 +209,28 @@ def _style_detail_out(s) -> StyleDetailOut:
         (p.tolerance_pct for p in s.processes if p.is_enabled and p.tolerance_pct is not None),
         Decimal("0"),
     )
+    # Size, colour and agent names and the SKUs, read here so a production
+    # viewer without master-data or purchase access still sees them.
+    size_ids = {x.size_id for x in out.sizes}
+    colour_ids = {x.colour_id for x in out.colours} | {x.colour_id for x in out.part_colours if x.colour_id} \
+        | {x.colour_id for x in out.fabrics if x.colour_id}
+    vendor_ids = {x.party_vendor_id for x in out.additional_costs if x.party_vendor_id}
+    sizes = dict((await db.execute(select(Size.id, Size.name).where(Size.id.in_(size_ids)))).all()) if size_ids else {}
+    colours = dict((await db.execute(select(Colour.id, Colour.name).where(Colour.id.in_(colour_ids)))).all()) if colour_ids else {}
+    vendors = dict((await db.execute(
+        select(Vendor.id, Vendor.name).where(Vendor.id.in_(vendor_ids), Vendor.company_id == s.company_id)
+    )).all()) if vendor_ids else {}
+    for x in out.sizes:
+        x.size_name = sizes.get(x.size_id)
+    for x in [*out.colours, *out.part_colours, *out.fabrics]:
+        x.colour_name = colours.get(x.colour_id) if x.colour_id else None
+    for x in out.additional_costs:
+        x.party_vendor_name = vendors.get(x.party_vendor_id) if x.party_vendor_id else None
+    if s.product_id:
+        out.skus = [StyleSkuOut(sku=sku, is_active=active) for sku, active in (await db.execute(
+            select(ProductVariant.sku, ProductVariant.is_active)
+            .where(ProductVariant.product_id == s.product_id).order_by(ProductVariant.sku)
+        )).all()]
     return out
 
 
@@ -262,7 +287,20 @@ async def list_styles(db: DBSession, user: AuthUser):
     user.require("production.view")
     svc = ProductionService(db)
     styles = await svc.list_styles(user.company_id)
-    return ApiResponse(success=True, data=[StyleOut.model_validate(s) for s in styles])
+    # The finished item each style makes, so styles with none stand out.
+    ids = {st.product_id for st in styles if st.product_id}
+    items = {}
+    if ids:
+        items = {r.id: r for r in (await db.execute(
+            select(Product.id, Product.name, Product.code).where(Product.id.in_(ids), Product.company_id == user.company_id)
+        )).all()}
+    out = []
+    for st in styles:
+        o = StyleOut.model_validate(st)
+        if st.product_id in items:
+            o.product_name, o.product_code = items[st.product_id].name, items[st.product_id].code
+        out.append(o)
+    return ApiResponse(success=True, data=out)
 
 
 @router.post("/styles", status_code=201)
@@ -270,7 +308,7 @@ async def create_style(body: StyleCreate, db: DBSession, user: AuthUser):
     user.require("production.create")
     svc = ProductionService(db)
     s = await svc.create_style(body, user.company_id, user.user_id)
-    return ApiResponse(success=True, data=_style_detail_out(s))
+    return ApiResponse(success=True, data=await _style_detail_out(db, s))
 
 
 @router.get("/styles/{style_id}")
@@ -280,7 +318,7 @@ async def get_style(style_id: UUID, db: DBSession, user: AuthUser):
     s = await svc.get_style(style_id, user.company_id)
     if not s:
         raise HTTPException(404, "Style not found")
-    return ApiResponse(success=True, data=_style_detail_out(s))
+    return ApiResponse(success=True, data=await _style_detail_out(db, s))
 
 
 @router.patch("/styles/{style_id}")
@@ -290,7 +328,25 @@ async def update_style(style_id: UUID, body: StyleCreate, db: DBSession, user: A
     s = await svc.update_style(style_id, body, user.company_id, user.user_id)
     if not s:
         raise HTTPException(404, "Style not found")
-    return ApiResponse(success=True, data=_style_detail_out(s), message="Style updated")
+    return ApiResponse(success=True, data=await _style_detail_out(db, s), message="Style updated")
+
+
+class StyleActiveIn(BaseModel):
+    is_active: bool
+
+
+@router.patch("/styles/{style_id}/active")
+async def set_style_active(style_id: UUID, body: StyleActiveIn, db: DBSession, user: AuthUser):
+    """Retire a style (no new lots from it) or bring it back. Lots already
+    made from it are untouched."""
+    user.require("production.edit")
+    s = await owned(db, Style, style_id, user.company_id, "Style")
+    s.is_active = body.is_active
+    await db.flush()
+    svc = ProductionService(db)
+    s = await svc.get_style(style_id, user.company_id)
+    return ApiResponse(success=True, data=await _style_detail_out(db, s),
+                       message="Style reactivated" if body.is_active else "Style deactivated")
 
 
 @router.post("/styles/{style_id}/clone", status_code=201)
@@ -300,17 +356,29 @@ async def clone_style(style_id: UUID, db: DBSession, user: AuthUser):
     s = await svc.clone_style(style_id, user.company_id, user.user_id)
     if not s:
         raise HTTPException(404, "Style not found")
-    return ApiResponse(success=True, data=_style_detail_out(s), message="Style cloned")
+    return ApiResponse(success=True, data=await _style_detail_out(db, s), message="Style cloned")
 
 
 # ── Size Chart Master ─────────────────────────────────────────────────────────
+
+async def _size_charts_out(db, charts) -> list[SizeChartOut]:
+    """Charts with each size's name, so production roles without master-data
+    access see them too."""
+    out = [SizeChartOut.model_validate(c) for c in charts]
+    ids = {i.size_id for c in out for i in c.items}
+    names = dict((await db.execute(select(Size.id, Size.name).where(Size.id.in_(ids)))).all()) if ids else {}
+    for c in out:
+        for i in c.items:
+            i.size_name = names.get(i.size_id)
+    return out
+
 
 @router.get("/size-charts")
 async def list_size_charts(db: DBSession, user: AuthUser):
     user.require("production.view")
     svc = ProductionService(db)
     charts = await svc.list_size_charts(user.company_id)
-    return ApiResponse(success=True, data=[SizeChartOut.model_validate(c) for c in charts])
+    return ApiResponse(success=True, data=await _size_charts_out(db, charts))
 
 
 @router.post("/size-charts", status_code=201)
@@ -318,7 +386,7 @@ async def create_size_chart(body: SizeChartCreate, db: DBSession, user: AuthUser
     user.require("production.create")
     svc = ProductionService(db)
     chart = await svc.create_size_chart(body, user.company_id)
-    return ApiResponse(success=True, data=SizeChartOut.model_validate(chart), message="Size chart created")
+    return ApiResponse(success=True, data=(await _size_charts_out(db, [chart]))[0], message="Size chart created")
 
 
 @router.patch("/size-charts/{chart_id}")
@@ -328,7 +396,7 @@ async def update_size_chart(chart_id: UUID, body: SizeChartCreate, db: DBSession
     chart = await svc.update_size_chart(chart_id, body, user.company_id)
     if not chart:
         raise HTTPException(404, "Size chart not found")
-    return ApiResponse(success=True, data=SizeChartOut.model_validate(chart), message="Size chart updated")
+    return ApiResponse(success=True, data=(await _size_charts_out(db, [chart]))[0], message="Size chart updated")
 
 
 @router.delete("/size-charts/{chart_id}")
@@ -371,7 +439,7 @@ async def production_dashboard(db: DBSession, user: AuthUser):
 @router.get("/lots")
 async def list_lots(
     db: DBSession, user: AuthUser,
-    status: str | None = None, page: int = 1, page_size: int = 50,
+    status: str | None = None, page: int = Query(1, ge=1), page_size: int = Query(50, ge=1, le=200),
 ):
     user.require("production.view")
     svc = ProductionService(db)
@@ -464,6 +532,70 @@ async def reopen_lot(lot_id: UUID, db: DBSession, user: AuthUser):
     if not lot:
         raise HTTPException(404, "Production lot not found")
     return ApiResponse(success=True, data=await _lot_out(lot, svc), message="Lot reopened")
+
+
+# ── Send early ─────────────────────────────────────────────────────────────────
+
+async def _dispatches_out(db, dispatches) -> list[LotDispatchOut]:
+    product_ids = {ln.product_id for d in dispatches for ln in d.lines}
+    variant_ids = {ln.variant_id for d in dispatches for ln in d.lines if ln.variant_id}
+    products = {r[0]: (r[1], r[2]) for r in (await db.execute(
+        select(Product.id, Product.name, Product.code).where(Product.id.in_(product_ids)))).all()} if product_ids else {}
+    skus = dict((await db.execute(
+        select(ProductVariant.id, ProductVariant.sku).where(ProductVariant.id.in_(variant_ids)))).all()) if variant_ids else {}
+    out = []
+    for d in dispatches:
+        lines = [LotDispatchLineOut(
+            id=ln.id, production_output_id=ln.production_output_id, product_id=ln.product_id,
+            product_name=products.get(ln.product_id, (None, None))[0], variant_id=ln.variant_id,
+            sku=skus.get(ln.variant_id) if ln.variant_id else products.get(ln.product_id, (None, None))[1],
+            quantity=ln.quantity, selling_price=ln.selling_price,
+            amount=(ln.quantity * ln.selling_price).quantize(Decimal("0.01")),
+        ) for ln in d.lines]
+        out.append(LotDispatchOut(
+            id=d.id, dispatch_number=d.dispatch_number, production_lot_id=d.production_lot_id,
+            dispatch_date=d.dispatch_date, customer_id=d.customer_id,
+            customer_name=d.customer.legal_name if d.customer else None, warehouse_id=d.warehouse_id, notes=d.notes,
+            total_qty=sum((ln.quantity for ln in lines), Decimal("0")),
+            total_amount=sum((ln.amount for ln in lines), Decimal("0")), lines=lines,
+        ))
+    return out
+
+
+@router.get("/lots/{lot_id}/dispatches")
+async def list_lot_dispatches(lot_id: UUID, db: DBSession, user: AuthUser):
+    """Pieces sent to customers before the lot was finished."""
+    user.require("production.view")
+    svc = ProductionService(db)
+    if not await svc.get_lot(lot_id, user.company_id):
+        raise HTTPException(404, "Production lot not found")
+    return ApiResponse(success=True, data=await _dispatches_out(db, await svc.list_lot_dispatches(lot_id, user.company_id)))
+
+
+@router.post("/lots/{lot_id}/dispatches", status_code=201)
+async def create_lot_dispatch(lot_id: UUID, body: LotDispatchCreate, db: DBSession, user: AuthUser):
+    """Send early: receive some SKUs as the lot's output and send them to a
+    customer straight away, with the price per piece they were sold at."""
+    user.require("production.create")
+    svc = ProductionService(db)
+    try:
+        d = await svc.create_lot_dispatch(lot_id, body, user.company_id, user.user_id)
+    except LookupError as exc:
+        raise HTTPException(404, str(exc))
+    out = (await _dispatches_out(db, [d]))[0]
+    return ApiResponse(success=True, data=out,
+                       message=f"{d.dispatch_number}: {out.total_qty.normalize():f} pcs sent to {out.customer_name}")
+
+
+@router.get("/lots/{lot_id}/sku-progress")
+async def lot_sku_progress(lot_id: UUID, db: DBSession, user: AuthUser):
+    """Per SKU: planned, received, sent early, still short."""
+    user.require("production.view")
+    svc = ProductionService(db)
+    lot = await svc.get_lot(lot_id, user.company_id)
+    if not lot:
+        raise HTTPException(404, "Production lot not found")
+    return ApiResponse(success=True, data=await svc.sku_progress(lot))
 
 
 @router.get("/lots/{lot_id}/audit-log")
@@ -801,7 +933,7 @@ async def update_fabric_processing(entry_id: UUID, body: FabricProcessingUpdate,
 @router.get("/mis")
 async def list_mis(
     db: DBSession, user: AuthUser,
-    lot_id: UUID | None = None, page: int = 1, page_size: int = 50,
+    lot_id: UUID | None = None, page: int = Query(1, ge=1), page_size: int = Query(50, ge=1, le=200),
 ):
     user.require("production.view")
     svc = ProductionService(db)
@@ -850,7 +982,7 @@ async def record_mis_item_return(item_id: UUID, body: MISItemReturnUpdate, db: D
 @router.get("/outputs")
 async def list_outputs(
     db: DBSession, user: AuthUser,
-    lot_id: UUID | None = None, page: int = 1, page_size: int = 50,
+    lot_id: UUID | None = None, page: int = Query(1, ge=1), page_size: int = Query(50, ge=1, le=200),
 ):
     user.require("production.view")
     svc = ProductionService(db)

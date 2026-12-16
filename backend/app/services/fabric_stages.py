@@ -58,6 +58,34 @@ def charge(rate, out_kg, in_kg, entered=None) -> Decimal | None:
     return None if basis is None else (Decimal(str(rate)) * Decimal(str(basis))).quantize(P2, ROUND_HALF_UP)
 
 
+def kg(v) -> str:
+    """A kg amount for messages: 27 kg, 12.5 kg."""
+    return f"{Decimal(str(v or 0)).quantize(Q3).normalize():f} kg"
+
+
+def _check_dates(sent, back, what: str) -> None:
+    if sent and back and back < sent:
+        raise BusinessRulesError("BAD_DATE", f"{what} can't come back before it was sent ({back:%d/%m/%Y} is before {sent:%d/%m/%Y})")
+
+
+async def po_yarn_used(db, po_item_ids) -> dict:
+    """Kg of each PO yarn line already sent to knitters by productions that weren't cancelled."""
+    ids = list(po_item_ids)
+    if not ids:
+        return {}
+    rows = await db.execute(
+        select(FabricProductionPoYarn.po_item_id, func.sum(FabricProductionPoYarn.quantity))
+        .join(FabricProduction, FabricProduction.id == FabricProductionPoYarn.production_id)
+        .where(FabricProductionPoYarn.po_item_id.in_(ids), FabricProduction.status != "cancelled")
+        .group_by(FabricProductionPoYarn.po_item_id))
+    return dict(rows.all())
+
+
+def po_yarn_allowed(item) -> Decimal:
+    """What a PO yarn line can supply: the ordered kg plus its tolerance."""
+    return (Decimal(item.ordered_qty) * (1 + Decimal(item.tolerance_pct or 0) / 100)).quantize(Q3)
+
+
 def vendor_address(v: Vendor | None) -> str | None:
     if not v:
         return None
@@ -310,6 +338,12 @@ class FabricStageService(FabricProductionService):
         qty = Decimal(str(body.quantity)).quantize(Q3)
         if qty <= 0:
             raise BusinessRulesError("BAD_QTY", "Enter the kg delivered")
+        used = (await po_yarn_used(self.db, [item.id])).get(item.id, ZERO)
+        left = po_yarn_allowed(item) - used
+        if qty > left:
+            raise BusinessRulesError(
+                "OVER_PO", f"Only {kg(max(left, ZERO))} of {yarn.name} is left on {po.po_number} "
+                f"(ordered {kg(item.ordered_qty)}, already sent {kg(used)})")
         # The PO rate after discount, before GST (what the yarn costs us).
         if item.ordered_qty and item.taxable_amount:
             rate = (Decimal(item.taxable_amount) / Decimal(item.ordered_qty)).quantize(Q4, ROUND_HALF_UP)
@@ -383,6 +417,26 @@ class FabricStageService(FabricProductionService):
             raise BusinessRulesError("BAD_COLOUR", "Choose a colour from the Colour master")
         return name
 
+    @staticmethod
+    def _check_dyeing(prod: FabricProduction, line) -> None:
+        """Dyed kg back can't exceed what was sent (with any extra rolls), nor be
+        less than what has already gone on to compacting; it can't come back before it went."""
+        comps = [c for c in prod.compacting if c.dyeing_line_id == line.id] if line.id else []
+        if line.output_kg is not None:
+            extra = sum((x.quantity for x in prod.extra_rolls if x.dyeing_line_id == line.id), ZERO) if line.id else ZERO
+            limit = Decimal(str(line.input_kg)) + extra
+            if Decimal(str(line.output_kg)) > limit:
+                raise BusinessRulesError(
+                    "BAD_QTY", f"{line.colour}: {kg(line.output_kg)} back is more than the {kg(limit)} sent"
+                    f"{' (with extra rolls)' if extra else ''}")
+        if comps:
+            at_comp = sum((c.sent_kg for c in comps), ZERO)
+            if line.output_kg is None or Decimal(str(line.output_kg)) < at_comp:
+                raise BusinessRulesError(
+                    "IN_USE", f"{kg(at_comp)} of {line.colour} has already gone to compacting; "
+                    "the dyed kg back can't be less than that")
+        _check_dates(line.sent_date, line.received_date, f"Dyed {line.colour}")
+
     async def add_dyeing_line(self, production_id: UUID, body, company_id: UUID) -> FabricProduction:
         prod = await self._staged(production_id, company_id)
         fabric = self._fabric_row(prod, body.production_fabric_id)
@@ -391,9 +445,12 @@ class FabricStageService(FabricProductionService):
             raise BusinessRulesError("BAD_QTY", "Enter the greige kg sent for this colour")
         rate = body.rate if body.rate is not None else await self.default_rate(company_id, "Dyeing")
         out = _d(body.output_kg)
+        colour = await self._colour(body.colour_id, company_id)
+        self._check_dyeing(prod, SimpleNamespace(id=None, colour=colour, input_kg=sent, output_kg=out,
+                                                 sent_date=body.sent_date or today_ist(), received_date=body.received_date))
         self.db.add(FabricProductionDyeingLine(
             production_id=prod.id, production_fabric_id=fabric.id, colour_id=body.colour_id,
-            colour=await self._colour(body.colour_id, company_id),
+            colour=colour,
             dia=body.dia if body.dia is not None else (fabric.finish_dia or fabric.knit_dia),
             vendor_id=await self._vendor(body.vendor_id, company_id), sent_date=body.sent_date or today_ist(),
             received_date=body.received_date, input_kg=sent, output_kg=out, rate=rate,
@@ -417,10 +474,13 @@ class FabricStageService(FabricProductionService):
         if "production_fabric_id" in fields:
             self._fabric_row(prod, fields["production_fabric_id"])
         entered = fields.pop("cost", None)
+        if fields.get("output_kg") is not None and not fields.get("received_date", row.received_date):
+            fields["received_date"] = today_ist()
+        # Check the line as it will be before changing anything.
+        self._check_dyeing(prod, SimpleNamespace(**{k: fields.get(k, getattr(row, k)) for k in (
+            "id", "colour", "input_kg", "output_kg", "sent_date", "received_date")}))
         for k, v in fields.items():
             setattr(row, k, v)
-        if row.output_kg is not None and not row.received_date:
-            row.received_date = today_ist()
         row.cost = charge(row.rate, row.output_kg, row.input_kg, entered)
         return await self._fresh(prod)
 
@@ -472,6 +532,9 @@ class FabricStageService(FabricProductionService):
             raise BusinessRulesError("BAD_QTY", "Enter the kg sent for compacting")
         rate = body.rate if body.rate is not None else await self.default_rate(company_id, "Compacting")
         received = _d(body.received_kg)
+        self._check_compacting(prod, line, extra_sent=sent)
+        self._check_compacting_row(line, SimpleNamespace(sent_kg=sent, received_kg=received,
+                                                         sent_date=body.sent_date or today_ist(), received_date=body.received_date))
         self.db.add(FabricProductionCompacting(
             production_id=prod.id, dyeing_line_id=line.id, vendor_id=await self._vendor(body.vendor_id, company_id),
             sent_date=body.sent_date or today_ist(), received_date=body.received_date or (today_ist() if received is not None else None),
@@ -490,12 +553,35 @@ class FabricStageService(FabricProductionService):
         if "vendor_id" in fields:
             fields["vendor_id"] = await self._vendor(fields["vendor_id"], company_id)
         entered = fields.pop("cost", None)
+        if fields.get("received_kg") is not None and not fields.get("received_date", row.received_date):
+            fields["received_date"] = today_ist()
+        # Check the entry as it will be before changing anything.
+        new = SimpleNamespace(**{k: fields.get(k, getattr(row, k)) for k in ("sent_kg", "received_kg", "sent_date", "received_date")})
+        line = self._line(prod, row.dyeing_line_id)
+        self._check_compacting(prod, line, extra_sent=new.sent_kg, skip_id=row.id)
+        self._check_compacting_row(line, new)
         for k, v in fields.items():
             setattr(row, k, v)
-        if row.received_kg is not None and not row.received_date:
-            row.received_date = today_ist()
         row.cost = charge(row.rate, row.received_kg, row.sent_kg, entered)
         return await self._fresh(prod)
+
+    @staticmethod
+    def _check_compacting(prod: FabricProduction, line, extra_sent=ZERO, skip_id=None) -> None:
+        """Only dyed fabric that is back can go to compacting, and no more than came back."""
+        if line.output_kg is None:
+            raise BusinessRulesError("NOT_BACK", f"Record the dyed {line.colour} back from the dyer before sending it for compacting")
+        sent = sum((c.sent_kg for c in prod.compacting if c.dyeing_line_id == line.id and c.id != skip_id), ZERO) + Decimal(str(extra_sent))
+        if sent > line.output_kg:
+            already = sent - extra_sent
+            raise BusinessRulesError(
+                "BAD_QTY", f"Only {kg(max(line.output_kg - already, ZERO))} of {line.colour} is left to send for compacting "
+                f"({kg(line.output_kg)} came back from dyeing, {kg(already)} already sent)")
+
+    @staticmethod
+    def _check_compacting_row(line, row) -> None:
+        if row.received_kg is not None and Decimal(str(row.received_kg)) > Decimal(str(row.sent_kg)):
+            raise BusinessRulesError("BAD_QTY", f"{line.colour}: {kg(row.received_kg)} back from compacting is more than the {kg(row.sent_kg)} sent")
+        _check_dates(row.sent_date, row.received_date, f"Compacted {line.colour}")
 
     async def delete_compacting(self, row_id: UUID, company_id: UUID) -> FabricProduction:
         row = await self._child(FabricProductionCompacting, row_id)
@@ -569,10 +655,17 @@ class FabricStageService(FabricProductionService):
             cost = self.line_cost(prod, line)
             if cost["compacting_pending"]:
                 raise BusinessRulesError("COMPACTING_OPEN", f"{line.colour} {self._dia(line)}is still at compacting; enter what came back first")
-            kg = Decimal(str(item.received_kg)).quantize(Q3)
-            if kg <= 0:
+            got = Decimal(str(item.received_kg)).quantize(Q3)
+            if got <= 0:
                 raise BusinessRulesError("BAD_QTY", f"Enter the kg of {line.colour} received")
-            checked.append((line, cost, kg))
+            ready = cost["ready_kg"]
+            if ready is None:
+                raise BusinessRulesError("NOT_BACK", f"{line.colour} {self._dia(line)}hasn't come back from the dyer yet; record the dyed kg back first")
+            if got > ready:
+                raise BusinessRulesError(
+                    "BAD_QTY", f"Only {kg(ready)} of {line.colour} {self._dia(line)}is ready; {kg(got)} entered. "
+                    "If more came back, correct the dyed or compacted kg first")
+            checked.append((line, cost, got))
         when = body.receipt_date or today_ist()
         now = datetime.now(timezone.utc)
         receipt = FabricProductionReceipt(
@@ -583,11 +676,11 @@ class FabricStageService(FabricProductionService):
         await self.db.flush()
         fabrics = {f.id: f for f in prod.fabrics}
         blend = await self._staged_blend(prod)
-        for line, cost, kg in checked:
+        for line, cost, got in checked:
             fabric = fabrics[line.production_fabric_id]
             product = await self._fabric(fabric.product_id, company_id)
             variant = await ensure_variant(self.db, product, dia=line.dia, colour_id=line.colour_id)
-            unit_cost = (cost["total_cost"] / kg).quantize(Q4, ROUND_HALF_UP)
+            unit_cost = (cost["total_cost"] / got).quantize(Q4, ROUND_HALF_UP)
             knit_gsm = next((k.gsm for k in reversed(prod.knitting) if k.production_fabric_id == fabric.id and k.gsm), None)
             batch = await self.inv.create_batch(
                 company_id=company_id, product_id=product.id, variant_id=variant.id, material_type="fabric",
@@ -599,12 +692,12 @@ class FabricStageService(FabricProductionService):
             )
             tx = await self.inv.receive(ReceiveParams(
                 company_id=company_id, product_id=product.id, variant_id=variant.id, warehouse_id=warehouse_id,
-                lot_id=batch.id, quantity=kg, unit_id=await stock_unit_id(self.db, product, company_id), unit_cost=unit_cost,
+                lot_id=batch.id, quantity=got, unit_id=await stock_unit_id(self.db, product, company_id), unit_cost=unit_cost,
                 material_type="fabric", transaction_date=when, reference_type="fabric_production", reference_id=prod.id,
                 notes=f"{receipt.grn_number}: {line.colour} received from {prod.production_number} into batch {batch.lot_number}",
             ), user_id=user_id)
             self.db.add(FabricProductionReceiptLine(
-                receipt_id=receipt.id, dyeing_line_id=line.id, product_id=product.id, variant_id=variant.id, received_kg=kg,
+                receipt_id=receipt.id, dyeing_line_id=line.id, product_id=product.id, variant_id=variant.id, received_kg=got,
                 yarn_cost=cost["yarn_cost"], knitting_cost=cost["knitting_cost"], dyeing_cost=cost["dyeing_cost"],
                 extra_roll_cost=cost["extra_roll_cost"], compacting_cost=cost["compacting_cost"],
                 total_cost=cost["total_cost"], unit_cost=unit_cost, inventory_lot_id=batch.id,
@@ -692,11 +785,11 @@ class FabricStageService(FabricProductionService):
                    PurchaseOrder.status.notin_(["draft", "cancelled", "rejected"]), Product.product_type == "yarn")
             .order_by(PurchaseOrder.order_date.desc()).limit(300)
         )).all()
-        used = dict((await self.db.execute(select(FabricProductionPoYarn.po_item_id, func.sum(FabricProductionPoYarn.quantity))
-                                           .group_by(FabricProductionPoYarn.po_item_id))).all())
+        used = await po_yarn_used(self.db, [it.id for it, *_ in rows])
         return [{
             "po_item_id": it.id, "purchase_order_id": it.purchase_order_id, "po_number": po_no, "po_status": st,
             "order_date": od, "vendor_name": vname, "product_id": it.product_id, "product_name": pname, "product_code": pcode,
             "ordered_qty": it.ordered_qty, "received_qty": it.received_qty, "unit_price": it.unit_price,
             "used_in_fabric_qty": used.get(it.id, ZERO),
+            "left_qty": max(po_yarn_allowed(it) - used.get(it.id, ZERO), ZERO),
         } for it, po_no, st, od, vname, pname, pcode in rows]

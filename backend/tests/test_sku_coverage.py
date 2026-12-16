@@ -32,7 +32,7 @@ D = __import__("decimal").Decimal
 LINE_SCHEMAS = {
     "app.schemas.purchase": ["POItemOut", "GRNItemOut"],
     "app.schemas.sales": ["QuotationItemOut", "SOItemOut", "DeliveryItemOut", "SalesReturnItemOut", "PriceHistoryOut"],
-    "app.schemas.production": ["MISItemOut", "ProductionOutputOut"],
+    "app.schemas.production": ["MISItemOut", "ProductionOutputOut", "LotDispatchLineOut", "LotSkuProgressOut"],
     "app.schemas.inventory": ["TransactionOut", "StockBalanceRow"],
 }
 

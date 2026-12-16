@@ -1,13 +1,16 @@
 "use client";
 import { useRouter } from "next/navigation";
-import { useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { Plus, X } from "lucide-react";
 import api from "@/lib/api";
+import { parseApiError } from "@/lib/api-error";
+import { formatDate, formatRupees } from "@/lib/format";
 import { DataTable, Column } from "@/components/shared/data-table";
-import { ModalPortal } from "@/components/shared/modal-portal";
+import { ModalShell } from "@/components/shared/modal-shell";
 import { SearchableSelect } from "@/components/shared/searchable-select";
 import { useQuickCustomer } from "@/components/sales/quick-customer";
+import { fetchAll, localToday } from "@/components/sales/sales-lines";
 import { DatePicker } from "@/components/shared/date-picker";
 import { Can } from "@/lib/permissions";
 
@@ -16,13 +19,7 @@ const INDIGO = "#0049A7";
 
 // ── StatusDot ─────────────────────────────────────────────────────────────────
 const STATUS_HEX: Record<string, string> = {
-  draft: "#94A3B8", planned: "#0049A7", approved: "#0F78FF",
-  in_production: "#8174F5", qc: "#A096F7", packing: "#A096F7",
-  completed: "#0F78FF", cancelled: "#1D0DB0",
-  pending: "#0049A7", received: "#0F78FF", partial: "#A096F7",
-  paid: "#0F78FF", unpaid: "#1D0DB0", overdue: "#1D0DB0",
-  sent: "#0F78FF", confirmed: "#0F78FF", delivered: "#0F78FF",
-  converted: "#0F78FF", domestic: "#0049A7", export: "#0049A7",
+  paid: "#0F78FF", unpaid: "#1D0DB0", partial: "#A096F7", cancelled: "#94A3B8", overdue: "#DC2626",
 };
 
 function StatusDot({ status }: { status: string }) {
@@ -40,186 +37,350 @@ function StatusDot({ status }: { status: string }) {
 }
 
 // ── Types ─────────────────────────────────────────────────────────────────────
-interface Invoice {
+type Invoice = {
   id: string;
   invoice_number: string;
+  customer_id: string;
   customer_name: string | null;
+  sales_order_id: string | null;
+  sales_order_number: string | null;
+  delivery_id: string | null;
+  delivery_number: string | null;
   invoice_date: string;
   due_date: string | null;
   status: string;
   total_amount: string;
   paid_amount: string;
   balance_amount: string;
+};
+
+interface Customer { id: string; legal_name: string; credit_days?: number | null }
+interface OrderLine {
+  id: string; quantity: string; taxable_amount: string;
+  cgst_amount: string; sgst_amount: string; igst_amount: string;
 }
+interface Order {
+  id: string; order_number: string; customer_id: string; customer_name: string | null;
+  order_date: string; status: string;
+  taxable_amount: string; cgst_amount: string; sgst_amount: string; igst_amount: string; total_amount: string;
+  items: OrderLine[];
+}
+interface Challan {
+  id: string; delivery_number: string; sales_order_id: string; sales_order_number: string | null;
+  customer_id: string; customer_name: string | null; delivery_date: string; purpose: string;
+  items: { so_item_id: string; quantity: string }[];
+}
+
+type Row = Invoice & { total: number; paid: number; balance: number; overdue: boolean };
 
 const STATUS_FILTERS = [
   { label: "All", value: "" },
   { label: "Unpaid", value: "unpaid" },
   { label: "Partial", value: "partial" },
   { label: "Paid", value: "paid" },
-  { label: "Cancelled", value: "cancelled" },
+  { label: "Overdue", value: "overdue" },
 ];
 
-const fmt = (v: unknown) =>
-  new Intl.NumberFormat("en-IN", { style: "currency", currency: "INR" }).format(Number(v));
+const PURPOSE_LABEL: Record<string, string> = {
+  sale: "Sale", sample: "Sample", job_work_return: "Job-work return", branch_transfer: "Branch transfer", other: "Other",
+};
 
-const columns: Column<Record<string, unknown>>[] = [
+const columns: Column<Row>[] = [
   { key: "invoice_number", header: "Invoice #", sortable: true },
-  { key: "customer_name", header: "Customer", render: (row) => (row.customer_name as string) || "—" },
-  { key: "invoice_date", header: "Date", sortable: true },
-  { key: "due_date", header: "Due Date", render: (row) => (row.due_date as string) || "—" },
-  { key: "status", header: "Status", render: (row) => <StatusDot status={row.status as string} /> },
-  { key: "total_amount", header: "Total", className: "text-right", render: (row) => fmt(row.total_amount) },
-  { key: "paid_amount", header: "Paid", className: "text-right", render: (row) => fmt(row.paid_amount) },
+  { key: "customer_name", header: "Customer", sortable: true, render: (row) => row.customer_name || "—" },
+  { key: "sales_order_number", header: "Order", sortable: true, render: (row) => row.sales_order_number || "—" },
   {
-    key: "balance_amount",
+    key: "delivery_number", header: "Challan", sortable: true,
+    render: (row) => row.delivery_number || (row.sales_order_number ? <span className="text-muted-foreground">Whole order</span> : "—"),
+  },
+  { key: "invoice_date", header: "Date", sortable: true, render: (row) => formatDate(row.invoice_date) },
+  {
+    key: "due_date", header: "Due", sortable: true,
+    render: (row) => row.due_date
+      ? <span className={row.overdue ? "text-destructive font-medium" : ""}>{formatDate(row.due_date)}</span>
+      : "—",
+  },
+  { key: "status", header: "Status", sortable: true, render: (row) => <StatusDot status={row.overdue ? "overdue" : row.status} /> },
+  { key: "total", header: "Total", sortable: true, className: "text-right", render: (row) => formatRupees(row.total) },
+  { key: "paid", header: "Paid", sortable: true, className: "text-right", render: (row) => formatRupees(row.paid) },
+  {
+    key: "balance",
     header: "Balance",
+    sortable: true,
     className: "text-right font-medium",
     render: (row) => (
-      <span className={Number(row.balance_amount) > 0 ? "text-destructive" : "text-[#0F78FF]"}>
-        {fmt(row.balance_amount)}
+      <span className={row.balance > 0 ? "text-destructive" : "text-[#0F78FF]"}>
+        {formatRupees(row.balance)}
       </span>
     ),
   },
 ];
 
+const n = (v: unknown) => Number(v ?? 0) || 0;
+const addDays = (iso: string, days: number) => {
+  const [y, m, d] = iso.split("-").map(Number);
+  const dt = new Date(y, m - 1, d + days);
+  return `${dt.getFullYear()}-${String(dt.getMonth() + 1).padStart(2, "0")}-${String(dt.getDate()).padStart(2, "0")}`;
+};
+
+/** What a challan will bill: each line's share of its order line's taxable
+ *  value and GST — the same sum the server makes. */
+function challanAmounts(ch: Challan, order: Order | undefined) {
+  const lines = new Map((order?.items ?? []).map((l) => [l.id, l]));
+  let taxable = 0, cgst = 0, sgst = 0, igst = 0;
+  for (const it of ch.items ?? []) {
+    const l = lines.get(it.so_item_id);
+    if (!l || n(l.quantity) <= 0) continue;
+    const f = n(it.quantity) / n(l.quantity);
+    taxable += n(l.taxable_amount) * f; cgst += n(l.cgst_amount) * f;
+    sgst += n(l.sgst_amount) * f; igst += n(l.igst_amount) * f;
+  }
+  const r = (v: number) => Math.round(v * 100) / 100;
+  taxable = r(taxable); cgst = r(cgst); sgst = r(sgst); igst = r(igst);
+  return { taxable, cgst, sgst, igst, total: r(taxable + cgst + sgst + igst) };
+}
+
 // ── Modal ─────────────────────────────────────────────────────────────────────
-function AddInvoiceModal({ onClose }: { onClose: () => void }) {
+function AddInvoiceModal({ invoices, onClose }: { invoices: Invoice[]; onClose: () => void }) {
   const qc = useQueryClient();
-  const today = new Date().toISOString().slice(0, 10);
+  const router = useRouter();
+  const today = localToday();
+  const [mode, setMode] = useState<"challan" | "order">("challan");
   const [customerId, setCustomerId] = useState("");
   const [soId, setSoId] = useState("");
   const [deliveryId, setDeliveryId] = useState("");
   const [invoiceDate, setInvoiceDate] = useState(today);
   const [dueDate, setDueDate] = useState("");
+  const [dueTouched, setDueTouched] = useState(false);
   const [notes, setNotes] = useState("");
   const [error, setError] = useState("");
-
   const quickCustomer = useQuickCustomer();
+
   const { data: customers } = useQuery({
-    queryKey: ["customers-list"],
-    queryFn: async () => (await api.get("/sales/customers?page_size=200")).data.data ?? [],
+    queryKey: ["customers-list", "all"],
+    queryFn: () => fetchAll<Customer>("/sales/customers"),
   });
-  const { data: salesOrders } = useQuery({
-    queryKey: ["sales-orders-list"],
-    queryFn: async () => (await api.get("/sales/orders?page_size=200")).data.data ?? [],
+  const { data: orders } = useQuery({
+    queryKey: ["sales-orders", "all"],
+    queryFn: () => fetchAll<Order>("/sales/orders"),
   });
-  const { data: deliveries } = useQuery({
-    queryKey: ["deliveries-list"],
-    queryFn: async () => (await api.get("/sales/deliveries?page_size=200")).data.data ?? [],
+  const { data: challans } = useQuery({
+    queryKey: ["deliveries", "all"],
+    queryFn: () => fetchAll<Challan>("/sales/deliveries"),
   });
+
+  // Goods are billed once: a challan already on an invoice is gone, and an
+  // order is billed either whole or by its challans.
+  const { invoicedChallans, ordersWhole, ordersByChallan } = useMemo(() => {
+    const live = invoices.filter((i) => i.status !== "cancelled");
+    const chMap = new Map((challans ?? []).map((c) => [c.id, c]));
+    const byChallan = new Set<string>();
+    for (const i of live) {
+      if (!i.delivery_id) continue;
+      const so = i.sales_order_id ?? chMap.get(i.delivery_id)?.sales_order_id;
+      if (so) byChallan.add(so);
+    }
+    return {
+      invoicedChallans: new Set(live.map((i) => i.delivery_id).filter(Boolean) as string[]),
+      ordersWhole: new Set(live.filter((i) => !i.delivery_id && i.sales_order_id).map((i) => i.sales_order_id as string)),
+      ordersByChallan: byChallan,
+    };
+  }, [invoices, challans]);
+
+  const orderById = useMemo(() => new Map((orders ?? []).map((o) => [o.id, o])), [orders]);
+  const openChallans = (challans ?? []).filter((c) => !invoicedChallans.has(c.id) && !ordersWhole.has(c.sales_order_id));
+  const openOrders = (orders ?? []).filter((o) =>
+    !["draft", "cancelled"].includes(o.status) && !ordersWhole.has(o.id) && !ordersByChallan.has(o.id));
+
+  const challan = (challans ?? []).find((c) => c.id === deliveryId);
+  const order = soId ? orderById.get(soId) : undefined;
+  const customer = (customers ?? []).find((c) => c.id === customerId);
+
+  // The due date follows the customer's credit days until it is set by hand.
+  useEffect(() => {
+    if (dueTouched) return;
+    const days = customer?.credit_days;
+    setDueDate(customerId && days ? addDays(invoiceDate, days) : "");
+  }, [customerId, customer?.credit_days, invoiceDate, dueTouched]);
+
+  function chooseChallan(id: string) {
+    setDeliveryId(id);
+    const c = (challans ?? []).find((x) => x.id === id);
+    if (c) { setCustomerId(c.customer_id); setSoId(c.sales_order_id); }
+    else setSoId("");
+  }
+  function chooseOrder(id: string) {
+    setSoId(id);
+    const o = orderById.get(id);
+    if (o) setCustomerId(o.customer_id);
+  }
+  function chooseCustomer(id: string) {
+    setCustomerId(id);
+    if (challan && challan.customer_id !== id) { setDeliveryId(""); if (mode === "challan") setSoId(""); }
+    if (mode === "order" && order && order.customer_id !== id) setSoId("");
+  }
+  function chooseMode(m: "challan" | "order") {
+    setMode(m); setDeliveryId(""); setSoId(""); setError("");
+  }
+
+  const amounts = mode === "challan"
+    ? (challan ? challanAmounts(challan, orderById.get(challan.sales_order_id)) : null)
+    : (order ? { taxable: n(order.taxable_amount), cgst: n(order.cgst_amount), sgst: n(order.sgst_amount), igst: n(order.igst_amount), total: n(order.total_amount) } : null);
+  const billedFrom = mode === "challan" ? challan?.delivery_date : order?.order_date;
+
+  const problem =
+    mode === "challan" && !deliveryId ? "Choose the delivery challan to bill."
+    : mode === "order" && !soId ? "Choose the sales order to bill."
+    : !invoiceDate ? "Enter the invoice date."
+    : billedFrom && invoiceDate < billedFrom ? `The invoice date can't be before the ${mode === "challan" ? "challan" : "order"} date (${formatDate(billedFrom)}).`
+    : dueDate && dueDate < invoiceDate ? "The due date can't be before the invoice date."
+    : "";
 
   const mut = useMutation({
     mutationFn: () =>
       api.post("/sales/invoices", {
-        customer_id: customerId,
+        customer_id: customerId || null,
         sales_order_id: soId || null,
-        delivery_id: deliveryId || null,
+        delivery_id: mode === "challan" ? deliveryId || null : null,
         invoice_date: invoiceDate,
         due_date: dueDate || null,
-        notes: notes || null,
+        notes: notes.trim() || null,
       }),
-    onSuccess: () => {
+    onSuccess: (res) => {
       qc.invalidateQueries({ queryKey: ["invoices"] });
       onClose();
+      const id = res.data?.data?.id;
+      if (id) router.push(`/sales/invoices/${id}`);
     },
-    onError: (e: unknown) => {
-      const msg = (e as { response?: { data?: { detail?: string } } })?.response?.data?.detail;
-      setError(typeof msg === "string" ? msg : "Failed to create invoice");
-    },
+    onError: (e: unknown) => setError(parseApiError(e, "The invoice could not be saved.")),
   });
 
+  const challanOptions = openChallans
+    .filter((c) => !customerId || c.customer_id === customerId)
+    .map((c) => ({
+      value: c.id,
+      label: `${c.delivery_number} · ${c.sales_order_number ?? "—"} · ${c.customer_name ?? ""}`,
+      meta: `${formatDate(c.delivery_date)}${c.purpose !== "sale" ? ` · ${PURPOSE_LABEL[c.purpose] ?? c.purpose}` : ""}`,
+    }));
+  const orderOptions = openOrders
+    .filter((o) => !customerId || o.customer_id === customerId)
+    .map((o) => ({
+      value: o.id,
+      label: `${o.order_number} · ${o.customer_name ?? ""}`,
+      meta: `${formatDate(o.order_date)} · ${formatRupees(o.total_amount)}`,
+    }));
+
   return (
-    <ModalPortal>
-    <div className="fixed inset-0 z-50 flex items-start justify-center p-6 overflow-y-auto [&>*]:my-auto bg-black/40 backdrop-blur-[2px]">
-      <div className="bg-card border rounded-2xl shadow-2xl w-full max-w-lg max-h-[90vh] overflow-y-auto">
-        <div className="flex items-center justify-between px-5 py-4 border-b">
-          <h2 className="font-semibold text-base">New Invoice</h2>
-          <button onClick={onClose} className="text-muted-foreground hover:text-foreground"><X className="h-4 w-4" /></button>
+    <ModalShell onClose={onClose} maxWidth="max-w-lg">
+      <div className="flex items-center justify-between px-5 py-4 border-b">
+        <h2 className="font-semibold text-base">New Invoice</h2>
+        <button onClick={onClose} aria-label="Close" className="text-muted-foreground hover:text-foreground"><X className="h-4 w-4" /></button>
+      </div>
+      <form
+        className="p-5 space-y-3"
+        onSubmit={(e) => { e.preventDefault(); setError(""); if (!problem) mut.mutate(); }}
+      >
+        <div>
+          <span className="text-xs font-medium text-muted-foreground">Bill</span>
+          <div className="mt-1 flex gap-1 p-1 bg-muted/50 rounded-lg w-fit" role="radiogroup" aria-label="What this invoice bills">
+            {([["challan", "A delivery challan"], ["order", "A whole sales order"]] as const).map(([v, l]) => (
+              <button key={v} type="button" role="radio" aria-checked={mode === v} onClick={() => chooseMode(v)}
+                className={`px-3 py-1 rounded-md text-xs font-semibold ${mode === v ? "bg-card shadow-sm text-foreground" : "text-muted-foreground"}`}>
+                {l}
+              </button>
+            ))}
+          </div>
         </div>
-        <form
-          className="p-5 space-y-3"
-          onSubmit={(e) => { e.preventDefault(); setError(""); mut.mutate(); }}
-        >
+        <div>
+          <label className="text-xs font-medium text-muted-foreground">Customer</label>
+          {quickCustomer.modal}
+          <SearchableSelect
+            onCreate={quickCustomer.onCreate}
+            createNoun="customer"
+            value={customerId}
+            onChange={chooseCustomer}
+            placeholder="Any customer…"
+            accent={INDIGO}
+            clearable
+            options={(customers ?? []).map((c) => ({ value: c.id, label: c.legal_name }))}
+          />
+        </div>
+        {mode === "challan" ? (
           <div>
-            <label className="text-xs font-medium text-muted-foreground">Customer *</label>
-            {quickCustomer.modal}
-            <SearchableSelect
-              onCreate={quickCustomer.onCreate}
-              createNoun="customer"
-              value={customerId}
-              onChange={(v) => setCustomerId(v)}
-              placeholder="Select customer…"
-              accent="#0049A7"
-              options={[
-                { value: "", label: "Select customer…" },
-                ...(customers ?? []).map((c: { id: string; legal_name: string }) => ({
-                  value: c.id,
-                  label: c.legal_name,
-                })),
-              ]}
-            />
-          </div>
-          <div>
-            <label className="text-xs font-medium text-muted-foreground">Sales Order (optional)</label>
-            <SearchableSelect
-              value={soId}
-              onChange={(v) => setSoId(v)}
-              placeholder="None"
-              accent="#0049A7"
-              options={[
-                { value: "", label: "None" },
-                ...(salesOrders ?? []).map((s: { id: string; order_number: string }) => ({
-                  value: s.id,
-                  label: s.order_number,
-                })),
-              ]}
-            />
-          </div>
-          <div>
-            <label className="text-xs font-medium text-muted-foreground">Delivery Challan (optional)</label>
+            <label className="text-xs font-medium text-muted-foreground">Delivery Challan *</label>
             <SearchableSelect
               value={deliveryId}
-              onChange={(v) => setDeliveryId(v)}
-              placeholder="None"
-              accent="#0049A7"
-              options={[
-                { value: "", label: "None" },
-                ...(deliveries ?? []).map((d: { id: string; delivery_number: string }) => ({
-                  value: d.id,
-                  label: d.delivery_number,
-                })),
-              ]}
+              onChange={chooseChallan}
+              placeholder="Select challan…"
+              accent={INDIGO}
+              options={challanOptions}
             />
+            {challans && challanOptions.length === 0 && (
+              <p className="mt-1 text-xs text-muted-foreground">
+                {customerId ? "No challans left to invoice for this customer." : "No challans left to invoice."}
+              </p>
+            )}
+            {challan && (
+              <p className="mt-1 text-xs text-muted-foreground">
+                Order {challan.sales_order_number} · dispatched {formatDate(challan.delivery_date)}
+              </p>
+            )}
           </div>
-          <div className="grid grid-cols-2 gap-3">
-            <div>
-              <label className="text-xs font-medium text-muted-foreground">Invoice Date *</label>
-              <DatePicker value={invoiceDate} onChange={(v) => setInvoiceDate(v)} required />
-            </div>
-            <div>
-              <label className="text-xs font-medium text-muted-foreground">Due Date</label>
-              <DatePicker value={dueDate} onChange={(v) => setDueDate(v)} />
-            </div>
+        ) : (
+          <div>
+            <label className="text-xs font-medium text-muted-foreground">Sales Order *</label>
+            <SearchableSelect
+              value={soId}
+              onChange={chooseOrder}
+              placeholder="Select order…"
+              accent={INDIGO}
+              options={orderOptions}
+            />
+            <p className="mt-1 text-xs text-muted-foreground">Bills every line of the order. Orders already billed by challan aren&apos;t listed.</p>
+          </div>
+        )}
+        <div className="grid grid-cols-2 gap-3">
+          <div>
+            <label className="text-xs font-medium text-muted-foreground">Invoice Date *</label>
+            <DatePicker value={invoiceDate} onChange={(v) => setInvoiceDate(v)} required />
           </div>
           <div>
-            <label className="text-xs font-medium text-muted-foreground">Notes</label>
-            <textarea value={notes} onChange={(e) => setNotes(e.target.value)} rows={2}
-              className="mt-1 w-full rounded border border-input bg-background px-3 py-1.5 text-sm focus:outline-none focus:ring-2 focus:ring-ring resize-none" />
+            <label className="text-xs font-medium text-muted-foreground">Due Date</label>
+            <DatePicker value={dueDate} onChange={(v) => { setDueTouched(true); setDueDate(v); }} />
+            {!dueTouched && customer?.credit_days ? (
+              <p className="mt-1 text-[11px] text-muted-foreground">{customer.credit_days} days&apos; credit</p>
+            ) : null}
           </div>
-          {error && <p className="text-xs text-destructive">{error}</p>}
-          <div className="flex justify-end gap-2 pt-1">
-            <button type="button" onClick={onClose}
-              className="px-4 py-1.5 rounded border border-input text-sm hover:bg-muted">Cancel</button>
-            <button type="submit" disabled={mut.isPending}
-              className="px-4 py-1.5 rounded bg-primary text-primary-foreground text-sm hover:bg-primary/90 disabled:opacity-60">
-              {mut.isPending ? "Saving…" : "Create Invoice"}
-            </button>
+        </div>
+        {amounts && (
+          <div className="rounded-lg border bg-muted/30 px-4 py-3 text-sm space-y-1" aria-label="Amount to bill">
+            <div className="flex justify-between"><span className="text-muted-foreground">Taxable</span><span>{formatRupees(amounts.taxable)}</span></div>
+            {amounts.igst > 0
+              ? <div className="flex justify-between"><span className="text-muted-foreground">IGST</span><span>{formatRupees(amounts.igst)}</span></div>
+              : <>
+                  <div className="flex justify-between"><span className="text-muted-foreground">CGST</span><span>{formatRupees(amounts.cgst)}</span></div>
+                  <div className="flex justify-between"><span className="text-muted-foreground">SGST</span><span>{formatRupees(amounts.sgst)}</span></div>
+                </>}
+            <div className="flex justify-between font-semibold border-t pt-1"><span>Total</span><span>{formatRupees(amounts.total)}</span></div>
           </div>
-        </form>
-      </div>
-    </div>
-    </ModalPortal>
+        )}
+        <div>
+          <label className="text-xs font-medium text-muted-foreground" htmlFor="inv-notes">Notes</label>
+          <textarea id="inv-notes" value={notes} onChange={(e) => setNotes(e.target.value)} rows={2} maxLength={5000}
+            className="mt-1 w-full rounded border border-input bg-background px-3 py-1.5 text-sm focus:outline-none focus:ring-2 focus:ring-ring resize-none" />
+        </div>
+        {problem && !error && <p className="text-xs text-muted-foreground">{problem}</p>}
+        {error && <p className="text-xs text-destructive" role="alert">{error}</p>}
+        <div className="flex justify-end gap-2 pt-1">
+          <button type="button" onClick={onClose}
+            className="px-4 py-1.5 rounded border border-input text-sm hover:bg-muted">Cancel</button>
+          <button type="submit" disabled={mut.isPending || !!problem}
+            className="px-4 py-1.5 rounded bg-primary text-primary-foreground text-sm hover:bg-primary/90 disabled:opacity-60">
+            {mut.isPending ? "Saving…" : "Create Invoice"}
+          </button>
+        </div>
+      </form>
+    </ModalShell>
   );
 }
 
@@ -227,25 +388,42 @@ function AddInvoiceModal({ onClose }: { onClose: () => void }) {
 export default function InvoicesPage() {
   const router = useRouter();
   const [statusFilter, setStatusFilter] = useState("");
-  const [page, setPage] = useState(1);
+  const [search, setSearch] = useState("");
   const [showAdd, setShowAdd] = useState(false);
 
-  const { data, isLoading } = useQuery({
-    queryKey: ["invoices", statusFilter, page],
-    queryFn: async () => {
-      const params = new URLSearchParams({ page: String(page), page_size: "50" });
-      if (statusFilter) params.set("status", statusFilter);
-      const res = await api.get(`/sales/invoices?${params}`);
-      return res.data;
-    },
+  const { data, isLoading, isError, error, refetch } = useQuery({
+    queryKey: ["invoices", "all"],
+    queryFn: () => fetchAll<Invoice>("/sales/invoices"),
   });
 
-  const invoices: Invoice[] = data?.data ?? [];
-  const total: number = data?.meta?.total ?? 0;
+  const today = localToday();
+  const all = useMemo<Row[]>(() => (data ?? []).map((i) => {
+    const balance = n(i.balance_amount);
+    return {
+      ...i, total: n(i.total_amount), paid: n(i.paid_amount), balance,
+      overdue: i.status !== "cancelled" && balance > 0 && !!i.due_date && i.due_date < today,
+    };
+  }), [data, today]);
+
+  const matches = (r: Row, f: string) => !f || (f === "overdue" ? r.overdue : r.status === f);
+  const counts = useMemo(() => Object.fromEntries(STATUS_FILTERS.map((f) => [f.value, all.filter((r) => matches(r, f.value)).length])), [all]);
+
+  const rows = useMemo(() => {
+    const s = search.trim().toLowerCase();
+    return all
+      .filter((r) => matches(r, statusFilter))
+      .filter((r) => !s || [r.invoice_number, r.customer_name, r.sales_order_number, r.delivery_number]
+        .some((v) => (v ?? "").toLowerCase().includes(s)));
+  }, [all, statusFilter, search]);
+
+  const emptyMessage = search.trim()
+    ? `No invoices match "${search.trim()}".`
+    : statusFilter ? `No ${STATUS_FILTERS.find((f) => f.value === statusFilter)?.label.toLowerCase()} invoices.`
+    : "No invoices yet. Use New Invoice to bill a delivery challan.";
 
   return (
     <div className="p-8 space-y-8">
-      {showAdd && <AddInvoiceModal onClose={() => setShowAdd(false)} />}
+      {showAdd && <AddInvoiceModal invoices={data ?? []} onClose={() => setShowAdd(false)} />}
 
       {/* Page header */}
       <div className="flex items-start justify-between gap-4 flex-wrap">
@@ -268,33 +446,45 @@ export default function InvoicesPage() {
         {STATUS_FILTERS.map((t) => (
           <button
             key={t.value}
-            onClick={() => { setStatusFilter(t.value); setPage(1); }}
+            onClick={() => setStatusFilter(t.value)}
+            aria-pressed={statusFilter === t.value}
             className={`px-3 py-1.5 rounded-lg text-xs font-semibold transition-all duration-150 ${
               statusFilter === t.value
                 ? "bg-card text-foreground shadow-sm"
                 : "text-muted-foreground hover:text-foreground"
             }`}
           >
-            {t.label}
+            {t.label}{data ? ` (${counts[t.value] ?? 0})` : ""}
           </button>
         ))}
       </div>
 
       {/* Table card */}
       <div className="bg-card border border-border rounded-2xl overflow-hidden">
-        <div className="flex items-center justify-between px-6 py-4 border-b border-border">
+        <div className="flex items-center justify-between gap-4 px-6 py-4 border-b border-border flex-wrap">
           <div>
             <p className="text-[11px] font-semibold uppercase tracking-widest text-muted-foreground">ALL INVOICES</p>
-            <p className="text-sm font-medium mt-0.5">{total} record{total !== 1 ? "s" : ""}</p>
+            <p className="text-sm font-medium mt-0.5">{rows.length} record{rows.length !== 1 ? "s" : ""}</p>
           </div>
+          <input
+            type="search"
+            className="w-full max-w-xs rounded-xl border border-input bg-background px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-ring"
+            placeholder="Search invoice, customer, order, challan"
+            aria-label="Search invoices"
+            value={search}
+            onChange={(e) => setSearch(e.target.value)}
+          />
         </div>
         <div className="p-6">
           <DataTable
             columns={columns}
-            data={invoices as unknown as Record<string, unknown>[]}
+            data={rows}
             loading={isLoading}
-            onRowClick={(row) => router.push(`/sales/invoices/${row.id as string}`)}
-            emptyMessage="No invoices found"
+            rowKey={(row) => row.id}
+            onRowClick={(row) => router.push(`/sales/invoices/${row.id}`)}
+            emptyMessage={emptyMessage}
+            error={isError ? parseApiError(error, "The invoices could not be loaded.") : null}
+            onRetry={() => refetch()}
           />
         </div>
       </div>

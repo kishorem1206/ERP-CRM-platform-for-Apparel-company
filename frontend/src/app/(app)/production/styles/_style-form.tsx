@@ -32,7 +32,7 @@ interface FabricRow {
   knit_dia: string; finish_dia: string; consumption: string; unit: string; excess_pct: string; gsm: string;
   dyeing_rate: string; printing_rate: string; notes: string; size_breakdown: Record<string, string>;
 }
-interface SubProcessRow { key: string; name: string; min_rate: string; max_rate: string; planned_rate: string }
+interface SubProcessRow { key: string; name: string; min_rate: string; max_rate: string; planned_rate: string; notes: string }
 interface ProcessRow {
   key: string; process_name: string; process_master_id: string; style_part_id: string; is_enabled: boolean;
   tolerance_pct: string; input_unit: string; output_unit: string; conversion_rule: string;
@@ -307,17 +307,19 @@ export function StyleForm({ styleId }: { styleId?: string }) {
       seq: number; process_name: string; process_master_id: string | null; style_part_id: string | null; is_enabled: boolean; tolerance_pct: number | null;
       input_unit: string | null; output_unit: string | null; conversion_rule: string | null;
       min_rate: number | null; max_rate: number | null; planned_rate: number | null; notes: string | null;
-      sub_processes: { seq: number; name: string; min_rate: number | null; max_rate: number | null; planned_rate: number | null }[];
+      sub_processes: { seq: number; name: string; min_rate: number | null; max_rate: number | null; planned_rate: number | null; notes: string | null }[];
     }[];
     trims: { process_seq: number | null; trim_name: string; trim_type: string | null; lot_id: string | null; style_part_id: string | null; colour_id: string | null; quantity: number | null; unit: string | null; category: string | null; excess_pct: number | null; notes: string | null; size_breakdown: { size_id: string; quantity: number }[] }[];
     packing_materials: { material_name: string; product_id: string | null; quantity: number | null; unit: string | null; excess_pct: number | null; consumption_stage: string | null; notes: string | null;
       category: string | null; size_materials: { size_id: string; material_name: string; product_id: string | null }[] }[];
     additional_costs: { cost_type: string; description: string; amount: number | null; basis: string | null; tds_pct: number | null; party_vendor_id: string | null; notes: string | null }[];
   }
+  const styleStatus = (e: unknown) => (e as { response?: { status?: number } })?.response?.status ?? 0;
   const styleQuery = useQuery({
     queryKey: ["style-detail", styleId],
     queryFn: async () => (await api.get(`/production/styles/${styleId}`)).data.data as StyleDetail,
     enabled: isEdit,
+    retry: (n, e) => ![403, 404, 422].includes(styleStatus(e)) && n < 2,
   });
 
   useEffect(() => {
@@ -376,6 +378,7 @@ export function StyleForm({ styleId }: { styleId?: string }) {
         min_rate: sp.min_rate != null ? String(sp.min_rate) : "",
         max_rate: sp.max_rate != null ? String(sp.max_rate) : "",
         planned_rate: sp.planned_rate != null ? String(sp.planned_rate) : "",
+        notes: sp.notes ?? "",
       })),
     } as ProcessRow }));
     setProcesses(loadedProcesses.map((lp) => lp.row));
@@ -718,7 +721,7 @@ export function StyleForm({ styleId }: { styleId?: string }) {
   }
   function addSubProcess(processKey: string) {
     setProcesses((r) => r.map((row) => row.key === processKey
-      ? { ...row, sub_processes: [...row.sub_processes, { key: newId(), name: "", min_rate: "", max_rate: "", planned_rate: "" }] }
+      ? { ...row, sub_processes: [...row.sub_processes, { key: newId(), name: "", min_rate: "", max_rate: "", planned_rate: "", notes: "" }] }
       : row));
   }
   function updateSubProcess(processKey: string, subKey: string, patch: Partial<SubProcessRow>) {
@@ -837,6 +840,8 @@ export function StyleForm({ styleId }: { styleId?: string }) {
 
   const mut = useMutation({
     mutationFn: async () => {
+      // Saving replaces every section, so an edit must start from the loaded style.
+      if (isEdit && !hydrated.current) throw new Error("The style hasn't loaded yet, so it can't be saved. Reload the page and try again.");
       // A trim row with a type but no trim picked is kept under its type
       // (e.g. "Thread / Cone"); one with neither can't be saved, so say so
       // instead of dropping it.
@@ -924,6 +929,7 @@ export function StyleForm({ styleId }: { styleId?: string }) {
             min_rate: sp.min_rate ? Number(sp.min_rate) : undefined,
             max_rate: sp.max_rate ? Number(sp.max_rate) : undefined,
             planned_rate: sp.planned_rate ? Number(sp.planned_rate) : undefined,
+            notes: sp.notes || undefined,
           })),
         })),
         trims: trims.filter((t) => trimName(t)).map((t) => ({
@@ -992,11 +998,11 @@ export function StyleForm({ styleId }: { styleId?: string }) {
       router.push(`/production/styles/${saved.id}`);
     },
     onError: (e: unknown) => {
-      const msg = (e as { response?: { data?: { error?: { message?: string }; detail?: string } } })
-        ?.response?.data?.error?.message
-        ?? (e as { response?: { data?: { detail?: string } } })?.response?.data?.detail
-        ?? (e instanceof Error && !(e as { response?: unknown }).response ? e.message : undefined);
-      setErr(typeof msg === "string" ? msg : `Failed to ${isEdit ? "update" : "create"} style`);
+      // A check made here before sending throws a plain Error; the server's
+      // reply comes in its own envelope.
+      setErr(e instanceof Error && !(e as { isAxiosError?: boolean }).isAxiosError
+        ? e.message
+        : parseApiError(e, `Couldn't ${isEdit ? "save the changes" : "save the style"}. Please try again.`));
     },
   });
 
@@ -1145,7 +1151,34 @@ export function StyleForm({ styleId }: { styleId?: string }) {
     </div>
   );
 
-  if (isEdit && styleQuery.isLoading) {
+  // The pick lists; one that fails to load would otherwise look empty.
+  const refLists = [sizes, styleParts, brands, colours, yarnLots, yarnProducts, fabricLots, fabricProducts,
+    trimLots, trimProducts, categories, vendors, products, packingProducts, processMasters, sizeCharts];
+  const failedLists = refLists.filter((q) => q.isError);
+
+  if (isEdit && styleQuery.isError) {
+    // Never show a blank form for a style that didn't load: saving it would
+    // replace the real style with nothing.
+    const code = styleStatus(styleQuery.error);
+    const missing = code === 404 || code === 422;
+    return (
+      <div className="p-8 space-y-3 max-w-xl">
+        <h1 className="text-xl font-bold">{missing ? "Style not found" : code === 403 ? "No access" : "Couldn't load this style"}</h1>
+        <p className="text-sm text-muted-foreground">
+          {missing ? "It may have been removed, or the link is wrong."
+            : code === 403 ? "You don't have permission to view styles."
+            : parseApiError(styleQuery.error, "Something went wrong.")}
+        </p>
+        <div className="flex gap-2">
+          {!missing && code !== 403 && (
+            <button type="button" onClick={() => styleQuery.refetch()} className="px-4 py-2 rounded-lg border border-border text-sm font-medium hover:bg-muted">Try again</button>
+          )}
+          <button type="button" onClick={() => router.push("/production/styles")} className="px-4 py-2 rounded-lg border border-border text-sm font-medium hover:bg-muted">Back to styles</button>
+        </div>
+      </div>
+    );
+  }
+  if (isEdit && (styleQuery.isLoading || !styleQuery.data)) {
     return <div className="p-8 text-sm text-muted-foreground">Loading style…</div>;
   }
 
@@ -1169,20 +1202,30 @@ export function StyleForm({ styleId }: { styleId?: string }) {
         </p>
       </div>
 
+      {failedLists.length > 0 && (
+        <div role="alert" className="flex items-center justify-between gap-4 rounded-xl border border-amber-300 bg-amber-50 px-4 py-3 text-sm text-amber-900">
+          <span>Some pick lists couldn&apos;t load, so their dropdowns may look empty.</span>
+          <button type="button" onClick={() => failedLists.forEach((q) => q.refetch())}
+            className="shrink-0 rounded-lg border border-amber-400 px-3 py-1 text-xs font-semibold hover:bg-amber-100">
+            Try again
+          </button>
+        </div>
+      )}
+
       <form onSubmit={(e) => { e.preventDefault(); setErr(null); mut.mutate(); }} className="space-y-6">
         {/* 1. Basic Information */}
         <Section n={1} title="Basic Information" subtitle="Style identity">
           <div className="grid grid-cols-2 gap-4">
             <Field label="Style Name" required hint="SKUs start with this name, e.g. IC-298-XL-White">
-              <Input value={name} onChange={(e) => setName(e.target.value)} placeholder="e.g. SK-203-50" required />
+              <Input value={name} onChange={(e) => setName(e.target.value)} placeholder="e.g. SK-203-50" required maxLength={300} />
             </Field>
             <Field label="Style Code" hint="Becomes the SKU of this style's product">
-              <Input value={code} onChange={(e) => setCode(e.target.value)} placeholder="e.g. SK-203-50" />
+              <Input value={code} onChange={(e) => setCode(e.target.value)} placeholder="e.g. SK-203-50" maxLength={50} />
             </Field>
           </div>
           <div className="grid grid-cols-3 gap-4">
             <Field label="Garment Type">
-              <Input value={garmentType} onChange={(e) => setGarmentType(e.target.value)} placeholder="e.g. T-Shirt" />
+              <Input value={garmentType} onChange={(e) => setGarmentType(e.target.value)} placeholder="e.g. T-Shirt" maxLength={50} />
             </Field>
             <Field label="Product Category (optional)">
               <SearchableSelect
@@ -1197,7 +1240,7 @@ export function StyleForm({ styleId }: { styleId?: string }) {
               />
             </Field>
             <Field label="Season">
-              <Input value={season} onChange={(e) => setSeason(e.target.value)} placeholder="e.g. SS26" />
+              <Input value={season} onChange={(e) => setSeason(e.target.value)} placeholder="e.g. SS26" maxLength={50} />
             </Field>
           </div>
           <div className="grid grid-cols-3 gap-4">
@@ -1520,7 +1563,7 @@ export function StyleForm({ styleId }: { styleId?: string }) {
                       ...(colours.data ?? []).map((c) => ({ value: c.id, label: c.name })),
                     ]}
                   />
-                  <Input value={y.counts} onChange={(e) => updateYarn(y.key, { counts: e.target.value })} placeholder="Counts, e.g. 30S" />
+                  <Input value={y.counts} onChange={(e) => updateYarn(y.key, { counts: e.target.value })} placeholder="Counts, e.g. 30S" maxLength={20} />
                   <Input type="number" step="0.01" value={y.consumption_pct} onChange={(e) => updateYarn(y.key, { consumption_pct: e.target.value })} placeholder="Consumption %" />
                 </div>
                 {y.fabricKey && total !== undefined && (
@@ -1882,18 +1925,21 @@ export function StyleForm({ styleId }: { styleId?: string }) {
           </div>
         </Section>
 
-        {err && (
-          <p className="text-sm text-[#1D0DB0] bg-[#1D0DB0]/10 border border-[#1D0DB0]/20 rounded-xl px-4 py-3">{err}</p>
-        )}
       </form>
 
       {/* Sticky review / save bar */}
       <div className="fixed bottom-0 left-0 right-0 lg:left-64 bg-card border-t border-border px-8 py-4 flex items-center justify-between gap-4 z-40">
+        {/* Save is pressed here, so its error shows here too — the form's
+            end may be far off screen. */}
+        {err ? (
+          <p role="alert" className="text-sm font-medium text-[#1D0DB0] min-w-0">{err}</p>
+        ) : (
         <p className="text-xs text-muted-foreground">
           {sizeIds.length} size{sizeIds.length !== 1 ? "s" : ""} · {colourIds.length} colour{colourIds.length !== 1 ? "s" : ""} ·{" "}
           {processes.filter((p) => p.process_name.trim()).length} process{processes.filter((p) => p.process_name.trim()).length !== 1 ? "es" : ""} ·{" "}
           {trims.filter((t) => t.trim_name.trim()).length} trim{trims.filter((t) => t.trim_name.trim()).length !== 1 ? "s" : ""}
         </p>
+        )}
         <div className="flex gap-3">
           <button type="button" onClick={() => router.back()} className="px-4 py-2 rounded-lg border border-border text-sm font-medium hover:bg-muted transition-colors">
             Cancel

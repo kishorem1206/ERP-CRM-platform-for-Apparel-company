@@ -27,7 +27,7 @@ export default function ReportsPage() {
   const q = query.trim().toLowerCase();
   const filtered = q
     ? REPORT_REGISTRY.filter(
-        (r) => r.title.toLowerCase().includes(q) || r.description.toLowerCase().includes(q),
+        (r) => [r.title, r.description, r.category].some((x) => x.toLowerCase().includes(q)),
       )
     : REPORT_REGISTRY;
 
@@ -52,6 +52,7 @@ export default function ReportsPage() {
             value={query}
             onChange={(e) => setQuery(e.target.value)}
             placeholder="Search reports…"
+            aria-label="Search reports"
             className="text-sm bg-transparent border-none outline-none w-full"
           />
         </div>

@@ -214,7 +214,9 @@ Every page gets the cases for its type. Page-specific cases are added on top (se
 
 ## 10. Application-wide coverage tracker
 
-Status values: Pending, In Progress, Passed, Failed, Blocked, Not Applicable.
+Status values: Pending, In Progress, Passed, Failed, Blocked, Not Applicable, Deferred.
+
+On 16 Dec 2026 the CRM and Retail (POS) pages, and their reports, were deferred, to be tested later.
 
 The counts are taken from each page's own files (buttons, pickers, inputs or text areas, date pickers, tables, modal or dialog definitions). Elements inside shared components are added when the page is tested.
 
@@ -256,22 +258,22 @@ The counts are taken from each page's own files (buttons, pickers, inputs or tex
 
 | # | Page | Buttons | Pickers | Inputs | Dates | Tables | Modals | UI Audit | Interaction | Backend | Overall |
 |---|---|---|---|---|---|---|---|---|---|---|---|
-| 17 | `/inventory/products` | 26 | 8 | 17 | 0 | 2 | 3 | Failed | Failed | Failed | Fixed, retest passed (was 1 High, 4 Medium, 7 Low) |
+| 17 | `/inventory/products` | 26 | 8 | 17 | 0 | 2 | 3 | Passed | Passed | Passed | Fixed, retest passed (was 1 High, 4 Medium, 7 Low) |
 | 18 | `/purchase/vendors` | 9 | 1 | 23 | 0 | 1 | 3 | Pending | Pending | Pending | Pending |
 | 19 | `/purchase/vendors/[id]` | 4 | 1 | 4 | 0 | 0 | 3 | Pending | Pending | Pending | Pending |
 | 20 | `/sales/customers` | 0 | 0 | 0 | 0 | 0 | 0 | Pending | Pending | Pending | Pending |
 | 21 | `/sales/customers/new` | 0 | 0 | 0 | 0 | 0 | 0 | Pending | Pending | Pending | Pending |
 | 22 | `/sales/customers/[id]` | 0 | 0 | 0 | 0 | 0 | 0 | Pending | Pending | Pending | Pending |
-| 23 | `/production/size-charts` | 8 | 1 | 2 | 0 | 1 | 0 | Pending | Pending | Pending | Pending |
+| 23 | `/production/size-charts` | 8 | 1 | 2 | 0 | 1 | 1 | Passed | Passed | Passed | Fixed, retest passed (was 6 Medium, 2 Low) |
 
 **3. Styles**
 
 | # | Page | Buttons | Pickers | Inputs | Dates | Tables | Modals | UI Audit | Interaction | Backend | Overall |
 |---|---|---|---|---|---|---|---|---|---|---|---|
-| 24 | `/production/styles` | 18 | 27 | 4 | 0 | 1 | 1 | Pending | Pending | Pending | Pending |
-| 25 | `/production/styles/new` | 0 | 0 | 0 | 0 | 0 | 0 | Pending | Pending | Pending | Pending |
-| 26 | `/production/styles/[id]` | 3 | 0 | 0 | 0 | 1 | 0 | Pending | Pending | Pending | Pending |
-| 27 | `/production/styles/[id]/edit` | 0 | 0 | 0 | 0 | 0 | 0 | Pending | Pending | Pending | Pending |
+| 24 | `/production/styles` | New Style, edit, 3 status tabs | 0 | 1 | 0 | 1 | 0 | Passed | Passed | Passed | Fixed, retest passed (was 2 Medium, 1 Low) |
+| 25 | `/production/styles/new` | 30+ | 27 | 60+ | 0 | 0 | 1 | Passed | Passed | Passed | Fixed, retest passed (was 1 High, 3 Medium, 2 Low) |
+| 26 | `/production/styles/[id]` | 4 | 0 | 0 | 0 | 1 | 0 | Passed | Passed | Passed | Fixed, retest passed (was 3 Medium, 1 Low) |
+| 27 | `/production/styles/[id]/edit` | 30+ | 27 | 60+ | 0 | 0 | 1 | Passed | Passed | Passed | Fixed, retest passed (was 1 High, 1 Low) |
 
 **4. Purchasing & stock**
 
@@ -282,10 +284,10 @@ The counts are taken from each page's own files (buttons, pickers, inputs or tex
 | 30 | `/purchase/orders/[id]` | 7 | 0 | 2 | 0 | 1 | 0 | Pending | Pending | Pending | Pending |
 | 31 | `/purchase/grn` | 8 | 6 | 8 | 2 | 2 | 3 | Pending | Pending | Pending | Pending |
 | 32 | `/purchase/grn/[id]` | 4 | 0 | 5 | 2 | 1 | 2 | Pending | Pending | Pending | Pending |
-| 33 | `/inventory` | 0 (12 links) | 0 | 0 | 0 | 0 | 0 | Failed | Failed | Passed | Fixed, retest passed (was 1 Medium, 3 Low) |
+| 33 | `/inventory` | 0 (12 links) | 0 | 0 | 0 | 0 | 0 | Passed | Passed | Passed | Fixed, retest passed (was 1 Medium, 3 Low) |
 | 34 | `/inventory/lots` | 6 tabs + trim chips + pager | 1 | 1 | 0 | 1 | 0 | Passed | Passed | Passed | Fixed, retest passed (was 1 High, 4 Medium, 3 Low) |
-| 35 | `/inventory/lots/[id]` | 2 | 1 | 0 | 0 | 2 | 0 | Pending | Pending | Pending | Pending |
-| 36 | `/inventory/balance` | 3 | 4 | 1 | 0 | 1 | 0 | Failed | Failed | Passed | Fixed, retest passed (was 1 High, 1 Medium, 1 Low) |
+| 35 | `/inventory/lots/[id]` | 1 (back) | 1 | 0 | 0 | 2 | 0 | Passed | Passed | Passed | Fixed, retest passed (was 3 Medium, 2 Low) |
+| 36 | `/inventory/balance` | 3 | 4 | 1 | 0 | 1 | 0 | Passed | Passed | Passed | Fixed, retest passed (was 1 High, 1 Medium, 1 Low) |
 | 37 | `/inventory/transactions` | 6+ (tabs), pager | 2 | 1 | 2 | 1 | 0 | Passed | Passed | Passed | Fixed, retest passed (was 3 Medium, 4 Low) |
 | 38 | `/inventory/stock-movement` | 4 tabs + 3 + submit | 7 | 3 | 1 | 0 | 0 | Passed | Passed | Passed | Fixed, retest passed (was 1 High, 4 Medium, 5 Low) |
 | 39 | `/inventory/fabric-stock` | 5 tabs + 1 | 1 | 4 | 0 | 3 | 1 | Passed | Passed | Passed | Fixed, retest passed (was 1 High, 1 Medium, 5 Low) |
@@ -296,137 +298,137 @@ The counts are taken from each page's own files (buttons, pickers, inputs or tex
 
 | # | Page | Buttons | Pickers | Inputs | Dates | Tables | Modals | UI Audit | Interaction | Backend | Overall |
 |---|---|---|---|---|---|---|---|---|---|---|---|
-| 42 | `/production` | 0 | 0 | 0 | 0 | 0 | 0 | Pending | Pending | Pending | Pending |
-| 43 | `/production/fabric-production` | 10 | 5 | 9 | 0 | 2 | 0 | Pending | Pending | Pending | Pending |
-| 44 | `/production/fabric-production/[id]` | 4 | 6 | 8 | 3 | 0 | 0 | Pending | Pending | Pending | Pending |
-| 45 | `/production/lots` | 7 | 5 | 8 | 1 | 1 | 3 | Pending | Pending | Pending | Pending |
-| 46 | `/production/lots/[id]` | 116 | 22 | 75 | 11 | 8 | 38 | Pending | Pending | Pending | Pending |
-| 47 | `/production/mis` | 0 | 0 | 0 | 0 | 1 | 0 | Pending | Pending | Pending | Pending |
-| 48 | `/production/mis/[id]` | 3 | 0 | 4 | 0 | 1 | 2 | Pending | Pending | Pending | Pending |
-| 49 | `/production/outputs` | 0 | 0 | 0 | 0 | 1 | 0 | Pending | Pending | Pending | Pending |
-| 50 | `/production/outputs/[id]` | 0 | 0 | 0 | 0 | 0 | 0 | Pending | Pending | Pending | Pending |
-| 51 | `/production/dashboard` | 0 | 0 | 0 | 0 | 1 | 0 | Pending | Pending | Pending | Pending |
+| 42 | `/production` | 12 links | 0 | 0 | 0 | 0 | 0 | Passed | Passed | Passed | Fixed, retest passed (was 1 Medium, 1 Low) |
+| 43 | `/production/fabric-production` | 10 | 5 | 9 | 0 | 2 | 0 | Passed | Passed | Passed | Fixed, retest passed (was 2 Medium, 1 Low) |
+| 44 | `/production/fabric-production/[id]` | 4 | 6 | 8 | 3 | 0 | 0 | Passed | Passed | Passed | Fixed, retest passed (was 1 High, 6 Medium, 2 Low) |
+| 45 | `/production/lots` | 7 | 5 | 8 | 1 | 1 | 3 | Passed | Passed | Passed | Fixed, retest passed (was 1 High, 3 Medium, 2 Low) |
+| 46 | `/production/lots/[id]` | 116 | 22 | 75 | 11 | 8 | 38 | Passed | Passed | Passed | Fixed, retest passed (was 1 High, 7 Medium, 2 Low) |
+| 47 | `/production/mis` | 0 | 0 | 0 | 0 | 1 | 0 | Passed | Passed | Passed | Fixed, retest passed (was 3 Medium, 1 Low: D-128–D-131) |
+| 48 | `/production/mis/[id]` | 3 | 0 | 4 | 0 | 1 | 2 | Passed | Passed | Passed | Fixed, retest passed (was 1 High, 1 Medium, 1 Low: D-132–D-134) |
+| 49 | `/production/outputs` | 0 | 0 | 0 | 0 | 1 | 0 | Passed | Passed | Passed | Fixed, retest passed (was 1 Medium, plus D-128–D-131) |
+| 50 | `/production/outputs/[id]` | 0 | 0 | 0 | 0 | 0 | 0 | Passed | Passed | Passed | Fixed, retest passed (was 1 Low: D-136) |
+| 51 | `/production/dashboard` | 0 | 0 | 0 | 0 | 1 | 0 | Passed | Passed | Passed | Fixed, retest passed (was 1 Medium, 1 Low: D-137–D-138) |
 
 **6. Sales (B2B)**
 
 | # | Page | Buttons | Pickers | Inputs | Dates | Tables | Modals | UI Audit | Interaction | Backend | Overall |
 |---|---|---|---|---|---|---|---|---|---|---|---|
-| 52 | `/sales` | 0 | 0 | 0 | 0 | 0 | 0 | Pending | Pending | Pending | Pending |
-| 53 | `/sales/price-lists` | 13 | 0 | 2 | 2 | 0 | 9 | Pending | Pending | Pending | Pending |
-| 54 | `/sales/price-lists/[id]` | 0 | 0 | 0 | 0 | 1 | 0 | Pending | Pending | Pending | Pending |
-| 55 | `/sales/quotations` | 7 | 3 | 6 | 2 | 2 | 3 | Pending | Pending | Pending | Pending |
-| 56 | `/sales/quotations/[id]` | 0 | 0 | 0 | 0 | 0 | 0 | Pending | Pending | Pending | Pending |
-| 57 | `/sales/orders` | 7 | 3 | 9 | 2 | 2 | 3 | Pending | Pending | Pending | Pending |
-| 58 | `/sales/orders/[id]` | 0 | 0 | 0 | 0 | 0 | 0 | Pending | Pending | Pending | Pending |
-| 59 | `/sales/deliveries` | 6 | 3 | 11 | 1 | 2 | 3 | Pending | Pending | Pending | Pending |
-| 60 | `/sales/deliveries/[id]` | 0 | 0 | 0 | 0 | 1 | 0 | Pending | Pending | Pending | Pending |
-| 61 | `/sales/invoices` | 5 | 3 | 1 | 2 | 1 | 3 | Pending | Pending | Pending | Pending |
-| 62 | `/sales/invoices/[id]` | 0 | 0 | 0 | 0 | 0 | 0 | Pending | Pending | Pending | Pending |
-| 63 | `/sales/returns` | 5 | 2 | 3 | 1 | 2 | 3 | Pending | Pending | Pending | Pending |
-| 64 | `/sales/returns/[id]` | 0 | 0 | 0 | 0 | 1 | 0 | Pending | Pending | Pending | Pending |
+| 52 | `/sales` | 0 | 0 | 0 | 0 | 0 | 0 | Passed | Passed | Passed | Fixed, retest passed (D-139) |
+| 53 | `/sales/price-lists` | 13 | 0 | 2 | 2 | 0 | 9 | Passed | Passed | Passed | Fixed, retest passed (D-140–D-144) |
+| 54 | `/sales/price-lists/[id]` | 0 | 0 | 0 | 0 | 1 | 0 | Passed | Passed | Passed | Fixed, retest passed (D-145) |
+| 55 | `/sales/quotations` | 7 | 3 | 6 | 2 | 2 | 3 | Passed | Passed | Passed | Fixed, retest passed (D-146, D-147, D-149–D-151) |
+| 56 | `/sales/quotations/[id]` | 0 | 0 | 0 | 0 | 0 | 0 | Passed | Passed | Passed | Fixed, retest passed (D-148, D-152) |
+| 57 | `/sales/orders` | 7 | 3 | 9 | 2 | 2 | 3 | Passed | Passed | Passed | Fixed, retest passed (D-153–D-156) |
+| 58 | `/sales/orders/[id]` | 0 | 0 | 0 | 0 | 0 | 0 | Passed | Passed | Passed | Fixed, retest passed (D-157, D-152) |
+| 59 | `/sales/deliveries` | 6 | 3 | 11 | 1 | 2 | 3 | Passed | Passed | Passed | Fixed, retest passed (D-158–D-163) |
+| 60 | `/sales/deliveries/[id]` | 0 | 0 | 0 | 0 | 1 | 0 | Passed | Passed | Passed | Fixed, retest passed (D-164) |
+| 61 | `/sales/invoices` | 5 | 3 | 1 | 2 | 1 | 3 | Passed | Passed | Passed | Fixed, retest passed (D-165–D-172, D-174) |
+| 62 | `/sales/invoices/[id]` | 0 | 0 | 0 | 0 | 0 | 0 | Passed | Passed | Passed | Fixed, retest passed (D-173, D-174) |
+| 63 | `/sales/returns` | 5 | 2 | 3 | 1 | 2 | 3 | Passed | Passed | Passed | Fixed, retest passed (D-175–D-179) |
+| 64 | `/sales/returns/[id]` | 0 | 0 | 0 | 0 | 1 | 0 | Passed | Passed | Passed | Fixed, retest passed (D-180) |
 
 **7. Finance**
 
 | # | Page | Buttons | Pickers | Inputs | Dates | Tables | Modals | UI Audit | Interaction | Backend | Overall |
 |---|---|---|---|---|---|---|---|---|---|---|---|
-| 65 | `/finance` | 0 | 0 | 0 | 0 | 0 | 0 | Pending | Pending | Pending | Pending |
-| 66 | `/finance/payments` | 0 | 0 | 0 | 0 | 1 | 0 | Pending | Pending | Pending | Pending |
-| 67 | `/finance/payments/[id]` | 0 | 0 | 0 | 0 | 0 | 0 | Pending | Pending | Pending | Pending |
-| 68 | `/finance/vendor-payments` | 0 | 0 | 0 | 0 | 1 | 0 | Pending | Pending | Pending | Pending |
-| 69 | `/finance/vendor-payments/[id]` | 0 | 0 | 0 | 0 | 0 | 0 | Pending | Pending | Pending | Pending |
-| 70 | `/finance/credit-notes` | 0 | 0 | 0 | 0 | 1 | 0 | Pending | Pending | Pending | Pending |
-| 71 | `/finance/credit-notes/[id]` | 0 | 0 | 0 | 0 | 0 | 0 | Pending | Pending | Pending | Pending |
-| 72 | `/finance/debit-notes` | 0 | 0 | 0 | 0 | 1 | 0 | Pending | Pending | Pending | Pending |
-| 73 | `/finance/debit-notes/[id]` | 0 | 0 | 0 | 0 | 0 | 0 | Pending | Pending | Pending | Pending |
-| 74 | `/finance/gst` | 1 | 0 | 0 | 0 | 2 | 0 | Pending | Pending | Pending | Pending |
+| 65 | `/finance` | 0 | 0 | 0 | 0 | 0 | 0 | Passed | Passed | Passed | Passed (no defects) |
+| 66 | `/finance/payments` | 0 | 0 | 0 | 0 | 1 | 0 | Passed | Passed | Passed | Fixed, retest passed (D-182–D-186) |
+| 67 | `/finance/payments/[id]` | 0 | 0 | 0 | 0 | 0 | 0 | Passed | Passed | Passed | Fixed, retest passed (D-187) |
+| 68 | `/finance/vendor-payments` | 0 | 0 | 0 | 0 | 1 | 0 | Passed | Passed | Passed | Fixed, retest passed (D-188–D-192, D-194) |
+| 69 | `/finance/vendor-payments/[id]` | 0 | 0 | 0 | 0 | 0 | 0 | Passed | Passed | Passed | Fixed, retest passed (D-193) |
+| 70 | `/finance/credit-notes` | 0 | 0 | 0 | 0 | 1 | 0 | Passed | Passed | Passed | Fixed, retest passed (D-195–D-200) |
+| 71 | `/finance/credit-notes/[id]` | 0 | 0 | 0 | 0 | 0 | 0 | Passed | Passed | Passed | Fixed, retest passed (D-201) |
+| 72 | `/finance/debit-notes` | 0 | 0 | 0 | 0 | 1 | 0 | Passed | Passed | Passed | Fixed, retest passed (D-202–D-207) |
+| 73 | `/finance/debit-notes/[id]` | 0 | 0 | 0 | 0 | 0 | 0 | Passed | Passed | Passed | Fixed, retest passed (D-208) |
+| 74 | `/finance/gst` | 1 | 0 | 0 | 0 | 2 | 0 | Passed | Passed | Passed | Fixed, retest passed (D-209–D-213) |
 
 **8. Retail (POS)**
 
 | # | Page | Buttons | Pickers | Inputs | Dates | Tables | Modals | UI Audit | Interaction | Backend | Overall |
 |---|---|---|---|---|---|---|---|---|---|---|---|
-| 75 | `/sales/retail/settings` | 1 | 1 | 6 | 0 | 1 | 0 | Pending | Pending | Pending | Pending |
-| 76 | `/sales/retail/customers` | 1 | 2 | 2 | 0 | 1 | 1 | Pending | Pending | Pending | Pending |
-| 77 | `/sales/retail/customers/[id]` | 4 | 0 | 2 | 0 | 2 | 1 | Pending | Pending | Pending | Pending |
-| 78 | `/sales/retail/bill` | 0 | 0 | 0 | 0 | 0 | 0 | Pending | Pending | Pending | Pending |
-| 79 | `/sales/retail/estimates` | 1 | 0 | 1 | 0 | 1 | 0 | Pending | Pending | Pending | Pending |
-| 80 | `/sales/retail/estimates/create` | 0 | 0 | 0 | 0 | 0 | 0 | Pending | Pending | Pending | Pending |
-| 81 | `/sales/retail/estimates/[id]` | 8 | 1 | 1 | 0 | 0 | 2 | Pending | Pending | Pending | Pending |
-| 82 | `/sales/retail/invoices` | 3 | 0 | 1 | 0 | 1 | 0 | Pending | Pending | Pending | Pending |
-| 83 | `/sales/retail/invoices/[id]` | 7 | 1 | 3 | 0 | 1 | 3 | Pending | Pending | Pending | Pending |
-| 84 | `/sales/retail/receipts/[batch]` | 0 | 0 | 0 | 0 | 0 | 0 | Pending | Pending | Pending | Pending |
-| 85 | `/sales/retail/returns` | 0 | 0 | 1 | 0 | 1 | 0 | Pending | Pending | Pending | Pending |
-| 86 | `/sales/retail/returns/[id]` | 0 | 0 | 0 | 0 | 0 | 0 | Pending | Pending | Pending | Pending |
-| 87 | `/sales/retail/coupons` | 5 | 0 | 1 | 0 | 2 | 1 | Pending | Pending | Pending | Pending |
-| 88 | `/sales/retail/loyalty` | 1 | 1 | 7 | 0 | 0 | 0 | Pending | Pending | Pending | Pending |
-| 89 | `/sales/retail/credit` | 7 | 2 | 6 | 0 | 3 | 1 | Pending | Pending | Pending | Pending |
-| 90 | `/sales/retail/birthdays` | 1 | 2 | 5 | 0 | 0 | 0 | Pending | Pending | Pending | Pending |
-| 91 | `/sales/retail/reports` | 3 | 1 | 1 | 0 | 1 | 0 | Pending | Pending | Pending | Pending |
-| 92 | `/sales/retail/dashboard` | 1 | 0 | 0 | 0 | 2 | 0 | Pending | Pending | Pending | Pending |
+| 75 | `/sales/retail/settings` | 1 | 1 | 6 | 0 | 1 | 0 | Deferred | Deferred | Deferred | Deferred (CRM / Retail: to be tested later) |
+| 76 | `/sales/retail/customers` | 1 | 2 | 2 | 0 | 1 | 1 | Deferred | Deferred | Deferred | Deferred (CRM / Retail: to be tested later) |
+| 77 | `/sales/retail/customers/[id]` | 4 | 0 | 2 | 0 | 2 | 1 | Deferred | Deferred | Deferred | Deferred (CRM / Retail: to be tested later) |
+| 78 | `/sales/retail/bill` | 0 | 0 | 0 | 0 | 0 | 0 | Deferred | Deferred | Deferred | Deferred (CRM / Retail: to be tested later) |
+| 79 | `/sales/retail/estimates` | 1 | 0 | 1 | 0 | 1 | 0 | Deferred | Deferred | Deferred | Deferred (CRM / Retail: to be tested later) |
+| 80 | `/sales/retail/estimates/create` | 0 | 0 | 0 | 0 | 0 | 0 | Deferred | Deferred | Deferred | Deferred (CRM / Retail: to be tested later) |
+| 81 | `/sales/retail/estimates/[id]` | 8 | 1 | 1 | 0 | 0 | 2 | Deferred | Deferred | Deferred | Deferred (CRM / Retail: to be tested later) |
+| 82 | `/sales/retail/invoices` | 3 | 0 | 1 | 0 | 1 | 0 | Deferred | Deferred | Deferred | Deferred (CRM / Retail: to be tested later) |
+| 83 | `/sales/retail/invoices/[id]` | 7 | 1 | 3 | 0 | 1 | 3 | Deferred | Deferred | Deferred | Deferred (CRM / Retail: to be tested later) |
+| 84 | `/sales/retail/receipts/[batch]` | 0 | 0 | 0 | 0 | 0 | 0 | Deferred | Deferred | Deferred | Deferred (CRM / Retail: to be tested later) |
+| 85 | `/sales/retail/returns` | 0 | 0 | 1 | 0 | 1 | 0 | Deferred | Deferred | Deferred | Deferred (CRM / Retail: to be tested later) |
+| 86 | `/sales/retail/returns/[id]` | 0 | 0 | 0 | 0 | 0 | 0 | Deferred | Deferred | Deferred | Deferred (CRM / Retail: to be tested later) |
+| 87 | `/sales/retail/coupons` | 5 | 0 | 1 | 0 | 2 | 1 | Deferred | Deferred | Deferred | Deferred (CRM / Retail: to be tested later) |
+| 88 | `/sales/retail/loyalty` | 1 | 1 | 7 | 0 | 0 | 0 | Deferred | Deferred | Deferred | Deferred (CRM / Retail: to be tested later) |
+| 89 | `/sales/retail/credit` | 7 | 2 | 6 | 0 | 3 | 1 | Deferred | Deferred | Deferred | Deferred (CRM / Retail: to be tested later) |
+| 90 | `/sales/retail/birthdays` | 1 | 2 | 5 | 0 | 0 | 0 | Deferred | Deferred | Deferred | Deferred (CRM / Retail: to be tested later) |
+| 91 | `/sales/retail/reports` | 3 | 1 | 1 | 0 | 1 | 0 | Deferred | Deferred | Deferred | Deferred (CRM / Retail: to be tested later) |
+| 92 | `/sales/retail/dashboard` | 1 | 0 | 0 | 0 | 2 | 0 | Deferred | Deferred | Deferred | Deferred (CRM / Retail: to be tested later) |
 
 **9. CRM**
 
 | # | Page | Buttons | Pickers | Inputs | Dates | Tables | Modals | UI Audit | Interaction | Backend | Overall |
 |---|---|---|---|---|---|---|---|---|---|---|---|
-| 93 | `/crm/settings` | 29 | 5 | 20 | 0 | 0 | 17 | Pending | Pending | Pending | Pending |
-| 94 | `/crm/products` | 6 | 1 | 6 | 0 | 1 | 5 | Pending | Pending | Pending | Pending |
-| 95 | `/crm/products/new` | 3 | 1 | 5 | 0 | 0 | 0 | Pending | Pending | Pending | Pending |
-| 96 | `/crm/organizations` | 10 | 0 | 5 | 0 | 1 | 2 | Pending | Pending | Pending | Pending |
-| 97 | `/crm/organizations/new` | 3 | 0 | 5 | 0 | 0 | 0 | Pending | Pending | Pending | Pending |
-| 98 | `/crm/persons` | 14 | 2 | 6 | 0 | 1 | 2 | Pending | Pending | Pending | Pending |
-| 99 | `/crm/persons/new` | 6 | 2 | 5 | 0 | 0 | 0 | Pending | Pending | Pending | Pending |
-| 100 | `/crm/persons/[id]` | 9 | 0 | 2 | 0 | 0 | 0 | Pending | Pending | Pending | Pending |
-| 101 | `/crm/customers` | 5 | 0 | 1 | 0 | 1 | 0 | Pending | Pending | Pending | Pending |
-| 102 | `/crm/customers/new` | 11 | 6 | 39 | 0 | 0 | 0 | Pending | Pending | Pending | Pending |
-| 103 | `/crm/customers/[id]` | 10 | 5 | 38 | 0 | 0 | 0 | Pending | Pending | Pending | Pending |
-| 104 | `/crm/leads` | 31 | 7 | 5 | 0 | 1 | 1 | Pending | Pending | Pending | Pending |
-| 105 | `/crm/leads/new` | 4 | 6 | 3 | 1 | 0 | 0 | Pending | Pending | Pending | Pending |
-| 106 | `/crm/leads/[id]` | 48 | 7 | 16 | 6 | 0 | 12 | Pending | Pending | Pending | Pending |
-| 107 | `/crm/activities` | 23 | 1 | 2 | 2 | 1 | 3 | Pending | Pending | Pending | Pending |
-| 108 | `/crm/activities/new` | 4 | 1 | 2 | 2 | 0 | 0 | Pending | Pending | Pending | Pending |
-| 109 | `/crm/tasks` | 3 | 2 | 0 | 0 | 1 | 1 | Pending | Pending | Pending | Pending |
-| 110 | `/crm/my-work` | 4 | 0 | 0 | 0 | 0 | 0 | Pending | Pending | Pending | Pending |
-| 111 | `/crm/quotes` | 13 | 4 | 9 | 1 | 1 | 4 | Pending | Pending | Pending | Pending |
-| 112 | `/crm/quotes/[id]` | 11 | 0 | 0 | 0 | 1 | 2 | Pending | Pending | Pending | Pending |
-| 113 | `/crm/email` | 8 | 0 | 5 | 0 | 0 | 2 | Pending | Pending | Pending | Pending |
-| 114 | `/crm/whatsapp` | 8 | 0 | 3 | 0 | 0 | 1 | Pending | Pending | Pending | Pending |
-| 115 | `/crm/whatsapp-automation` | 7 | 0 | 0 | 0 | 2 | 1 | Pending | Pending | Pending | Pending |
-| 116 | `/crm/ad-spend` | 6 | 0 | 0 | 0 | 1 | 2 | Pending | Pending | Pending | Pending |
-| 117 | `/crm/dashboard` | 0 | 0 | 0 | 0 | 1 | 0 | Pending | Pending | Pending | Pending |
-| 118 | `/crm/reports` | 1 | 0 | 0 | 0 | 0 | 0 | Pending | Pending | Pending | Pending |
+| 93 | `/crm/settings` | 29 | 5 | 20 | 0 | 0 | 17 | Deferred | Deferred | Deferred | Deferred (CRM / Retail: to be tested later) |
+| 94 | `/crm/products` | 6 | 1 | 6 | 0 | 1 | 5 | Deferred | Deferred | Deferred | Deferred (CRM / Retail: to be tested later) |
+| 95 | `/crm/products/new` | 3 | 1 | 5 | 0 | 0 | 0 | Deferred | Deferred | Deferred | Deferred (CRM / Retail: to be tested later) |
+| 96 | `/crm/organizations` | 10 | 0 | 5 | 0 | 1 | 2 | Deferred | Deferred | Deferred | Deferred (CRM / Retail: to be tested later) |
+| 97 | `/crm/organizations/new` | 3 | 0 | 5 | 0 | 0 | 0 | Deferred | Deferred | Deferred | Deferred (CRM / Retail: to be tested later) |
+| 98 | `/crm/persons` | 14 | 2 | 6 | 0 | 1 | 2 | Deferred | Deferred | Deferred | Deferred (CRM / Retail: to be tested later) |
+| 99 | `/crm/persons/new` | 6 | 2 | 5 | 0 | 0 | 0 | Deferred | Deferred | Deferred | Deferred (CRM / Retail: to be tested later) |
+| 100 | `/crm/persons/[id]` | 9 | 0 | 2 | 0 | 0 | 0 | Deferred | Deferred | Deferred | Deferred (CRM / Retail: to be tested later) |
+| 101 | `/crm/customers` | 5 | 0 | 1 | 0 | 1 | 0 | Deferred | Deferred | Deferred | Deferred (CRM / Retail: to be tested later) |
+| 102 | `/crm/customers/new` | 11 | 6 | 39 | 0 | 0 | 0 | Deferred | Deferred | Deferred | Deferred (CRM / Retail: to be tested later) |
+| 103 | `/crm/customers/[id]` | 10 | 5 | 38 | 0 | 0 | 0 | Deferred | Deferred | Deferred | Deferred (CRM / Retail: to be tested later) |
+| 104 | `/crm/leads` | 31 | 7 | 5 | 0 | 1 | 1 | Deferred | Deferred | Deferred | Deferred (CRM / Retail: to be tested later) |
+| 105 | `/crm/leads/new` | 4 | 6 | 3 | 1 | 0 | 0 | Deferred | Deferred | Deferred | Deferred (CRM / Retail: to be tested later) |
+| 106 | `/crm/leads/[id]` | 48 | 7 | 16 | 6 | 0 | 12 | Deferred | Deferred | Deferred | Deferred (CRM / Retail: to be tested later) |
+| 107 | `/crm/activities` | 23 | 1 | 2 | 2 | 1 | 3 | Deferred | Deferred | Deferred | Deferred (CRM / Retail: to be tested later) |
+| 108 | `/crm/activities/new` | 4 | 1 | 2 | 2 | 0 | 0 | Deferred | Deferred | Deferred | Deferred (CRM / Retail: to be tested later) |
+| 109 | `/crm/tasks` | 3 | 2 | 0 | 0 | 1 | 1 | Deferred | Deferred | Deferred | Deferred (CRM / Retail: to be tested later) |
+| 110 | `/crm/my-work` | 4 | 0 | 0 | 0 | 0 | 0 | Deferred | Deferred | Deferred | Deferred (CRM / Retail: to be tested later) |
+| 111 | `/crm/quotes` | 13 | 4 | 9 | 1 | 1 | 4 | Deferred | Deferred | Deferred | Deferred (CRM / Retail: to be tested later) |
+| 112 | `/crm/quotes/[id]` | 11 | 0 | 0 | 0 | 1 | 2 | Deferred | Deferred | Deferred | Deferred (CRM / Retail: to be tested later) |
+| 113 | `/crm/email` | 8 | 0 | 5 | 0 | 0 | 2 | Deferred | Deferred | Deferred | Deferred (CRM / Retail: to be tested later) |
+| 114 | `/crm/whatsapp` | 8 | 0 | 3 | 0 | 0 | 1 | Deferred | Deferred | Deferred | Deferred (CRM / Retail: to be tested later) |
+| 115 | `/crm/whatsapp-automation` | 7 | 0 | 0 | 0 | 2 | 1 | Deferred | Deferred | Deferred | Deferred (CRM / Retail: to be tested later) |
+| 116 | `/crm/ad-spend` | 6 | 0 | 0 | 0 | 1 | 2 | Deferred | Deferred | Deferred | Deferred (CRM / Retail: to be tested later) |
+| 117 | `/crm/dashboard` | 0 | 0 | 0 | 0 | 1 | 0 | Deferred | Deferred | Deferred | Deferred (CRM / Retail: to be tested later) |
+| 118 | `/crm/reports` | 1 | 0 | 0 | 0 | 0 | 0 | Deferred | Deferred | Deferred | Deferred (CRM / Retail: to be tested later) |
 
 **10. Reports, dashboards & assistant**
 
 | # | Page | Buttons | Pickers | Inputs | Dates | Tables | Modals | UI Audit | Interaction | Backend | Overall |
 |---|---|---|---|---|---|---|---|---|---|---|---|
-| 119 | `/reports` | 0 | 0 | 1 | 0 | 0 | 0 | Pending | Pending | Pending | Pending |
-| 120 | `/reports/purchases` | 0 | 0 | 0 | 0 | 1 | 0 | Pending | Pending | Pending | Pending |
-| 121 | `/reports/purchasing/po-register` | 0 | 0 | 0 | 0 | 0 | 0 | Pending | Pending | Pending | Pending |
-| 122 | `/reports/purchasing/grn-register` | 0 | 0 | 0 | 0 | 0 | 0 | Pending | Pending | Pending | Pending |
-| 123 | `/reports/purchasing/vendor-payable-ageing` | 0 | 0 | 0 | 0 | 0 | 0 | Pending | Pending | Pending | Pending |
-| 124 | `/reports/inventory/stock-summary` | 0 | 0 | 0 | 0 | 0 | 0 | Pending | Pending | Pending | Pending |
-| 125 | `/reports/inventory/stock-movement` | 0 | 0 | 0 | 0 | 0 | 0 | Pending | Pending | Pending | Pending |
-| 126 | `/reports/inventory/material-lot-register` | 0 | 0 | 0 | 0 | 0 | 0 | Pending | Pending | Pending | Pending |
-| 127 | `/reports/stock-ageing` | 2 | 0 | 1 | 0 | 1 | 0 | Pending | Pending | Pending | Pending |
-| 128 | `/reports/production` | 0 | 0 | 0 | 0 | 1 | 0 | Pending | Pending | Pending | Pending |
-| 129 | `/reports/production/lot-costing-register` | 0 | 0 | 0 | 0 | 0 | 0 | Pending | Pending | Pending | Pending |
-| 130 | `/reports/production/material-consumption` | 0 | 0 | 0 | 0 | 0 | 0 | Pending | Pending | Pending | Pending |
-| 131 | `/reports/production/job-work-outstanding` | 0 | 0 | 0 | 0 | 0 | 0 | Pending | Pending | Pending | Pending |
-| 132 | `/reports/sales` | 0 | 0 | 0 | 0 | 1 | 0 | Pending | Pending | Pending | Pending |
-| 133 | `/reports/sales/order-book` | 0 | 0 | 0 | 0 | 0 | 0 | Pending | Pending | Pending | Pending |
-| 134 | `/reports/sales/invoice-register` | 0 | 0 | 0 | 0 | 0 | 0 | Pending | Pending | Pending | Pending |
-| 135 | `/reports/sales/quotation-register` | 0 | 0 | 0 | 0 | 0 | 0 | Pending | Pending | Pending | Pending |
-| 136 | `/reports/sales/by-product` | 0 | 0 | 0 | 0 | 0 | 0 | Pending | Pending | Pending | Pending |
-| 137 | `/reports/finance/receipt-register` | 0 | 0 | 0 | 0 | 0 | 0 | Pending | Pending | Pending | Pending |
-| 138 | `/reports/finance/payment-register` | 0 | 0 | 0 | 0 | 0 | 0 | Pending | Pending | Pending | Pending |
-| 139 | `/reports/finance/credit-note-register` | 0 | 0 | 0 | 0 | 0 | 0 | Pending | Pending | Pending | Pending |
-| 140 | `/reports/finance/debit-note-register` | 0 | 0 | 0 | 0 | 0 | 0 | Pending | Pending | Pending | Pending |
-| 141 | `/reports/gst` | 1 | 0 | 0 | 0 | 1 | 0 | Pending | Pending | Pending | Pending |
-| 142 | `/reports/crm/lead-ageing` | 0 | 0 | 0 | 0 | 0 | 0 | Pending | Pending | Pending | Pending |
-| 143 | `/reports/crm/lead-acquisition-cost` | 0 | 0 | 0 | 0 | 0 | 0 | Pending | Pending | Pending | Pending |
-| 144 | `/reports/crm/task-performance` | 0 | 0 | 0 | 0 | 0 | 0 | Pending | Pending | Pending | Pending |
-| 145 | `/reports/crm/platform-analytics` | 0 | 0 | 0 | 0 | 0 | 0 | Pending | Pending | Pending | Pending |
-| 146 | `/dashboard` | 1 | 0 | 0 | 0 | 0 | 1 | Pending | Pending | Pending | Pending |
-| 147 | `/ai-assistant` | 3 | 0 | 1 | 0 | 1 | 0 | Pending | Pending | Pending | Pending |
+| 119 | `/reports` | 0 | 0 | 1 | 0 | 0 | 0 | Passed | Passed | Passed | Fixed, retest passed (D-214) |
+| 120 | `/reports/purchases` | 0 | 1 | 1 | 1 | 1 | 0 | Passed | Passed | Passed | Fixed, retest passed (D-215–D-219) |
+| 121 | `/reports/purchasing/po-register` | 0 | 2 | 1 | 1 | 1 | 0 | Passed | Passed | Passed | Fixed, retest passed (D-220–D-224) |
+| 122 | `/reports/purchasing/grn-register` | 0 | 2 | 1 | 1 | 1 | 0 | Passed | Passed | Passed | Fixed, retest passed (D-221, D-222, D-224, D-225) |
+| 123 | `/reports/purchasing/vendor-payable-ageing` | 0 | 1 | 1 | 0 | 1 | 0 | Passed | Passed | Passed | Fixed, retest passed (D-226) |
+| 124 | `/reports/inventory/stock-summary` | 0 | 3 | 1 | 0 | 1 | 0 | Passed | Passed | Passed | Fixed, retest passed (D-227–D-229) |
+| 125 | `/reports/inventory/stock-movement` | 0 | 3 | 1 | 0 | 1 | 0 | Passed | Passed | Passed | Fixed, retest passed (D-230) |
+| 126 | `/reports/inventory/material-lot-register` | 0 | 3 | 1 | 0 | 1 | 0 | Passed | Passed | Passed | Fixed, retest passed (D-228, D-229, D-231) |
+| 127 | `/reports/stock-ageing` | 0 | 2 | 1 | 0 | 1 | 0 | Passed | Passed | Passed | Fixed, retest passed (D-229, D-232) |
+| 128 | `/reports/production` | 0 | 1 | 1 | 1 | 1 | 0 | Passed | Passed | Passed | Fixed, retest passed (D-233) |
+| 129 | `/reports/production/lot-costing-register` | 0 | 3 | 1 | 1 | 1 | 0 | Passed | Passed | Passed | Fixed, retest passed (D-234) |
+| 130 | `/reports/production/material-consumption` | 0 | 1 | 1 | 1 | 1 | 0 | Passed | Passed | Passed | Fixed, retest passed (D-235) |
+| 131 | `/reports/production/job-work-outstanding` | 0 | 3 | 1 | 0 | 1 | 0 | Passed | Passed | Passed | Fixed, retest passed (D-236) |
+| 132 | `/reports/sales` | 0 | 0 | 1 | 1 | 1 | 0 | Passed | Passed | Passed | Fixed, retest passed (D-237) |
+| 133 | `/reports/sales/order-book` | 0 | 2 | 1 | 1 | 1 | 0 | Passed | Passed | Passed | Fixed, retest passed (D-238) |
+| 134 | `/reports/sales/invoice-register` | 0 | 2 | 1 | 1 | 1 | 0 | Passed | Passed | Passed | Fixed, retest passed (D-239) |
+| 135 | `/reports/sales/quotation-register` | 0 | 2 | 1 | 1 | 1 | 0 | Passed | Passed | Passed | Fixed, retest passed (D-240) |
+| 136 | `/reports/sales/by-product` | 0 | 2 | 1 | 1 | 1 | 0 | Passed | Passed | Passed | Fixed, retest passed (D-241) |
+| 137 | `/reports/finance/receipt-register` | 0 | 1 | 1 | 0 | 1 | 0 | Passed | Passed | Passed | Fixed, retest passed (D-242) |
+| 138 | `/reports/finance/payment-register` | 0 | 1 | 1 | 0 | 1 | 0 | Passed | Passed | Passed | Fixed, retest passed (D-242) |
+| 139 | `/reports/finance/credit-note-register` | 0 | 0 | 1 | 0 | 1 | 0 | Passed | Passed | Passed | Fixed, retest passed (D-243) |
+| 140 | `/reports/finance/debit-note-register` | 0 | 0 | 1 | 0 | 1 | 0 | Passed | Passed | Passed | Fixed, retest passed (D-243) |
+| 141 | `/reports/gst` | 1 | 0 | 1 | 0 | 1 | 0 | Passed | Passed | Passed | Fixed, retest passed (D-244) |
+| 142 | `/reports/crm/lead-ageing` | 0 | 0 | 0 | 0 | 0 | 0 | Deferred | Deferred | Deferred | Deferred (CRM / Retail: to be tested later) |
+| 143 | `/reports/crm/lead-acquisition-cost` | 0 | 0 | 0 | 0 | 0 | 0 | Deferred | Deferred | Deferred | Deferred (CRM / Retail: to be tested later) |
+| 144 | `/reports/crm/task-performance` | 0 | 0 | 0 | 0 | 0 | 0 | Deferred | Deferred | Deferred | Deferred (CRM / Retail: to be tested later) |
+| 145 | `/reports/crm/platform-analytics` | 0 | 0 | 0 | 0 | 0 | 0 | Deferred | Deferred | Deferred | Deferred (CRM / Retail: to be tested later) |
+| 146 | `/dashboard` | 1 | 0 | 0 | 0 | 1 | 1 | Passed | Passed | Passed | Fixed, retest passed (D-245–D-250); Today's Activities pop-up deferred with CRM |
+| 147 | `/ai-assistant` | 3 | 0 | 1 | 0 | 1 | 0 | Passed | Passed | Passed | Fixed, retest passed (D-251–D-255) |
 
 **Redirect-only routes (no screen of their own)**
 
@@ -988,6 +990,1429 @@ Company B received 10 kg of its own QA-FAB-001 at ₹99.
 - Isolation, the tab counts, the trim chips, opening a lot and the phone layout are right.
 - The lot detail page (`/inventory/lots/[id]`) is the next tracker row and was not tested here.
 
+### 11.10 `/inventory/lots/[id]` lot detail (tested 15 Dec 2026)
+
+**Elements:**
+- **Header:** "back to lots", the lot number, type badge and linked item.
+- **Linked fabric card** (fabric lots only, `materials.update`): one dropdown.
+- **Specification card:** yarn, fabric or trim only. It shows spec fields, composition, variants and rate.
+- **Purchase Details** (only when there is an invoice) and **Notes**.
+
+**Test data:** Company A's lots.
+- FAB00002 is from a GRN, FAB00005 from dyeing, FG-00001 from production and PKG-00001 from manual stock.
+- **Two stock-less fabric lots were created** for the link dropdown: QA-LINK-40117 and QA-LINK-87551 (local QA Co A; lots can't be deleted).
+- **Harness:** `qa-evidence/harness/lot-detail.mjs`. Evidence is in `qa-evidence/lot-detail/`.
+
+**Results:** 30 cases; 16 passed, 14 failed.
+
+| ID | Area | Case | Result |
+|---|---|---|---|
+| T01 | UI | GRN lot FAB00002: number, type, linked item | Pass |
+| T02 | UI | Shows received quantity and stock now | **Fail** (D-070) |
+| T03 | UI | Shows supplier, warehouse and a link to its GRN | **Fail** (D-070) |
+| T04 | UI | Shows the lot's movements | **Fail** (D-070) |
+| T05 | UI | A dyed lot shows where it came from | Pass only through the Notes text ("Dyeing DY00002…"); no link (D-070) |
+| T06 | UI | Finished-goods (FG-00001) and packing (PKG-00001) lots show more than their number | **Fail** (D-070: number, item and notes only) |
+| T07 | UI | Fabric rate labelled in its unit (kg) | **Fail** (D-074: "Rate / Meter") |
+| T08 | UI | Invoice date as "10 Dec 2026" | **Fail** (D-074: "2026-12-10") |
+| T09 | UI | Type label readable | **Fail** (D-074: "Finished_good") |
+| DD1 | Dropdown | Lot with stock: only its own item, no "Not linked" | Pass |
+| DD2 | Dropdown | Lot without stock: "— Not linked —" plus every company fabric | Pass |
+| DD3 | Dropdown | Options show the item code / SKU | **Fail** (D-073) |
+| DD4 | Dropdown | Search by code (QA-FAB-001) | **Fail** (D-073: no match) |
+| DD5 | Dropdown | Choosing an item links it, and the header updates | Pass |
+| DD6 | Dropdown | Saving is confirmed | **Fail** (D-073: no message) |
+| DD7 | Dropdown | Clearing unlinks | Pass via the "— Not linked —" option; there is no clear (×) button (D-073) |
+| DD8 | Dropdown | None of Company B's fabrics offered | Pass |
+| DD9 | Dropdown | Yarn, trim and packing lots can be linked too | **Fail** (D-072: card only on fabric lots) |
+| T10 | API | B changing A's lot → 404 | Pass |
+| T11 | API | A linking to B's item is refused | Pass (404 "Product not found" from the tenant check) |
+| T12 | API | Linking a fabric lot to a trim is refused | Pass (422 "Choose a fabric product for this lot.") |
+| T13 | API | Unlinking a lot that has stock is refused | Pass (422 LOT_HAS_STOCK) |
+| T14 | Errors | Unknown id → "Lot not found" | Pass |
+| T15 | Errors | A server error isn't reported as "not found" | **Fail** (D-071) |
+| T16 | Permissions | Without `materials.view`, told "no access" | **Fail** (D-071: "Lot not found") |
+| T17 | Permissions | `materials.view` without `inventory.value`: no rate | Pass (fixed in D-065) |
+| T18 | UI | "Back to lots" on a direct visit goes to the list | **Fail** (D-074: goes to a blank page) |
+| T19 | Phone | 390 px: no sideways scroll | Pass |
+| T20 | Console | No unexpected console errors | Pass |
+
+**Defects:**
+
+| ID | Severity | Element | Expected | Actual | Root cause | Evidence | Recommended fix |
+|---|---|---|---|---|---|---|---|
+| D-070 | Medium | Page content | A lot page answers: how much came in, how much is left, where it is, who supplied it, where it came from, and what happened to it | It shows the spec and rate only. FAB00002 (from a GRN) shows no supplier, warehouse, quantity or GRN. FAB00005 names its dyeing only inside the notes. FG-00001 and PKG-00001 show only number, item and notes. | The page renders only the `LotOut` spec fields, and the spec card exists only for yarn, fabric and trim (`frontend/src/app/(app)/inventory/lots/[id]/page.tsx:188-404`). The movement history with document links already exists in `GET /inventory/batches/{id}` (Fabric Stock's batch window) but isn't used here. | T02–T06; `01-grn-lot.png`, `03-FG-00001.png` | Add a summary card: Received, In stock, Warehouse, Received date, Supplier, and Source with a link (GRN / dyeing / production / fabric production). Add a Movements table from `/inventory/batches/{id}`, with costs hidden without `inventory.value`. |
+| D-071 | Medium | Error states | A server error or no access says so | Both show "Lot not found." with no Try again | Any query error is shown as not found (`page.tsx:168-178`) | T15, T16; `06-server-error.png`, `viewer/01-viewer.png` | 404: "Lot not found"; 403: "You don't have access to material lots"; anything else: the error with Try again |
+| D-072 | Medium | Item link | Any lot without an item can be linked, so its stock is valued and offered under the right item | Only fabric lots get the link card. Yarn, trim and packing lots can't be linked in the app, although the API allows it. In the PERFECT APPAREL local copy, yarn lot YRN-26-0001 is unlinked. | `{lot.material_type === "fabric" && <LinkedFabricCard/>}` (`page.tsx:209-211`), and the card loads fabric products only | DD9 | One "Linked item" card for every lot type, listing products of the lot's type |
+| D-073 | Low | Link dropdown | As on other pages: options show code / SKU; search by code; a clear (×); a saved message | Name only; searching "QA-FAB-001" finds nothing; unlinking is a "— Not linked —" option; no confirmation | Options are built with `label: f.name` and no `meta`; not `clearable` (`page.tsx:135-140`) | DD3, DD4, DD6, DD7 | `meta: code`, `clearable`, and a short "Linked to X" / "Unlinked" message |
+| D-074 | Low | Labels and navigation | Units and dates as elsewhere; Back always reaches the list | "Rate / Meter (₹)" on fabric kept in kg; invoice date "2026-12-10"; "Finished_good"; "back to lots" (lower case) uses browser history, so a direct visit or a new tab goes to `about:blank` | Hard-coded labels; raw `invoice_date`; `router.back()` (`page.tsx:184-190, 331, 384`) | T07–T09, T18 | Label the rate per the item's unit; use `fmtDate`; share the type labels from the list page; link "Back to lots" to `/inventory/lots` |
+
+**Notes:**
+- **Correct:** isolation, the link rules (type check, and no relinking once stock exists), and costs hidden without `inventory.value`.
+- **Test data left behind:** the two QA-LINK lots stay in QA Co A, unlinked.
+
+### 11.11 `/production` Production hub (tested 15 Dec 2026)
+
+**Elements:** a workflow strip, nav cards and the header. **Dropdowns:** none.
+
+**Results:** 9 cases; 6 passed, 3 failed.
+
+| ID | Area | Case | Result |
+|---|---|---|---|
+| H01 | UI | Loads with title | Pass |
+| H02 | UI | A card for every page in the Production menu (7) | **Fail** (D-075: 4; Dashboard, Size Charts, Yarn to Fabric missing) |
+| H03 | UI | Workflow strip shows the real flow and opens each step | **Fail** (D-076: "Yarn → Knitting → Production → QC → Dispatch", plain text) |
+| H04 | UI | Card descriptions match the pages | **Fail** (D-076: MIS "Issue raw materials…" and Output "Record finished goods…" are lists; issuing and recording happen on the lot page) |
+| H05 | UI | Every card opens a working page | Pass |
+| H06 | Phone | No sideways scroll | Pass |
+| H07 | Console | No console errors | Pass |
+| H08 | Permissions | Viewer with `production.view` can open it | Pass |
+| H09 | UI | Eyebrow "Module" | Pass (same as the Inventory hub) |
+
+**Defects:**
+
+| ID | Severity | Element | Expected | Actual | Root cause | Recommended fix |
+|---|---|---|---|---|---|---|
+| D-075 | Medium | Nav cards | Every Production page reachable from its hub | Dashboard, Size Charts and Yarn to Fabric have no card | `CARDS` hard-codes 4 pages (`frontend/src/app/(app)/production/page.tsx:9-38`) | Cards for all 7, grouped as the work flows |
+| D-076 | Low | Workflow strip and text | The strip shows the app's real steps and links them; descriptions say what each page does | Strip lists steps that aren't pages ("Knitting", "QC", "Dispatch") as plain text. Two descriptions promise actions their pages don't have. The strip's `.map` returns keyless fragments (React key warning in development). | Hard-coded decoration (`page.tsx:40-46, 64-77`) | Strip: Style → Yarn to fabric → Production lot → Material issue → Output, each a link; accurate descriptions; keyed `Fragment` |
+
+### 11.12 `/production/styles` Style Master list (tested 15 Dec 2026)
+
+**Elements:**
+- **Buttons:** New Style, and an edit pencil per row.
+- **Search box**, filtered on the page.
+- **Table:** Style, Garment Type, Product Category, Season, Final Output, Version, Status. Clicking a row opens the style.
+- **Dropdowns:** none on the list.
+
+**Test data:**
+- Company A's 2 QA styles. The local PERFECT APPAREL copy has 27 styles, 9 of them with no finished item linked.
+- **Harness:** `qa-evidence/harness/styles-list.mjs`.
+
+**Results:** 21 cases; 16 passed, 5 failed.
+
+| ID | Area | Case | Result |
+|---|---|---|---|
+| S01–S04 | UI | Count and rows match the API; newest first | Pass |
+| S05 | UI | Each style shows the finished item it makes | **Fail** (D-079) |
+| S06–S09 | Search | By name and by code; "_" literal; no match says so | Pass |
+| S10 | UI | Active / inactive filter | **Fail** (D-079) |
+| S11–S13 | UI | Row opens the style; pencil opens edit; New Style opens the form | Pass |
+| S14 | Errors | A failed load says so, with Try again | **Fail** (D-078: "0 records" and "No styles yet — create your first…") |
+| S15–S16 | UI | Phone layout; no console errors | Pass |
+| S17–S18 | Isolation | B's list has none of A's styles; B opening A's style → 404 | Pass |
+| S19 | Permissions | Viewer (no `production.create`): no New Style button | **Fail** (D-077) |
+| S20 | Permissions | Viewer (no `production.edit`): no edit pencils | **Fail** (D-077) |
+| S21 | Permissions | Clicking New Style without access says why | Fail (D-077: silently sent to the Dashboard) |
+
+**Defects:**
+
+| ID | Severity | Element | Expected | Actual | Root cause | Recommended fix |
+|---|---|---|---|---|---|---|
+| D-077 | Medium | New Style, edit pencil | Shown only to users who may use them | The viewer sees both. Clicking New Style drops them on the Dashboard with no message. | No permission check on either (`frontend/src/app/(app)/production/styles/page.tsx:79-91, 103-110`); the route guard redirects | `<Can perm="production.create">` around New Style; the pencil column only with `production.edit` |
+| D-078 | Medium | List states | A failed load says so | "0 records" and "No styles yet — create your first Style Master to begin." | `isError` not used | `DataTable` `error` + `onRetry` |
+| D-079 | Low | Columns and filter | Styles with no finished item stand out (their lots can't put stock under the style's SKUs); inactive styles can be hidden | No item column, and no status filter. The 9 unlinked styles in PERFECT APPAREL (local copy) look like the rest. | `GET /production/styles` sends only `product_id`; the page shows no product | API sends `product_name` / `product_code`; "Finished item" column with an amber "Not linked"; a count of unlinked active styles; Active / Inactive / All tabs (Active by default); search also matches the item |
+
+### 11.13 `/production/styles/new` New Style form (tested 15 Dec 2026)
+
+**Elements:**
+- **Sections:** Basic Information; Sizes, Colours & SKU; Pictures; Yarn (only when fabric is made from yarn); Fabric; Production Workflow (processes, sub-processes, trims per process); Trims without a process; Packing; Additional Costs & Agent Commission.
+- **27 dropdowns:**
+  - Basic: Product Category, Brand (add new), Link to Product.
+  - Sizes: Load from Size Chart.
+  - Style parts: part (add new) and colour (add new).
+  - Yarn: yarn, batch, the fabric it composes, colour.
+  - Fabric: fabric, part, colour, source, lot, unit.
+  - Process: process (add new), part.
+  - Trim: type, trim (add new), process, part, colour, lot.
+  - Packing: material, and a material per size.
+  - Agent.
+- **Buttons:** Save Style and Cancel (sticky bar); add and remove a row in every section; process ↑ / ↓; the ƒ pack-ratio calculator; Add size(s); Add colour.
+
+**Test data:**
+- QA Co A. For the test, one yarn, one agent and one size chart were added to it.
+- **Harness:** `qa-evidence/harness/style-form.mjs` (the form in the browser) and `style-form-api.mjs` (the save rules, through the API).
+
+**Results:** 66 cases; 56 passed, 10 failed.
+
+| ID | Area | Case | Result |
+|---|---|---|---|
+| F01–F05 | Dropdown | Product Category: 4 choices and "none"; search; pick; clear | Pass |
+| F06–F07 | Dropdown | Brand: this company's brands only; add new picks it | Pass |
+| F08–F11 | Dropdown | Link to Product: finished goods only; search by SKU; pick; clear | Pass |
+| F12–F13 | Dropdown | Size chart: lists the charts; picking one adds its sizes | Pass |
+| F14–F17 | Dropdown | Style part: lists, add new; part colour: lists, pick | Pass |
+| F18–F23 | Dropdown | Fabric: lists fabrics, search by SKU, pick; unit (Kg / Gram / Metre); source (3); lot shown for purchased fabric | Pass |
+| F24–F27 | Dropdown | Yarn: lists yarns, search by SKU, pick; "composes which fabric" lists the fabrics added above | Pass |
+| F28–F30 | Dropdown | Process: garment processes (12 of 12); pick fills its defaults; part list | Pass |
+| F31–F34 | Dropdown | Trim type; trim (3 of 3), search by SKU; trim lot | Pass |
+| F35–F37 | Dropdown | Packing: packing items only (25 of 25), search by SKU, pick | Pass |
+| F38 | Dropdown | Agent: agent vendors only | Pass |
+| F39–F41 | Save | Saves every section; opens the new style; sizes from the chart kept | Pass |
+| F42 | Errors | A refused save shows the server's message | **Fail** (D-080: "Failed to create style") |
+| F43 | Errors | The save error is on screen | **Fail** (D-081) |
+| F44 | Rules | Second style with an existing code refused | **Fail** (D-082) |
+| F45 | Rules | Blank name refused (API) | **Fail** (D-083) |
+| F46 | Rules | Negative price, pieces per box, quantities refused | **Fail** (D-083) |
+| F47 | Rules | Unknown fabric source or output unit refused | **Fail** (D-083) |
+| F48 | Rules | The same size twice saved once | **Fail** (D-084) |
+| F49 | Errors | Pick lists that fail to load say so | **Fail** (D-085) |
+| F50–F55 | Isolation | Company B's size, colour, fabric or packing item refused when A saves | Pass (the API's tenant guard) |
+| F56 | Permissions | Viewer can't create (API 403; the page sends them to the Dashboard) | Pass |
+| F57–F58 | UI | Phone layout; no console errors | Pass |
+
+**Defects:**
+
+| ID | Severity | Element | Expected | Actual | Root cause | Recommended fix |
+|---|---|---|---|---|---|---|
+| D-080 | Medium | Save error message | The server's reason, e.g. a duplicate code | "Failed to create style" for every `{"error": "..."}` reply. A validation reply shows only the bare message, with no field. | The form reads `error.message` and `detail` itself instead of `parseApiError` (`_style-form.tsx:994-1000`) | Use `parseApiError`. Validation replies name their field, e.g. "Target price: should be 0 or more". |
+| D-081 | Medium | Save error placement | Shown where Save was pressed | At the very end of a 9-section form. Save is in the sticky bar, so the message is usually off screen and nothing seems to happen. | The error `<p>` sits at the end of the `<form>` | Show the error in the sticky save bar |
+| D-082 | High | Style code | One style per code and one product per style | A second style with an existing code saved, and was **silently attached to the first style's product**: both styles' SKUs and stock mix under one item. Linking a product that another style already makes was also allowed. A duplicate name was allowed too, and gives identical SKU names (SKUs start with the style name). | `_resolve_style_product` links any finished good with the same code, used or not. No name or code check on create or update. | Refuse a name or code another style has (any case). Link a product only if no other style makes it. Copies are named "X (Copy)", then "X (Copy 2)". |
+| D-083 | Medium | Save rules (API) | Bad values refused | Accepted: a blank name; target price −5; pieces per box −2; negative quantities, rates and wastage; fabric source "banana"; output unit "Barrels". Text longer than its column (code over 50, counts over 20, …) gave a server error. | `StyleCreate` and its row schemas have no limits | Limits on every field: 0 or more, tolerance and blend % up to 100, pieces per box at least 1. Fabric source and output unit checked. Text lengths match the columns. Names are trimmed. The form also caps the main text boxes. |
+| D-084 | Low | Sizes | The same size once | Saved twice | No de-duplication | A size or colour sent twice is kept once |
+| D-085 | Low | Pick lists | A list that fails to load says so | Its dropdown is just empty | The 16 reference queries' errors aren't used | A notice, "Some pick lists couldn't load", with Try again |
+
+### 11.14 `/production/styles/[id]` Style page (tested 15 Dec 2026)
+
+**Elements:**
+- **Header:** name, version, status, chips (garment type, brand, category, season, output unit, fabric source, target price, product SKU).
+- **Buttons:** Back, Clone, Edit Style.
+- **Cards:** Pictures; Sizes & Colours (with part colours and SKUs); Yarn; Fabric; Target Price Check; Production Workflow (trims per process); Trim Planning; Packing; Additional Costs.
+- **Dropdowns:** none.
+
+**Test data:**
+- QA Co A's "QA Form" style from page 13, filled in through the API with a colour, a process with a trim and an agent fee.
+- A locally minted token with `production.view` only, standing in for a production role without master-data or purchase access.
+- **Harness:** `qa-evidence/harness/style-detail.mjs` and `style-detail-prodview.mjs`.
+
+**Results:** 33 cases; 25 passed, 8 failed.
+
+| ID | Area | Case | Result |
+|---|---|---|---|
+| P01–P11 | UI | Header, SKU chip, target price; size and colour names; SKU list; fabric, process with trim, packing, agent, target price check | Pass |
+| P12 | UI | Back has a label | Pass (the harness found a labelled button; the icon-only back button itself had none: fixed with the rest) |
+| P13 | Actions | A style can be deactivated and reactivated | **Fail** (D-089) |
+| P14–P15 | Actions | Edit Style opens the form; Clone opens the copy's form | Pass |
+| P16 | Errors | A failed Clone says so | **Fail** (D-088: nothing happens) |
+| P17 | Errors | An unknown style says "not found" | **Fail** (D-086: "Loading style…" forever) |
+| P18 | Errors | A failed load says so, with Try again | **Fail** (D-086) |
+| P19 | Isolation | Company B opening A's style | **Fail** (D-086: API 404, page "Loading style…") |
+| P20–P21 | UI | Phone layout; no console errors | Pass |
+| P22–P26 | Permissions | QA viewer: no Clone / Edit; names, SKUs and agent shown | Pass |
+| P27–P30 | Permissions | `production.view` only: sizes, colours, SKUs and agent | **Fail** (D-087: every size and colour "—", no SKU list, no agent) |
+
+**Defects:**
+
+| ID | Severity | Element | Expected | Actual | Root cause | Recommended fix |
+|---|---|---|---|---|---|---|
+| D-086 | Medium | Page states | Not found, no access and failed loads each say so | "Loading style…" forever, including for another company's style | `if (isLoading \|\| !style)` treats every error as loading (`styles/[id]/page.tsx:131`) | "Style not found" (404/422), "No access" (403), else the error with Try again; no retries on 403/404 |
+| D-087 | Medium | Names for production roles | A role that may view styles sees their sizes, colours, SKUs and agent | With `production.view` only: sizes and colours "—", no SKU list, agent missing | The page looks names up via `/master/sizes`, `/master/colours`, `/products/{id}` (need `master_data.view`) and `/purchase/vendors` (`purchase.view`), and drops whatever is refused | The style API sends `size_name`, `colour_name` (sizes, colours, part colours, fabrics), `party_vendor_name` and the style's `skus`. The page uses them. |
+| D-088 | Low | Clone | A failed clone says why | Nothing happens | No `onError` | Show the server's message |
+| D-089 | Medium | Status | A retired style can be made inactive (and back), and isn't offered for new lots | No way to change a style's status anywhere: the list's Inactive tab (D-079) can never fill, and every old style stays in the New Lot pickers | No endpoint or button; lot creation ignores `is_active` | `PATCH /production/styles/{id}/active` (`production.edit`). Deactivate (with a confirm) / Reactivate on the style page, and a note while inactive. The New Lot pickers leave inactive styles out. A lot can't be created from an inactive style (422). |
+
+### 11.15 `/production/styles/[id]/edit` Edit Style form (tested 15 Dec 2026)
+
+**Elements:** the page 13 form in edit mode (same 27 dropdowns, tested in 11.13), filled in from the saved style, with Save Changes and Cancel.
+
+**Test data:**
+- A QA Co A style made through the API with every section and optional field filled: sizes with quantities, two colours, a part colour with per-size weights, a purchased fabric with dia / GSM / rates / per-size use / notes, a yarn blend, a process with part, units, rates, notes and a sub-process with notes, a skipped process, a sizable and a non-sizable trim, a plain and a sizable packing material, a lump-sum cost and a percent agent fee with TDS.
+- **Harness:** `qa-evidence/harness/style-edit.mjs`.
+
+**Results:** 12 cases; 8 passed, 4 failed.
+
+| ID | Area | Case | Result |
+|---|---|---|---|
+| E01–E02 | UI | The form opens with the style; Save Changes opens the style page | Pass |
+| E03 | Data | Opening and saving with no change keeps every field | **Fail** (D-091: sub-process notes erased) |
+| E04 | Data | Renaming moves the SKUs to the new name | Pass |
+| E05 | Rules | Renaming onto another style's name is refused, in the save bar | Pass (D-082 fix) |
+| E06 | UI | Cancel leaves without saving | Pass |
+| E07 | Errors | Unknown style: "not found", no form | **Fail** (D-090) |
+| E08 | Errors | Failed load: the error with Try again, no form | **Fail** (D-090) |
+| E09 | Isolation | Company B opening A's edit page | **Fail** (D-090: a blank form) |
+| E10–E12 | Other | No console errors; the viewer gets no form | Pass |
+
+**Defects:**
+
+| ID | Severity | Element | Expected | Actual | Root cause | Recommended fix |
+|---|---|---|---|---|---|---|
+| D-090 | High | Edit page states | A style that didn't load is never shown as an empty form | For an unknown style, another company's style, or **any failed load**, an empty "Edit Style Master" form appears. Saving after a failed load sends an update that replaces every section of the real style with nothing. | The form only waits while `isLoading`; on an error it renders with empty state and `mut` PATCHes the style (`_style-form.tsx:1148`) | On an error show "Style not found" / "No access" / the error with Try again, never the form. Save refuses to run in edit mode until the style has loaded into the form. |
+| D-091 | Low | Sub-process notes | Kept when the style is saved | Erased by every save from the form | `SubProcessRow` has no notes, so they aren't loaded or sent back | Keep each sub-process's notes in the row and send them back |
+
+### 11.16 `/production/size-charts` Size Chart Master (tested 15 Dec 2026)
+
+**Elements:**
+- **Buttons:** New Size Chart, and Edit / Delete per row.
+- **Table:** Chart Name, Sizes (with quantities).
+- **Modal:** Chart Name, rows of size (dropdown) and quantity, Add Size, remove row, Cancel, Save Chart.
+- **Dropdown:** Size.
+
+**Test data:** QA Co A charts made by the harness; one QA style using a chart. **Harness:** `qa-evidence/harness/size-charts.mjs`.
+
+**Results:** 24 cases; 11 passed, 13 failed.
+
+| ID | Area | Case | Result |
+|---|---|---|---|
+| C01–C04 | Rules (API) | Blank name; name over 100; negative quantity; same size twice | **Fail** (D-092: saved, saved, saved, and a server error for the long name) |
+| C05 | Rules (API) | Valid chart saves | Pass |
+| C06 | Rules (API) | A name that differs only in case is refused | **Fail** (D-093) |
+| C07 | UI | The list shows every chart | **Fail** (D-092: the blank-named chart has an empty name cell) |
+| C08 | UI | Size names and quantities in the list | Pass |
+| C09–C10 | Dropdown | Size: this company's 13 sizes; search | Pass |
+| C11 | Dropdown | A size already in the chart isn't offered again | **Fail** (D-094) |
+| C12 | Form | New chart saves | Pass |
+| C13 | Form | Duplicate name: the form says why | **Fail** (D-093: "An unexpected error occurred.") |
+| C14 | Form | Escape closes the form | **Fail** (D-095) |
+| C15 | Form | Edit renames the chart | Pass |
+| C16 | Delete | Deleting a chart a style uses says why | **Fail** (D-096: nothing happens) |
+| C17 | Delete | Deleting an unused chart removes it | Pass |
+| C18 | Errors | A failed load says so, with Try again | **Fail** (D-097: "No size charts yet.") |
+| C19–C20 | UI | Phone layout; no console errors | Pass |
+| C21 | Permissions | Viewer: no New / Edit / Delete | **Fail** (D-098: New Size Chart and 7 Edit pencils shown) |
+| C22–C23 | Isolation | B sees none of A's charts; B can't edit A's chart (404) | Pass |
+| C24 | Permissions | `production.view`-only roles see size names | **Fail** by review (D-099: names read from `/master/sizes`, which needs `master_data.view`) |
+
+**Defects:**
+
+| ID | Severity | Element | Expected | Actual | Root cause | Recommended fix |
+|---|---|---|---|---|---|---|
+| D-092 | Medium | Save rules (API) | Bad values refused | A blank name, a negative quantity and a repeated size were saved. A name over 100 characters gave a server error. | `SizeChartCreate` has no limits; the column is 100 characters | Name trimmed, 1–100 characters; quantity 0 or more; a repeated size kept once. The form caps the name and sets min 0. |
+| D-093 | Medium | Chart name | A clear "already exists" | An exact duplicate gave "An unexpected error occurred." (the unique index fails as a server error). A name differing only in case was saved. | No check before insert; the index is case-sensitive | Check on create and rename, ignoring case: "A size chart called … already exists." |
+| D-094 | Low | Size dropdown | Sizes already in the chart aren't offered | Every size offered in every row | Options not filtered | Each row offers its own size plus those not used in other rows |
+| D-095 | Low | Modal | Escape closes; the close button is labelled | Neither | No key handler; icon-only button | Escape closes (unless a dropdown is open); "Close" label |
+| D-096 | Medium | Delete | A refused delete says why | Nothing happens when the chart is in use | No `onError` on delete | Show the server's message ("Cannot delete — this size chart is used by existing styles") |
+| D-097 | Medium | List states | A failed load says so | "No size charts yet." | `isError` not used | `DataTable` `error` + Try again |
+| D-098 | Medium | New / Edit | Shown only to users who may use them | The viewer sees New Size Chart and the edit pencils; saving then fails with 403 | No permission check on either | New Size Chart with `production.create`; the action column only with `production.edit` / `production.delete` |
+| D-099 | Low | Size names | Production roles see size names | A role with `production.view` only sees "—" | Names looked up through `/master/sizes` | The API sends `size_name` with each chart size |
+
+### 11.17 `/production/fabric-production` Yarn to Fabric list (tested 15 Dec 2026)
+
+**Elements:**
+- **Buttons:** New fabric production, and the status filter chips.
+- **Table:** production number, style, fabrics, status, dates.
+- **New modal:** staged (from a style) or single-fabric. Staged has Style, fabric rows with planned kg, and Output warehouse. Single has Fabric, Colour and quantities.
+- **Dropdowns:** Style, Warehouse, Fabric, Colour.
+
+**Test data:** QA Co A styles and fabrics; the harness creates productions in QA Co A. **Harness:** `qa-evidence/harness/fabric-production.mjs`.
+
+**Results:** 19 cases; 16 passed, 3 failed.
+
+| ID | Area | Case | Result |
+|---|---|---|---|
+| F01 | List | The list matches the API | Pass |
+| F02 | Dropdown | Style: active styles only | Pass (21 of 21) |
+| F03 | Dropdown | Style: every option has a label | **Fail** (D-100: 13 blank options, the styles with no code) |
+| F04 | Dropdown | Style: a style with no code can be found by name | **Fail** (D-100: typing anything empties the list) |
+| F05 | Dropdown | Style: search by code | **Fail** (D-100: same cause) |
+| F06 | Form | Picking a style lists its fabrics | Pass |
+| F07 | Dropdown | Warehouse: this company's warehouses | Pass (7) |
+| F08 | Rules | Negative kg refused with a message naming the field | Pass |
+| F09 | Form | Create opens the new production | Pass |
+| F10–F12 | Dropdown | Single: fabric list, fabric search by SKU, colour list (Grey plus colours) | Pass |
+| F13 | Form | Escape closes the modal | Pass |
+| F14 | List states | A filter with no matches says so | **Fail** (D-101: "No fabric production yet") |
+| F15 | List states | A failed load says so, with Try again | **Fail** (D-102: "No fabric production yet") |
+| F16–F17 | UI | Phone layout; no console errors | Pass |
+| F18 | Permissions | Viewer: no New button | Pass |
+| F19 | Isolation | Company B sees none of A's productions | Pass |
+
+**Defects:**
+
+| ID | Severity | Element | Expected | Actual | Root cause | Recommended fix |
+|---|---|---|---|---|---|---|
+| D-100 | Medium | Style dropdown | Every style is shown and can be searched | Styles with no code showed as blank lines. Typing anything emptied the list, so no style could be found by search. | The label was `st.code`, which is null for 13 styles. The shared `SearchableSelect` filter called `.toLowerCase()` on a null label, threw, and the list came back empty. | Label is the code, or the name when there is no code; the name goes in the second line. The shared filter treats a missing label as empty text, which fixes every dropdown in the app with a missing label. |
+| D-101 | Low | List states | A filter with no matches says so | "No fabric production yet" under the Cancelled filter | One empty text for every case | "No cancelled fabric productions." when a filter is on |
+| D-102 | Medium | List states | A failed load says so | "No fabric production yet" | `isError` not used | Show the error with Try again |
+
+**Note for you (not a defect):** costs on the production pages (yarn, knitting, dyeing, cost per kg) are shown to everyone with `production.view`. Inventory hides values without `inventory.value`. Tell me if production costs should follow the same rule.
+
+### 11.18 `/production/fabric-production/[id]` Fabric production page (tested 15 Dec 2026)
+
+**Elements (staged, from a style):**
+- **Header:** Back, number, status, style, Close production, Cancel production.
+- **1 Fabrics:** fabric rows with planned kg (edit in place) and remove; Add a fabric (dropdown).
+- **2 Yarn from our warehouse:** From warehouse, Yarn and Batch dropdowns, kg, FIFO preview, Issue yarn (asks first), Return unused.
+- **3 Yarn sent straight from the supplier:** PO yarn line and Delivered-to dropdowns, kg, date, Add, remove.
+- **4 Knitting:** Fabric and Knitter dropdowns, date, texture, loop length, GSM, dia, yarn kg, greige kg, rate, charge, remove.
+- **5 Dyeing & compacting:** Fabric, Colour (with add-new) and Dyer dropdowns. Each colour line has Record dyed fabric back, Give extra rolls (Warehouse, Fabric and Batch dropdowns), Send to compacting (Vendor dropdown), Record what came back, and remove.
+- **6 Fabric GRN:** ready colours with kg, Into warehouse dropdown, date, Save GRN (asks first).
+- **7 Cost summary**, and **Attachments**.
+
+The older single-fabric page has Processes (Add a step, status, In-house / Job worker, quantities, rate, dates, remove) and Quality check & receive (Quality, Into warehouse, Final colour).
+
+**Test data:** the harness makes its own productions, yarn stock and yarn POs in QA Co A. **Harness:** `qa-evidence/harness/fabric-production-detail-api.mjs` (the whole staged flow through the API, 50 checks) and `fabric-production-detail.mjs` (browser, 54 checks).
+
+**Results:**
+- **API:** 50 checks; 36 passed, 14 failed. 8 failures are defects. 5 more were knock-on effects of those defects. 1 was my own wrong expectation: compacting is charged on the kg that came back, not the kg sent.
+- **Browser:** 54 checks; 40 passed, 14 failed. 13 failures are defects. The 14th is not a defect: Warehouse and Yarn in Issue yarn are required, so they have no clear button and you change them by picking another.
+
+| ID | Area | Case | Result |
+|---|---|---|---|
+| E01–E04 | Isolation, permissions | Unknown id 404. Company B can't open or add to A's production (404). Viewer can't add (403). | Pass |
+| E05–E09 | Yarn issue (API) | More than in stock refused. 40 kg issued at batch cost. Returning more than issued refused. 2 kg returned. Company B's warehouse refused. | Pass |
+| E10 | PO yarn (API) | More than the PO line ordered is refused | **Fail** (D-106: 500 kg recorded against a 20 kg line) |
+| E11–E13 | PO yarn (API) | Another company's vendor refused; 10 kg recorded; costed at the PO rate | Pass |
+| E14–E18 | Knitting (API) | Negative greige refused; another company's vendor refused; 45 kg recorded; charge = rate × greige; greige balance | Pass |
+| E19–E21 | Dyeing (API) | Company B's colour refused; two colour lines sent | Pass |
+| E22–E23 | Dye return (API) | More back than was sent; a return dated before it was sent | **Fail** (D-105: both saved) |
+| E24 | Compacting (API) | Sending before the dyed fabric is back | **Fail** (D-104: saved) |
+| E25–E26 | Dyeing (API) | 28 kg back; charge = rate × kg back | Pass |
+| E27, E29 | Compacting (API) | Sending more than came back from dyeing; more back than was sent | **Fail** (D-104: both saved, giving negative wastage) |
+| E28, E30–E31 | Compacting (API) | 28 kg sent; 27 back; the colour becomes ready at 27 kg | Pass |
+| E32 | GRN (API) | More than is ready | **Fail** (D-103: 500 kg received when 27 kg was ready, costed at ₹15.80/kg instead of ₹292.65) |
+| E33 | GRN (API) | A colour still at the dyer | **Fail** (D-103: received with no dyed kg recorded) |
+| E34–E47 | GRN, close, cancel (API) | Company B's warehouse refused. Cost build-up per colour. Batch costed at total ÷ kg. Receiving twice refused. Knitting, PO yarn and kg sent locked after a GRN. Cancel refused after a GRN. Close refused while a colour is pending, naming it. Close once all are received. Nothing recorded after close. | Pass once D-103 was fixed (before that, the wrong receipts above made later steps fail) |
+| E48 | Cancel (API) | Cancel returns the issued yarn to stock | Pass |
+| E49 | Page states | An unknown id says not found | **Fail** (D-107: "Loading…" forever) |
+| E50 | Page states | A failed load says so, with Try again | **Fail** (D-107: "Loading…" forever) |
+| E51 | Header | Shows the style | **Fail** (D-111: nothing shown for a style without a code) |
+| E52 | Header | Back button is labelled | **Fail** (D-111) |
+| E53–E54 | Dropdown | Add a fabric: this company's fabrics; search by SKU | Pass |
+| E55–E62 | Dropdowns | Yarn issue: warehouses (7); yarns; search by SKU. Batch waits for warehouse and yarn, then lists batches with kg and cost. In-stock line. More than stock shows "short by" and blocks. FIFO preview. Issue lists the yarn. | Pass |
+| E63–E64 | Dropdown | PO yarn line: lists every yarn PO line; search by PO number | Pass |
+| E65–E69 | Knitting | Single fabric picked already; knitter search; address under the knitter; entry listed with charge | Pass |
+| E70 | Messages | The "saved" message is visible where you are | **Fail** (D-108: shown at the top of a long page, out of view) |
+| E71–E75 | Dropdown | Colour: 12 colours; search; add-new offered. Dyer. Over the greige balance warns. | Pass |
+| E76 | Dyeing | Send to compacting isn't offered before the dyed fabric is back | **Fail** (D-104) |
+| E77–E78 | Messages | A refused action says why, where you can see it | **Fail** (D-108: the message is at the top, out of view) |
+| E79–E80 | Dropdowns | Extra rolls: warehouse, fabric | Pass |
+| E81 | Remove | Removing a knitting entry asks first | **Fail** (D-109: removed at once) |
+| E82 | Remove | Remove buttons are labelled | **Fail** (D-109: icon only) |
+| E83–E84 | GRN | The ready colour is offered; warehouse pre-filled from the production | Pass |
+| E85 | GRN | More than is ready is blocked | **Fail** (D-103: allowed) |
+| E86–E89 | GRN, costs, UI | GRN saved with an FGRN number and batch. Cost summary per colour. Phone layout. No console errors. | Pass |
+| E90–E92 | Single-fabric page | Add-step dropdown (5 fabric steps); step added; job worker dropdown | Pass |
+| E93 | Single-fabric page | Removing a step asks first | **Fail** (D-109) |
+| E94 | Single-fabric page | Receive-into warehouse dropdown | Pass |
+| E95 | Permissions | Viewer sees the production with no action buttons | Pass |
+| E96 | Isolation | Company B opening A's production | **Fail** (D-107: "Loading…" forever; no data shown) |
+| E97 | Dropdowns | Vendor pickers offer active vendors only, and an optional vendor can be cleared | **Fail** by review (D-110) |
+
+**Defects:**
+
+| ID | Severity | Element | Expected | Actual | Root cause | Recommended fix |
+|---|---|---|---|---|---|---|
+| D-103 | High | Fabric GRN | Only colours that are back, and no more than is ready | 500 kg went into stock when 27 kg was ready, so the batch cost ₹15.80/kg instead of ₹292.65. A colour still at the dyer was received too. Stock and cost are both wrong. | `receive` checks the kg is above 0 and nothing more. The screen accepts any kg. | Refuse a colour with no dyed kg back, and more than its ready kg, naming the ready kg. The screen flags it and blocks Save GRN. |
+| D-104 | Medium | Compacting | Only dyed fabric that is back, no more than came back, no more back than sent | All three were saved; more back than sent gives negative wastage. The screen offered Send to compacting before the fabric was back. | `add_compacting` / `update_compacting` don't compare quantities | Refuse each case with a message. The screen offers compacting only for what is back and not yet sent, defaults the kg to that, and blocks more. |
+| D-105 | Medium | Dyed fabric back | No more than was sent (with any extra rolls), not dated before it was sent | 500 kg back from 30 kg sent was saved, and so was a return dated a week before it was sent | No checks in `add_dyeing_line` / `update_dyeing_line` | Refuse both. Also refuse cutting the kg back below what has already gone to compacting. The screen flags more than was sent and blocks Save. |
+| D-106 | Medium | PO yarn | No more than the PO line ordered (plus its tolerance), across productions | 500 kg recorded against a 20 kg line, so the cost includes yarn that was never bought | No check against `ordered_qty` | Refuse with "Only N kg … is left on PO… (ordered, already sent)". Cancelled productions don't count. The dropdown shows what is left, and the screen blocks more. |
+| D-107 | Medium | Page states | Not found / no access / a load error say so | "Loading…" forever for an unknown id, a failed load, and another company's production | `if (isLoading \|\| !p)` covers errors too; a 404 is retried | Not found, no access, or the error with Try again, each with a link back to the list. No retry on 403/404. |
+| D-108 | Medium | Messages | The result of an action is visible | The saved or error message appears at the top of a page that is several screens long, so an action lower down looks like it did nothing | The message is part of the header | Show it at the bottom of the screen in a notice that stays in view: success fades after 4 seconds, an error stays until dismissed. |
+| D-109 | Medium | Remove buttons | Removing asks first; buttons are labelled | Fabric rows, PO yarn, knitting, colour lines, compacting, process steps and attachments are removed on one click. The bin icons have no label. | Plain buttons with only a `title` | Each bin asks "Remove? Yes / No" and is labelled with what it removes ("Remove the Dyeing step"). |
+| D-110 | Low | Vendor dropdowns | Only active vendors for new entries; an optional vendor can be cleared | Inactive vendors are offered (the lists ask for `active_only=false`). Once picked, the optional knitter, dyer, compacting vendor, delivered-to and job worker can't be cleared. | Lists built for report filters reused for entry; not `clearable` | Active vendors only (the one already chosen stays); these dropdowns are clearable |
+| D-111 | Low | Header | Shows the style; Back is labelled | Nothing shown for a style without a code. The back arrow has no label. | Header shows `style_code` only | Show the name when there is no code; label Back "Back to fabric productions" |
+
+**By design (not defects):**
+- Sending more greige to dyeing than the knitted balance shows a warning but is allowed, because knitting is often recorded after the dyer already has the fabric.
+- Warehouse and Yarn in Issue yarn are required, so they have no clear button.
+
+**Test data left in QA Co A (local only):** the first API run, before the fixes, left FP00004 with 500 kg of fabric (batch FAB00011) at ₹15.80/kg and a Brown line received while still at the dyer. Those are the D-103 symptoms. QA fabric stock in QA Co A is therefore overstated by about 500 kg. No real company was touched.
+
+### 11.19 `/production/lots` Production Lots list (tested 15 Dec 2026)
+
+**Elements:**
+- **Buttons:** New Lot; status tabs All, Cutting, Checking, Packing, Completed, Cancelled.
+- **Table:** Lot No., Style, Order Ref, Planned, Actual, Delivery Date, Season, Status.
+- **New Lot modal:** Style, Customer, Order Reference, Colour, Planned Weight, Delivery Date, Pieces per Box, size plan, Additional Costs & Agent Commission rows (Type, Description, ₹ or %, TDS %, basis, Agent), Season, Notes.
+- **Dropdowns:** Style, Customer, Colour (with add-new), cost Type, Agent.
+- The sidebar's Create → New Production Lot opens a shorter modal (`NewLotModal`) that saves through the same API.
+
+**Test data:** QA Co A styles, colours and one agent vendor. QA Co A has no customers, so the customer dropdown was checked for "None only" and company scope. **Harness:** `qa-evidence/harness/lots-list.mjs`.
+
+**Results:** 31 checks; 13 passed, 16 failed, 2 not reached. One failure, an unknown cost basis being accepted, is by design: it is read as Lump sum, the same as on the style form.
+
+| ID | Area | Case | Result |
+|---|---|---|---|
+| G01–G03 | Rules (API) | Negative planned qty; negative planned weight; pieces per box 0 | **Fail** (D-113: all saved) |
+| G04–G05 | Rules (API) | Order ref over 100; season over 50 | **Fail** (D-113: "An unexpected error occurred.") |
+| G06 | Rules (API) | Negative size quantity | **Fail** (D-113: saved, and the lot's planned qty became −3) |
+| G07 | Rules (API) | Unknown cost basis | By design: read as Lump sum |
+| G08 | Rules (API) | Unknown cost type | Pass |
+| G09–G10 | Rules (API) | Negative cost rate; blank cost description | **Fail** (D-113: saved) |
+| G11 | Rules (API) | Duplicate lot number refused with a message | Pass |
+| G12 | List | Every lot is listed | Pass for QA Co A (10 lots). **Fail** by review (D-112): the page asks for one page of 50, and PERFECT APPAREL has 53 lots locally, so 3 never show. |
+| G13 | List | Delivery dates readable | Pass (no QA lot had a date). By review, dates show as 2026-12-20. Fixed with D-116. |
+| G14 | List | Search | **Fail** (D-116: there is none) |
+| G15 | List | Columns sort | **Fail** (D-116: no column is sortable) |
+| G16 | List states | A tab with no lots says so | **Fail** (D-115: "No records found.") |
+| G17 | List states | A failed load says so, with Try again | **Fail** (D-115: "No records found.") |
+| G18–G19 | Dropdown | Style: None + 21 active styles; search by code | Pass |
+| G20 | Dropdown | Customer: None + this company's customers (0) | Pass |
+| G21–G22 | Dropdown | Colour: none + 12 colours; add-new offered | Pass |
+| G23–G24 | Dropdowns | Cost type (2); Agent: agents only (1 of 1) | Pass |
+| G25 | Form | A refused save says why | **Fail** (D-113 / D-114: a −5 rate was saved, and the modal closed) |
+| G26 | Form | A negative planned weight is refused with a message naming it | **Fail** (D-113: saved with −2 kg) |
+| G27–G28 | Form | Escape closes; close button labelled | Not reached in the first run (the script stopped once the bad lot was saved). By review, neither works (D-117). |
+
+**Defects:**
+
+| ID | Severity | Element | Expected | Actual | Root cause | Recommended fix |
+|---|---|---|---|---|---|---|
+| D-112 | High | List | Every lot is listed | Only the first 50, newest first. With 53 lots, PERFECT APPAREL's 3 oldest never show, and nothing says so. | The API pages at 50; the page asks for page 1 only and pages the rows in the browser | Fetch every page (200 at a time) before showing them; show the count |
+| D-113 | Medium | Save rules (API) | Bad values refused | Negative planned qty, weight and size quantities, 0 pieces per box, negative cost rates and blank cost descriptions were saved. Text longer than its column gave a server error. | `ProductionLotCreate`, `LotSizeCreate`, `LotAdditionalCostCreate` and `ProductionLotUpdate` have no limits | Quantities, weights, prices and rates 0 or more; pieces per box at least 1; text trimmed and capped at the column size; a cost needs a description. The forms cap the text and set min 0. |
+| D-114 | Medium | Error messages | The server's reason is shown | Both lot modals show "Failed to create production lot" / "Failed to create lot" for every refusal, including the duplicate lot number | The list modal reads `detail` as a string; the sidebar modal reads `error.message` only | Use the shared `parseApiError` in both, which names the field |
+| D-115 | Medium | List states | A failed load and an empty tab say so | Both say "No records found." | `isError` not used; no empty text | Error with Try again; "No cancelled lots." / "No production lots yet." / "No lots match …" |
+| D-116 | Low | List | Search, sort, readable dates | No search box; no sortable column; delivery dates shown as 2026-12-20 | Not built | Search by lot, style, order ref or season; every column sortable; dates as 20 Dec 2026 |
+| D-117 | Low | New Lot modal | Escape closes; the close button is labelled | Neither | No key handler; icon-only button | Escape closes (unless a dropdown is open); "Close" label; the cost row's × is labelled |
+
+**Test data:** the first run saved 9 lots with bad values in QA Co A (order refs "QA-L19 …"). They were deleted with their stages and sizes. None had issues, outputs or fabric productions.
+
+### 11.20 `/production/lots/[id]` Production lot page (tested 15–16 Dec 2026)
+
+**Elements:**
+- **Header:** Back, lot number and status, style, order ref, season, delivery date, colour, weight; Preview / Download report, Next status, Close early, Reopen, Edit, Delete.
+- **Stages:** each stage card with Log Entry, Send / Receive (job work), Edit, size-wise QC, Mark Bill Received; upcoming stages with Skip; Add Stage.
+- **Cards:** fabric processing, lot materials, material issues and returns, costs and agent commission, trims, packing, mistake log, production outputs, cost summary, audit log.
+- **About 20 modals:** Edit Lot, Edit Stage, Selling Price, Add Cost, Record Actual (cost, trim, fabric, yarn, packing), Record Return, Log Entry, Assign & Send, Receive, Close early, Add Stage, Start / Complete / Edit Fabric Processing, Add / Edit Material, Issue Material, Log Mistake, Record Output.
+- **Dropdowns:** Vendor, Internal Worker, Agent, Operator, stage Position, mistake Process (this lot's stages), Staff (with add-new), Problem Type, material and unit pickers.
+
+**Test data:** QA Co A styles, vendors (one inactive), one agent and workers. QA Co B for isolation. The Aview user checks read-only access.
+
+**Harnesses:**
+- `qa-evidence/harness/lot-detail-api.mjs`: 55 checks on the actions behind the page.
+- `qa-evidence/harness/prod-lot-detail.mjs`: 31 checks in the browser.
+
+**Results, first run (API):**
+
+| ID | Area | Case | Result |
+|---|---|---|---|
+| H01–H04 | Load | Unknown lot 404; Company B can't open or edit; viewer can't edit | Pass |
+| H05–H08 | Add stage | Negative planned; negative rate; blank name | **Fail** (D-119: all saved) |
+| H09 | Add stage | 300-character name | **Fail** (D-119: server error) |
+| H10–H11 | Edit stage | Negative rate; negative planned | **Fail** (D-119: saved) |
+| H12 | Edit stage | Received above sent on a stage with no job work | By design: sent and received apply only to job-work stages, and the form shows them only there |
+| H13–H16 | Entries | Negative out; negative rejected; negative weight; out + rejected above what came in across entries | **Fail** (D-120: saved) |
+| H17 | Entries | 300-character operator | **Fail** (D-120: server error) |
+| H18 | Size QC | Negative accepted qty | **Fail** (D-121: saved) |
+| H19–H21 | Actuals | Negative cost actual; negative trim actual; negative packing actual | **Fail** (D-121: saved) |
+| H22 | Workers | Negative daily rate | **Fail** (D-121: saved) |
+| H23 | Workers | Blank name | Pass |
+| H24 | Mistake log | Blank description | **Fail** (D-122: saved) |
+| H25 | Mistake log | Unknown stage | **Fail** (D-122: server error) |
+| H26–H28 | Lot | Close early with a blank reason; unknown status; delete with material issued | Pass (refused with a message) |
+| H29 | Job work | Another company's vendor | Pass (404) |
+| H30 | Fabric processing | Output above input | By design (§47.5: processing can add weight) |
+
+**Results, review of the page (UI):**
+
+| ID | Area | Case | Result |
+|---|---|---|---|
+| H31 | Load | Unknown lot, another company's lot, failed load | **Fail** (D-118: "Loading lot…" forever) |
+| H32 | Forms | A refused save says why | **Fail** (D-124: 11 actions show nothing; D-125: validation reasons dropped) |
+| H33 | Mistake log | Delete asks first | **Fail** (D-126: deletes on one click) |
+| H34 | Modals | Close button labelled; Escape closes | Escape: Pass (shared `ModalShell`). Labels: **Fail** (D-127) |
+| H35 | Header | Delivery date readable; Back labelled | **Fail** (D-127: shown as 2027-01-20; Back unlabelled) |
+| H36 | Dropdowns | Vendor lists show this company's active vendors only; agent list is agents only; Position and mistake Process list this lot's stages; vendor search narrows | Pass |
+| H37 | Viewer | Page loads; no Edit, Delete, Add Stage or Add Cost | Pass |
+
+**Defects:**
+
+| ID | Severity | Element | Expected | Actual | Root cause | Recommended fix |
+|---|---|---|---|---|---|---|
+| D-118 | High | Page load | A missing lot, another company's lot or a failed load says so | "Loading lot…" forever, after three silent retries | The page shows the loader `if (isLoading \|\| !lot)` and never reads `isError` | "Lot not found" / "No access" / the error with Try again, and a Back to lots button; no retry on 403, 404 or 422 |
+| D-119 | Medium | Stages (API) | Bad values refused | A negative planned qty or rate and a blank name were saved. A name longer than 100 characters gave a server error. | `StageCreate` and `StageUpdate` have no limits | Name trimmed, 1–100 characters; quantities and rate 0 or more |
+| D-120 | Medium | Stage entries (API) | Pieces add up | Negative pieces and weights were saved. Across entries, good + rejected could exceed what came in. A long operator name gave a server error. | `StageEntryCreate` has no limits. `add_stage_entry` checks out ≤ in on the stage totals, and checks rejected and missing only when missing > 0 | Pieces and weights 0 or more; operator ≤ 200, machine ≤ 100; a running check that good + rejected + missing never exceeds pieces in |
+| D-121 | Medium | Actuals, QC, challans, workers (API) | Bad values refused | Negative actual cost, trim, packing, fabric and yarn quantities, size QC quantities and worker daily rate were saved. A challan could go out with 0 pieces. | No `ge=0` on those schemas | 0 or more everywhere; challan out at least 1; fabric processing input above 0 |
+| D-122 | Medium | Mistake log (API) | Only this lot's stages and this company's workers | A blank description was saved. An unknown stage gave a server error. Another lot's stage was accepted (by review). | No minimum on description; `create_mistake_log` never checks the stage or staff | Description required; text capped; the stage must belong to the lot (BAD_STAGE) and the staff must be a company worker (BAD_STAFF) |
+| D-123 | Medium | Dates (API, by review) | Nothing comes back before it went | Fabric processing could finish before it started. A challan could be received before it was sent. | No date order check in `complete_fabric_processing`, `update_fabric_processing` or `receive_challan` | Refuse an out date before the in date (BAD_DATE), and an in date before the out date on challans |
+| D-124 | Medium | 11 actions | A refused save says why | Edit Lot, Selling Price, Add Cost, Record Actual (cost; trim/fabric/yarn/packing), Start / Complete / Edit Fabric Processing, Mark Bill Received, Delete mistake log and Reopen do nothing visible when refused. The modal just stays open. | No `onError` on those mutations | Show the server's reason in each modal, under the challan row, or in a dismissible banner under the header |
+| D-125 | Medium | Error messages | The reason names the field | Validation refusals showed the fallback text ("Failed to save") | A local `parseApiError` reads `error` only. Edit Stage and Delete lot read string errors only. Issue Material has its own parser. | Use the shared `parseApiError` everywhere |
+| D-126 | Low | Mistake log | Delete asks first | Deleted on one click | No confirm | "Delete? Yes / No" inline |
+| D-127 | Low | Labels and inputs | Icon buttons labelled; dates readable; inputs limited | 17 modal close buttons, Back, Remove material and Remove line had no label. The delivery date showed as 2027-01-20. Number inputs had no minimum and text inputs had no length cap. | Icon-only buttons; raw value; no attributes | Labels on every icon button; "20 Jan 2027"; `min=0` on number inputs; `maxLength` matching the server limits |
+
+**Test data:**
+- QA Co A lots LOT/26/0013–0017 (order ref "QA-L20 …", API probe) and LOT/26/0018–0023 ("QA-L20UI …", browser runs).
+- LOT/26/0014 keeps the bad entries the first run saved (negative pieces). Its Knitting stage was given rate −2, planned −2, sent 10, received 20, and then reset.
+
+### 11.21 `/production/mis` Material Issue Slips list (tested 16 Dec 2026)
+
+**Elements:** table (MIS No., Lot No., Stage, Issue Date, Warehouse, Status, Material Return); a row opens the slip. There is no create button: slips are issued from the lot page.
+
+**Test data:** QA Co A slips MIS00001–MIS00009, QA-FAB-001 fabric in Fabric Store. **Harness:** `qa-evidence/harness/mis.mjs`, which covers this page and the next.
+
+| ID | Area | Case | Result |
+|---|---|---|---|
+| I01–I03 | API | page 0; page size 0; page size −5 | **Fail** (D-128: server error) |
+| I04 | API | page size 100000 | **Fail** (D-128: accepted, no limit) |
+| I05–I07 | Isolation | Company B: list excludes A's slips; A's slip is 404; filtering by A's lot is 404 | Pass |
+| I08 | List | Every slip listed | Pass for QA Co A (6). By review, the page asks for the first 50 only (D-129). PERFECT APPAREL has 24 today. |
+| I09–I12 | List | Dates readable; search; sort; count | **Fail** (D-131) |
+| I13 | List | Material Return shows Recorded once every line has a return | Pass |
+| I14 | List | A failed load says so, with Try again | **Fail** (D-130: "No records found.") |
+| I15 | List | A row opens the slip | Pass |
+
+### 11.22 `/production/mis/[id]` Material Issue Slip (tested 16 Dec 2026)
+
+**Elements:** Back; lot, stage, warehouse, date and notes cards; materials table (planned, issued, used, returned, wastage, unit and total cost); Record / Edit Return modal (Used, Returned, Wastage, Notes).
+
+| ID | Area | Case | Result |
+|---|---|---|---|
+| J01–J04 | Return rules (API) | Negative refused; total above issued refused; viewer 403; company B 404 | Pass |
+| J05 | Stock | Returning 3 kg puts 3 kg back in stock | Pass |
+| J06–J07 | Stock | Lowering the return to 1 kg, then 0, takes the stock back out | **Fail** (D-132: stock stayed 3 kg higher) |
+| J08 | Return | A value cleared in the form is cleared | **Fail** (D-133: wastage stayed 1) |
+| J09 | Return | A 2,001-character note | Pass |
+| J10–J12 | Page | Header, lot, warehouse; issue date readable; lot links to the lot | Header Pass; date and link **Fail** (D-134) |
+| J13 | Page | The material's SKU is shown | **Fail** (D-134) |
+| J14–J17 | Modal | Escape closes; a total above issued blocks Save with a message; a server refusal names the field; Save updates the table | Pass |
+| J18–J19 | Load | Unknown slip; company B opening A's slip | **Fail** (D-134: "could not be loaded" after three retries, not "not found") |
+| J20 | Viewer | Slip loads with no Record Return | Pass |
+
+### 11.23 `/production/outputs` Production Output list (tested 16 Dec 2026)
+
+**Elements:** table (Output No., Lot No., Product, Warehouse, Date, Qty, Rejected, Total Cost); a row opens the output. Output is recorded from the lot page. **Test data:** QA Co A outputs OUT00001–OUT00006, two lots × three SKUs. **Harness:** `qa-evidence/harness/outputs.mjs`, which covers this page and the next.
+
+| ID | Area | Case | Result |
+|---|---|---|---|
+| K01–K03 | API | page 0; page size 0; page size −5 | Same root cause as D-128 (the fix was already live when this ran: 422) |
+| K04–K06 | Isolation | Company B: list excludes A's outputs; A's output 404; viewer can open | Pass |
+| K07 | List | Every output listed | Pass (6). Same first-50 limit as D-129. |
+| K08 | List | Each line's SKU shown | **Fail** (D-135: the three lines of a lot all read "QA Output Tee") |
+| K09–K12 | List | Dates readable; search; sort; count | **Fail** (D-131) |
+| K13 | List | Description matches the page | **Fail** (D-135: says "Record finished goods… per lot and stage", but nothing is recorded here) |
+| K14 | List | A failed load says so | **Fail** (D-130) |
+
+### 11.24 `/production/outputs/[id]` Production Output (tested 16 Dec 2026)
+
+| ID | Area | Case | Result |
+|---|---|---|---|
+| L01 | Page | Number, lot, product | Pass |
+| L02–L04 | Page | SKU shown; date readable; lot links to the lot | **Fail** (D-136) |
+| L05 | Page | Unit cost shows paise | Pass for the QA data (₹200.00). By review, ₹15.80 shows as ₹16 (D-136). |
+| L06–L07 | Load | Unknown output; company B opening A's output | **Fail** (D-136: "could not be loaded", not "not found") |
+| L08 | Viewer | Loads | Pass |
+
+### 11.25 `/production/dashboard` Production Progress Dashboard (tested 16 Dec 2026)
+
+**Elements:** lots-by-status chips; 12 total cards; lot-wise table (13 columns); a row opens the lot. **Harness:** `qa-evidence/harness/prod-dashboard.mjs`. The API took 293 ms for QA Co A's 17 lots.
+
+| ID | Area | Case | Result |
+|---|---|---|---|
+| M01–M04 | Data | Company B sees none of A's lots; rows = every lot that isn't cancelled; totals add up; viewer can see it | Pass |
+| M05 | Data | Cost variance of a lot with no actual cost | **Fail** (D-137: 10 QA lots show their whole plan, e.g. ₹820, as under plan) |
+| M06–M07 | Page | Every lot row; no "0.0000" quantities | Pass |
+| M08 | Page | Money cards show ₹ | **Fail** (D-138) |
+| M09 | Page | Card label matches what it counts | By review **Fail** (D-138: "Active Lots" also counts completed lots) |
+| M10–M11 | Page | Columns sort; search | **Fail** (D-138: 1 of 13 sortable; no search) |
+| M12 | Page | A row opens the lot | Pass |
+| M13 | Page | A failed load says so | **Fail** (D-138: "No active production lots") |
+
+**Defects, pages 21–25:**
+
+| ID | Severity | Page | Expected | Actual | Root cause | Recommended fix |
+|---|---|---|---|---|---|---|
+| D-128 | Medium | Lots, slips and outputs list APIs | Bad paging refused | page 0 or a page size of 0 or less gave a server error; any page size was accepted | `page` and `page_size` are plain integers, so a negative OFFSET or LIMIT reaches Postgres | page ≥ 1, page size 1–200 (422 otherwise) |
+| D-129 | Medium | Slips and outputs lists; the lot page | Every row shown | Only the first 50 are asked for. The lot page asked for 50 slips and 50 outputs per lot, and a lot records one output per SKU. | Default page size, no paging | Fetch every page (200 at a time). The lot page asks for 200 per lot. |
+| D-130 | Medium | Slips and outputs lists | A failed load says so | "No records found." | `isError` not used | Error with Try again; empty text per case |
+| D-131 | Low | Slips and outputs lists | Search, sort, count, readable dates | None; dates as 2026-12-16 | Not built | Search box, every column sortable, count, "16 Dec 2026" |
+| D-132 | High | Slip: Record Return | Lowering a return takes the difference back out of stock | Stock stays at the higher figure. A return of 3 kg lowered to 0 left 3 kg of fabric in stock that isn't there. | `record_mis_item_return` posts a receipt when the return goes up, and nothing when it goes down | Issue the difference back out of the batch it went into. If that stock has since been used, refuse with a message. |
+| D-133 | Medium | Slip: Record Return | A cleared value is cleared | The old value stays | The service reads an empty (null) value as "no change"; the form sends null for an empty box | A field sent empty clears it; a field left out keeps its value |
+| D-134 | Low | Slip page | Not-found state, readable date, lot link, SKU, exact cost | "Could not be loaded" after three retries; raw date; lot not linked; no SKU; unit cost rounded to whole rupees | No status check or retry rule; raw values; `formatIndianFull` rounds | "Slip not found" / "No access" / error with Try again; "16 Dec 2026"; lot link; SKU under the name; unit cost with paise |
+| D-135 | Medium | Outputs list | Each line identifiable | The SKU (size/colour) isn't shown, so a lot's lines look the same. The description says output is recorded here. | Column shows the product name only | Product / SKU column; description points to the lot page |
+| D-136 | Low | Output page | As D-134 | As D-134, and no SKU | As D-134 | As D-134; also "Entered by hand" when the cost was typed in |
+| D-137 | Medium | Dashboard | Variance only where there's an actual cost to compare | A lot with no actual cost shows its whole planned cost as under plan, and the total variance includes it | Variance = planned − actual, with actual 0 | No variance (—) until an actual cost is recorded; the total covers costed lots only, labelled so |
+| D-138 | Low | Dashboard | Clear money, labels and states | No ₹ on money; "Active Lots" counts completed lots; 1 sortable column; no search; a failed load reads "No active production lots" | Plain numbers; label; not built; `isError` not used | ₹ everywhere; "Lots (not cancelled)"; every column sortable; search; error with Try again |
+
+**Test data:**
+- QA Co A slips MIS00005–MIS00009 on LOT/26/0013 (QA-FAB-001).
+- The first run (before D-132 was fixed) lowered a 3 kg return on MIS00006 to 0. QA-FAB-001 stock in Fabric Store is overstated by 3 kg as a result.
+
+### 11.26 Page 26: `/sales` (Sales hub)
+
+**Elements:** a B2B workflow strip and module cards. The Sales menu lists 7 B2B pages. **Harness:** `qa-evidence/harness/sales-hub.mjs`.
+
+| ID | Area | Case | Result |
+|---|---|---|---|
+| H01 | Page | The hub links every B2B page in the Sales menu | **Fail** (D-139: Customers, Returns and Price Lists have no card) |
+| H02 | Page | Each link opens | Pass |
+| H03 | Page | No console errors | **Fail** (D-139: missing React key in the workflow strip) |
+| H04 | Access | A user without sales access is sent away | Pass (the viewer is redirected to `/dashboard`) |
+
+### 11.27–11.28 Pages 27–28: `/sales/price-lists` and `/sales/price-lists/[id]`
+
+**Elements:**
+- The list page has expandable lists showing their prices, New / Edit / Delete list, and Add / Edit / Delete price.
+- The Add Price modal has three dropdowns: product (search by name or SKU), variant (depends on the product) and customer.
+- The detail page shows a list's prices.
+
+**Harness:** `qa-evidence/harness/price-lists.mjs`.
+
+**Dropdowns:**
+- **Product:** the list holds exactly the company's 51 products, none of company B's, and can be searched by SKU.
+- **Variant:** shows only the chosen product's 9 variants.
+- **Customer:** empty, because QA Co A has no customers.
+
+| ID | Area | Case | Result |
+|---|---|---|---|
+| L01 | API | Blank name refused | Pass |
+| L02 | API | Name over 200 characters | **Fail** (D-140: 500) |
+| L03 | API | Valid-to before valid-from | **Fail** (D-140: saved) |
+| L04 | API | Two lists marked default | **Fail** (D-141: both saved as default) |
+| L05 | API | Duplicate list name | **Fail** (D-141: 500) |
+| L06–L12 | API | Price item: negative or zero price, discount over 100% or below 0, negative min qty, min above max, reversed dates | **Fail** (D-142: all saved) |
+| L13 | API | Price item with another product's variant | **Fail** (D-142: saved) |
+| L14 | API | Price item for another company's product | Pass (404) |
+| L15 | API | Edit a price to a negative value | **Fail** (D-142: saved) |
+| L16 | API | Clearing max qty and variant on edit | Pass |
+| L17–L21 | Isolation | Company B can't read, edit or delete A's lists or prices, and sees no price history for A's products | Pass |
+| L22 | Page | Edit and Delete icon buttons labelled | **Fail** (D-143) |
+| L23 | Page | Valid markup | **Fail** (D-143: 9 buttons nested inside the list header button) |
+| L24 | Page | Price shown with paise | Pass after D-142 (the first run showed the −3 it had saved) |
+| L25 | Page | A refused save or delete says why | **Fail** (D-144: a list delete closes with no message; the forms show a generic error) |
+| L26 | Page | Deleting a price asks first | **Fail** (D-144: deletes at once) |
+| L27 | Page | Failed load says so, with Try again | **Fail** (D-144: an empty list) |
+| L28 | Detail | Unknown list or another company's list | **Fail** (D-145: "could not be loaded" after three retries) |
+
+**Defects, pages 26–28:**
+
+| ID | Severity | Page | Expected | Actual | Root cause | Recommended fix |
+|---|---|---|---|---|---|---|
+| D-139 | Low | Sales hub | Every B2B page reachable; no console errors | No Customers, Returns or Price Lists cards; React key warning | Cards written before those pages existed; strip items rendered in a fragment with no key | Add the three cards and a "Return (if any)" workflow step; key the fragment |
+| D-140 | Medium | Price list API | Bad list values refused | Name over 200 → 500; reversed dates saved | No length or date checks in `PriceListCreate` / `Update` | Name 1–200, trimmed; valid-to can't be before valid-from (also on a partial update) |
+| D-141 | Medium | Price list API | One default list; names unique | Several defaults; a duplicate name → 500 | No check; the unique index error isn't caught | Setting a default clears the others; a duplicate name (any case) is a 409 that names it |
+| D-142 | High | Price item API | Prices can't be nonsense | Negative or zero prices, discounts over 100% or below 0, negative or reversed quantities, reversed dates and another product's variant all saved, and changed customer prices | No limits on `PriceListItemCreate` / `Update`; the variant and customer aren't checked | Price > 0, discount 0–100, min ≥ 0, max ≥ min, date order; the variant must belong to the product; the customer must be the company's; required fields can't be cleared on edit |
+| D-143 | Low | Price lists page | Labelled buttons, valid markup | Icon buttons have no name; Edit/Delete sit inside the header button | Header built as one big button | Header is a div with its own labelled expand button; Edit/Delete labelled |
+| D-144 | Medium | Price lists page | Refusals and failures explained; deletes confirmed | A refused list delete closes silently; the forms show "Failed to save"; a price is deleted at once; a failed load looks empty | Errors not read with the shared parser; no confirm; `isError` not used | Shared `parseApiError`; the delete modal stays open with the reason; a Yes/No confirm on prices; error states with Try again; client checks block bad values before saving |
+| D-145 | Low | Price list detail | Not-found state; exact price | Retries 3 times, then "could not be loaded"; prices rounded | No retry rule; `formatIndianFull` rounds | No retry on 403/404/422; "Price list not found" / no access; price with paise; Back labelled |
+
+**Open decision (not a defect, not changed):**
+- The "Default" flag has no effect on pricing. `PricingService` uses only the customer's assigned list, then the product's wholesale price.
+- Making the default list the fallback for customers with no list would change prices on live sales. That is a business decision for the owner.
+- For now, the form explains that a customer gets a list's prices only once the list is assigned to them.
+
+### 11.29–11.30 Pages 55–56: `/sales/quotations` and `/sales/quotations/[id]`
+
+**Elements:**
+- **List:** status tabs (All, Draft, Sent, Approved, Converted, Rejected), the table, and New Quotation.
+- **New Quotation modal:**
+  - a customer dropdown with add-new;
+  - dates and an intrastate tick;
+  - lines with product and unit dropdowns, qty, price, GST and HSN;
+  - notes.
+- **Detail:** the facts and a PDF preview.
+
+**Harness:** `qa-evidence/harness/quotations.mjs`. It creates "QA Cust …" customers in QA Co A and B.
+
+**Dropdowns:**
+- **Customer:** A's customers only, never B's; search works; add-new is offered.
+- **Product:** the company's products; search by SKU works.
+- **Unit:** every unit.
+- **Variant:** missing (D-151).
+
+| ID | Area | Case | Result |
+|---|---|---|---|
+| Q01 | API | No lines refused | Pass (400) |
+| Q02–Q08 | API | Line with zero or negative qty, negative price, discount 150% or −1%, GST 150% or −5% | **Fail** (D-147: all saved) |
+| Q09 | API | Line with another product's variant | **Fail** (D-147: saved) |
+| Q10 | API | HSN over 8 characters | **Fail** (D-147: 500) |
+| Q11–Q12 | API | Another company's product or customer | Pass (404) |
+| Q13 | API | Valid until before the quotation date, on create and on edit | **Fail** (D-147: saved) |
+| Q14–Q17 | API | Totals (3 × ₹100 + 5% = ₹315), SKU on lines, IGST when interstate, unique numbers | Pass |
+| Q18 | API | page 0, page size 0, page size 5000 | **Fail** (D-149: 500, 500, accepted) |
+| Q19 | API | Send; sending twice | Pass, but the second send is a 400 "not found or already sent" (D-149) |
+| Q20 | API | Mark as rejected (the list has a Rejected tab) | **Fail** (D-148: no endpoint) |
+| Q21 | API | Approve | Pass |
+| Q22 | API | Convert to a sales order | **Fail** (D-146: 500 every time) |
+| Q23 | API | Unknown quotation | **Fail** (D-149: 400, not 404) |
+| Q24–Q28 | Isolation | Company B can't read, send, approve or convert A's quotations, and its list excludes them; a user without sales access gets 403 | Pass |
+| Q29 | List | Readable dates | **Fail** (D-150: 2027-01-15) |
+| Q30 | List | Search | **Fail** (D-150: none) |
+| Q31 | List | Every quotation reachable | **Fail** (D-150: only the first 50 are fetched, with no pager) |
+| Q32 | List | Failed load says so | **Fail** (D-150: "No quotations found") |
+| Q33 | Modal | Close and remove-line buttons labelled; Escape closes | **Fail** (D-151) |
+| Q34 | Modal | Variant and discount per line | **Fail** (D-151: neither offered, though the API takes both) |
+| Q35 | Modal | A bad quantity is blocked or explained | **Fail** (D-151: only the browser's own tooltip; server refusals read "Failed to create quotation") |
+| Q36 | Detail | Lines listed with SKU | **Fail** (D-148: PDF preview only) |
+| Q37 | Detail | Send, Approve, Convert actions | **Fail** (D-148: none) |
+| Q38 | Detail | Unknown quotation or another company's quotation | **Fail** (D-152: "could not be loaded" after three retries) |
+| Q39 | Detail | Back labelled | **Fail** (D-152) |
+
+**Defects, pages 55–56:**
+
+| ID | Severity | Page | Expected | Actual | Root cause | Recommended fix |
+|---|---|---|---|---|---|---|
+| D-146 | High | Quotation API: convert | A quotation becomes a sales order | Every convert fails with a server error, so no quotation can ever become an order | `convert_quotation_to_so` builds the order's lines from ad-hoc objects, and `SalesOrderCreate` rejects them. The tax type also defaulted to intrastate whatever the quotation used. | Build real `SOItemCreate` lines in quotation order. Keep the quotation's tax type (IGST → interstate) unless the caller says otherwise. The order date can't be before the quotation date, and expected delivery can't be before the order date. |
+| D-147 | High | Quotation API: create, edit | Lines and dates can't be nonsense | Zero or negative qty, negative price, discounts and GST outside 0–100%, another product's variant and reversed dates all saved. HSN over 8 characters → 500. | No limits in `QuotationItemCreate` / `QuotationCreate`; the variant isn't checked; the HSN column is 8 characters | qty > 0, price ≥ 0, discount and GST 0–100, HSN ≤ 8, description ≤ 500, at least one line; the variant must be the product's; valid until can't be before the date (also on edit) |
+| D-148 | Medium | Quotation detail | A quotation can be sent, approved, rejected, edited and converted from the app, and its lines seen | None of it is in the UI. The list has a Rejected tab but nothing can reject. The detail page is a PDF preview only. | Actions never built; no reject endpoint | Detail page: lines table with SKU and tax summary; Edit (valid until, notes, terms), Mark as Sent, Approve, Reject (asks first), Convert to Order (order date, expected delivery; opens the new order), View Sales Order once converted; each by permission and status. New `POST /quotations/{id}/reject`. |
+| D-149 | Medium | Quotation API | Clear errors | An unknown quotation is a 400 "not found or …"; a wrong state reads the same way; page 0 or size 0 → 500; any page size accepted | One `None` result for both cases; plain integer paging | 404 "Quotation not found"; 409 "Quotation QT… is sent, so it can't be …. Only a … quotation can be."; page ≥ 1, page size 1–200 |
+| D-150 | Medium | Quotations list | Every row, readable and findable; failures shown | First 50 only, with no pager; raw dates; no search; 2 sortable columns; a failed load reads "No quotations found" | Single page request; raw values; `isError` not used | Fetch every page; dates "16 Dec 2026"; search by number, customer or status; every column sortable; counts on the status tabs; error with Try again; empty text per case |
+| D-151 | Medium | New Quotation | The form can say everything the API takes, and explains refusals | No variant or discount; "Failed to create quotation" for every refusal; unlabelled close/remove; Escape does nothing; no running total; price suggested for today and qty 1; HSN and GST not taken from the product; only 200 customers and products | Form built before those fields; error read from `detail` only; custom overlay | Variant and Disc % per line; shared `parseApiError`; client checks with a message; `ModalShell` (Escape); labelled buttons; taxable/tax/total preview; price suggested for the line's variant, qty and the quotation date; unit, HSN and GST filled from the product; every customer and product loaded; opens the new quotation on save |
+| D-152 | Low | Every document page (quotation, order, challan, invoice, return, PO, GRN, payments, notes) | Not-found state; labelled Back | "This record could not be loaded" after three retries; Back unlabelled | Shared `PdfDocumentPage` has no status-aware error; no retry rule | `PdfDocumentPage` takes the error status: "Quotation not found" / no access / the server's reason with Try again; `backLabel`. New shared `retryUnlessClientError` and `errorStatus` helpers. Quotation page uses them now; the other document pages follow as they are tested. |
+
+### 11.31–11.32 Pages 57–58: `/sales/orders` and `/sales/orders/[id]`
+
+**Elements:**
+- **List:** status tabs (All, Confirmed, Processing, Partial, Completed, Cancelled), the table, and New Order.
+- **New Sales Order modal:** the customer, dates, intrastate, the buyer's PO (number, quantity, tolerance), lines with a stock check, and notes.
+- **Detail:** the facts and a PDF preview.
+
+**Harness:** `qa-evidence/harness/orders.mjs`. It creates "QA SO Cust …" customers.
+
+**Dropdowns:** the customer, product and unit dropdowns behave as on quotations (Pass). There is no variant dropdown (D-156).
+
+| ID | Area | Case | Result |
+|---|---|---|---|
+| S01 | API | No lines refused | Pass (400) |
+| S02–S09 | API | Line limits as on quotations: qty, price, discount, GST, another product's variant | **Fail** (D-153: all saved) |
+| S10 | API | HSN over 8 characters; buyer PO number over 100 | **Fail** (D-153: 500) |
+| S11 | API | Expected delivery before the order date; negative PO quantity; tolerance below 0 or over 100% | **Fail** (D-153: saved) |
+| S12 | API | Order outside the PO tolerance | Pass (422 with the allowed range) |
+| S13–S15 | API | Totals, SKU on lines, IGST when interstate | Pass |
+| S16 | API | Paging limits | **Fail** (D-154: 500, 500, accepted) |
+| S17 | API | Stock check with a negative quantity | **Fail** (D-154: answered) |
+| S18 | API | Another company's product in the stock check | Pass (404) |
+| S19 | API | Edit expected delivery or notes | **Fail** (D-154: no endpoint, 405) |
+| S20 | API | Cancel; cancelling twice; an unknown order | **Fail** (D-154: second cancel and unknown order both a 400 with the same text) |
+| S21–S24 | Isolation | Company B can't read or cancel A's orders, and its list excludes them; a user without sales access gets 403 | Pass |
+| S25–S27 | List | Readable dates, search, failed-load message | **Fail** (D-155) |
+| S28 | List | Tabs match real statuses | **Fail** (D-155: nothing ever sets "Processing") |
+| S29–S33 | Modal | Close and remove buttons labelled; Escape; variant and discount; zero qty explained | **Fail** (D-156) |
+| S34 | Modal | Stock check shown for a line | Pass |
+| S35 | Detail | Lines with SKU, delivered and pending quantity; buyer PO | **Fail** (D-157) |
+| S36 | Detail | Edit, Cancel, start a delivery challan | **Fail** (D-157: none) |
+| S37 | Detail | Not found; Back labelled | **Fail** (D-152 on this page) |
+
+**Defects, pages 57–58:**
+
+| ID | Severity | Page | Expected | Actual | Root cause | Recommended fix |
+|---|---|---|---|---|---|---|
+| D-153 | High | Sales order API: create | Lines and header can't be nonsense | Zero or negative qty, negative price, out-of-range discount and GST, another product's variant, expected delivery before the order date, negative PO quantity, tolerance below 0 or over 100% all saved. HSN over 8 or a PO number over 100 → 500. | No limits on `SOItemCreate` / `SalesOrderCreate`; variant not checked | Same line limits as quotations; at least one line; expected delivery ≥ order date; PO quantity > 0; tolerance 0–100; PO number ≤ 100; notes ≤ 5000; variant must be the product's |
+| D-154 | Medium | Sales order API | An order can be edited; clear errors; safe paging | No edit endpoint, though `SalesOrderUpdate` existed unused. Cancel errors are a 400 for an unknown order and for a wrong state alike. Paging 500s. Stock check takes a negative quantity. | Not built; one `None` for both cases; plain integers | `PATCH /sales/orders/{id}` (expected delivery, notes, buyer PO number; not once completed or cancelled; date checked); 404 / 409 naming the status, with "Part of it has been delivered" for a partial order; page ≥ 1, size 1–200; stock-check qty > 0 |
+| D-155 | Medium | Sales orders list | Every order, readable, findable; real statuses | First 50 only; raw dates; no search; a failed load reads "No sales orders found"; a "Processing" tab for a status nothing sets | As D-150 | As D-150, plus Buyer PO and Delivered % columns; the Processing tab is removed (the status stays valid on the server) |
+| D-156 | Medium | New Sales Order | As D-151 | As D-151; PO quantity and tolerance unchecked; the stock check ignored the variant | Same form pattern as quotations | The shared line editor (`components/sales/sales-lines.tsx`, now used by quotations too); PO checks; the stock check runs for the line's variant |
+| D-157 | Medium | Sales order detail | See what is ordered, delivered and pending; act on the order | PDF preview only; no edit, cancel or "deliver this order" | Not built | Lines with Ordered / Delivered / Pending, price, discount, GST and totals; buyer PO and the source quotation; the order's delivery challans; Edit, Cancel Order (asks first) and Create Delivery Challan, which opens the challan form with this order chosen (`/sales/deliveries?order=…`) |
+
+**Noted, not changed:**
+- A partly delivered order can't be cancelled, and there is no "close the rest" action, so its undelivered remainder stays committed stock until it is delivered. Whether to add a short-close is a business decision.
+
+### 11.33–11.34 Pages 59–60: `/sales/deliveries` and `/sales/deliveries/[id]`
+
+**Elements:**
+- **List:** status tabs, the table with a packing-slip button per row, and New Delivery.
+- **New Delivery Challan modal:**
+  - sales order, warehouse and purpose dropdowns;
+  - transport and packing fields;
+  - order lines with available stock, deliver quantity and returnable.
+- **Detail:** facts, items, linked returns, PDF.
+
+**Harness:** `qa-evidence/harness/deliveries.mjs`. It creates "QA DC Cust …" orders and delivers QA Co A's QA-Fabric-30s-SJ-R2-Black from Fabric Store.
+
+**Dropdowns:**
+- **Sales order:** Fail (D-161).
+- **Warehouse:** A's warehouses only (Pass).
+- **Purpose:** five fixed options (Pass).
+
+| ID | Area | Case | Result |
+|---|---|---|---|
+| C01–C02 | API | Zero or negative quantity | **Fail** (D-160: 500) |
+| C03 | API | More than pending (5 on a 4-piece line) | **Fail** (D-158: saved; the line reached 9 delivered of 4) |
+| C04 | API | A line from another order | **Fail** (D-158: saved; the stock left, and neither order recorded it) |
+| C05 | API | Vehicle number over 30 characters; a huge weight | **Fail** (D-160: 500) |
+| C06 | API | Negative cartons or weight; a date before the order | **Fail** (D-160: saved) |
+| C07 | API | Unknown order | **Fail** (D-160: 400) |
+| C08 | API | Stock leaves from the ordered SKU, and the challan line keeps it | **Fail** (D-159: the line's variant is empty) |
+| C09 | API | Partial, then completed; nothing more after that | **Fail** (D-158: a completed order took more) |
+| C10 | API | A cancelled order can't be delivered | **Fail** (D-158: delivered) |
+| C11 | API | Paging limits | **Fail** (D-160) |
+| C12–C16 | Isolation | Company B can't read A's challan, deliver against A's order or print A's packing slip, and its list excludes them; a user without sales access gets 403 | Pass |
+| C17–C21 | List | Readable dates, search, the order number, a labelled packing-slip button, a failed-load message | **Fail** (D-162) |
+| C22 | List | Tabs match real statuses | **Fail** (D-162: Draft, Delivered and Cancelled tabs, but a challan is always "dispatched") |
+| C23 | Modal | Close button labelled; Escape closes | **Fail** (D-163) |
+| C24 | Modal | A partly delivered order can be picked | **Fail** (D-161: only "confirmed" orders are listed) |
+| C25 | Modal | The quantity defaults to what is pending | **Fail** (D-161: the full ordered quantity) |
+| C26 | Modal | Available stock is the SKU's | **Fail** (D-161: per product, across variants) |
+| C27 | Detail | Link to the order; packing slip; plain quantities; not-found state; Back labelled | **Fail** (D-164) |
+
+**Defects, pages 59–60:**
+
+| ID | Severity | Page | Expected | Actual | Root cause | Recommended fix |
+|---|---|---|---|---|---|---|
+| D-158 | High | Delivery API | A challan takes out only what its open order still needs | Anything was accepted: 9 pieces delivered on a 4-piece line; another order's line (stock out, no order updated); completed and cancelled orders; a date before the order | `create_delivery` checks nothing. When the line isn't the order's, it silently skips the delivered count but still moves the stock. | Before any stock moves, refuse: an order that isn't confirmed/partial (naming its status); a date before the order; a line that isn't the order's, or whose product differs; more than pending per order line (summed over the challan's lines). |
+| D-159 | High | Delivery API and form | The ordered SKU leaves stock, and the challan says which | The form never sends the variant and the server trusts the client's product, variant, unit and price. Stock left FIFO across any of the product's variants, and the line shows no size/colour. | Lines built from client values | Product, variant and unit come from the order line. The price is the order line's unless one is sent. The form sends the variant. |
+| D-160 | Medium | Delivery API | Bad values refused cleanly | Zero or negative qty, a long vehicle number or a huge weight → 500; negative cartons or weights saved; unknown order 400; paging 500s | No schema limits; `ValueError` mapped to 400 | qty > 0; text lengths to the columns; counts and weights ≥ 0 within the column size; at least one line; 404 for an unknown order; page ≥ 1, size 1–200 |
+| D-161 | High | New Delivery Challan | The rest of a partly delivered order can be sent | Partly delivered orders aren't offered (only "confirmed", first 200). Quantities default to the full order, so a second challan would over-deliver. Stock is shown per product, not per SKU. | `status=confirmed` filter; default = ordered qty; balance keyed by product | Offer every confirmed or partial order with something pending (with "n to deliver"); default each line to its pending quantity; 0 leaves a line for later; show Ordered / Delivered / Pending / In stock (for the SKU in that warehouse); block more than pending with a message |
+| D-162 | Medium | Delivery challans list | Every challan, findable, with honest filters | First 50; raw dates; no search; no order number; tabs for statuses a challan never has; a failed load looks empty; the packing-slip button is unlabelled and a failure is silent | As D-150; statuses never set | Fetch every page; search (DC, order, customer, LR, vehicle); Order, Purpose and Qty columns; dates; purpose tabs with counts instead of status tabs; error with Try again; labelled packing-slip button that marks a failure |
+| D-163 | Low | New Delivery Challan | Standard modal behaviour | No Escape, close unlabelled, "3.0000" quantities, no length limits, a local copy of the error parser | Old overlay | `ModalShell`; labels; plain quantities; maxLength to the columns; shared `parseApiError` plus the shortage figures; opens the new challan after saving |
+| D-164 | Low | Delivery challan detail | Not-found state; link to the order; packing slip | As D-152; no order link; packing slip only on the list; "3.0000" | As D-152 | As D-152; order link, packing and weight summary; Packing Slip button with an error message; plain quantities |
+
+**Noted, not changed:**
+- A challan can't be cancelled or edited. A wrong challan has to be undone with a sales return.
+- Challans stay "dispatched"; there is no proof-of-delivery step.
+
+**Test data:**
+- The first run delivered about 16 kg of QA-Fabric-30s-SJ-R2-Black from QA Co A's Fabric Store. That includes the over-deliveries the bug allowed.
+- The retest delivered 6 kg more.
+- Orders SO00022 onward belong to "QA … Cust" customers.
+
+### 11.35–11.36 Pages 61–62: `/sales/invoices` and `/sales/invoices/[id]`
+
+**Elements:**
+- **List:** status tabs (All, Unpaid, Partial, Paid, Cancelled), the table and New Invoice.
+- **New Invoice modal:** customer (with add-new), sales order and delivery challan dropdowns; invoice and due dates; notes.
+- **Detail:** facts (customer, invoice date, total, balance) and the PDF.
+
+**Harness:** `qa-evidence/harness/invoices.mjs`. It creates "QA INV Cust …" and "QA INV Other …" customers in QA Co A, four orders and three challans (QA-Fabric-30s-SJ-R2-Black from Fabric Store), and invoices them. The first order has a 10% discount and 5% GST, so one piece at ₹200 should bill ₹180 + ₹9 = ₹189.
+
+**Dropdowns:**
+- **Customer:** A's customers; search narrows; add-new offered (Pass).
+- **Sales order:** Fail (D-170). Every order of every customer, including cancelled and already invoiced ones.
+- **Delivery challan:** Fail (D-170). Every challan, including ones already invoiced; picking one doesn't fill in its customer or order.
+
+| ID | Area | Case | Result |
+|---|---|---|---|
+| I01 | API | Invoice a challan: qty × order price, less discount, plus GST (₹189) | Pass |
+| I02 | API | The same challan invoiced twice | **Fail** (D-165: saved again) |
+| I03 | API | A whole order invoiced twice; an order whose challans are invoiced, invoiced whole | **Fail** (D-165: both saved, billing the goods twice) |
+| I04 | API | Customer differs from the challan's or the order's | **Fail** (D-166: saved to the other customer) |
+| I05 | API | A challan from another order than the one chosen | **Fail** (D-166: saved) |
+| I06 | API | Challan only: the invoice records its order | **Fail** (D-166: order left empty) |
+| I07 | API | Neither challan nor order | **Fail** (D-167: a ₹0 invoice saved) |
+| I08 | API | Unknown challan or order | **Fail** (D-167: 500) |
+| I09 | API | A cancelled order | **Fail** (D-167: invoiced) |
+| I10 | API | Due date before the invoice date; invoice dated before the challan; 6,000-character notes | **Fail** (D-168: saved) |
+| I11 | API | Paging limits; an unknown status filter | **Fail** (D-169: page 0 and size 0 give 500; size 5000 and status "bogus" accepted) |
+| I12–I17 | Isolation | Company B can't read or print A's invoice, invoice A's challan, or see A's invoices; a user without sales access gets 403; the PDF renders | Pass |
+| I18–I22 | List | Readable dates, search, order/challan reference, tab counts, a failed-load message with Try again | **Fail** (D-171) |
+| I23 | List | Every invoice reachable | Pass only because there are 28; the list loads the first 50 and has no pager (D-171) |
+| I24–I28 | Modal | Order and challan lists follow the customer and leave out closed or invoiced ones; picking a challan fills in its order; the amount is shown before saving | **Fail** (D-170) |
+| I29 | Modal | Close button labelled; Escape closes; the server's reason shown on a failed save | **Fail** (D-172: "Failed to create invoice" for every refusal) |
+| I30 | Detail | Number, customer, total | Pass |
+| I31 | Detail | Due date, tax split, paid, links to the order and challan, Back labelled, not-found state | **Fail** (D-173) |
+| I32 | PDF | Lines of a challan invoice add up to the taxable amount | **Fail** (D-174: the line shows ₹200 before the 10% discount; taxable is ₹180) |
+
+**Defects, pages 61–62:**
+
+| ID | Severity | Page | Expected | Actual | Root cause | Recommended fix |
+|---|---|---|---|---|---|---|
+| D-165 | High | Invoice API | Goods are billed once | A challan could be invoiced any number of times. A whole order could be invoiced twice, or on top of invoices for its challans. | `create_invoice_from_delivery` never looks for earlier invoices | Refuse a challan that is already on an invoice, and an order that is already invoiced whole. Refuse a whole-order invoice when any of its challans is invoiced, and a challan invoice when its order is invoiced whole. Each message names the invoice. Lock the order row so two saves at once can't both pass. |
+| D-166 | High | Invoice API | The invoice's customer and order are the challan's | The customer, order and challan were taken as sent, so an invoice could bill another customer for a challan, or join a challan to an unrelated order. A challan-only invoice had no order. | Body values stored as sent | Customer must be the challan's (or order's); the challan must belong to the order chosen; a challan invoice always records its order. |
+| D-167 | Medium | Invoice API | Every invoice bills something real | Neither challan nor order → ₹0 invoice; unknown ids → 500 (foreign key); a cancelled order could be invoiced | Lookups that miss are skipped; no status check | Require a challan or an order; 404 for unknown ones; refuse a cancelled order (or a draft). |
+| D-168 | Medium | Invoice API | Sensible dates and lengths | Due date before the invoice date and an invoice dated before its challan were saved; notes had no limit | `InvoiceCreate` has no checks | Due date ≥ invoice date; invoice date ≥ the challan's date (or the order's); notes ≤ 5,000 characters. |
+| D-169 | Low | Invoice API | Bad list parameters refused cleanly | page 0 or size 0 → 500; size 5000 and an unknown status accepted | Plain ints and strings | page ≥ 1, size 1–200, status one of unpaid/partial/paid/cancelled. |
+| D-170 | High | New Invoice | The form leads to a correct invoice | Order and challan lists show everything, for every customer, including cancelled orders and invoiced challans. Picking a challan doesn't fill in the customer or order. Nothing shows what will be billed. | Unfiltered lists, independent fields | Pick the challan (or a whole order); it fills in the customer and order. Lists follow the customer and leave out invoiced challans, and cancelled or invoiced orders. Show the amount (taxable, GST, total) before saving. |
+| D-171 | Medium | Invoices list | Every invoice, findable | First 50 with no pager; raw dates; no search; no order or challan column; tabs without counts; a failed load looks empty | Server page of 50; no error state | Fetch every page; search (number, customer, order, challan); Order, Challan and Due columns with readable dates; overdue balances marked; tabs with counts; error with Try again. |
+| D-172 | Medium | New Invoice | Standard modal behaviour and honest errors | No Escape; close unlabelled; every refusal reads "Failed to create invoice"; stays on the list after saving | Old overlay; reads `detail` only | `ModalShell`; shared `parseApiError`; open the new invoice after saving. |
+| D-173 | Low | Invoice detail | The facts a buyer asks about | No due date, tax split or paid amount; no link to the order or challan; generic error for an unknown invoice; Back unlabelled | As D-152 | Not-found state; Back label; due date, taxable, GST, paid and balance; links to the order and challan. |
+| D-174 | Medium | Invoice PDF | Lines add up to the total | For a challan invoice the lines show the challan's undiscounted value and no HSN, so ₹200 sits above a ₹180 taxable | Lines come from the challan, which doesn't carry the order line's discount or HSN | Take the discount and HSN from the order line, and show each line's amount after discount. |
+
+**Noted, not changed:**
+- An invoice can't be edited or cancelled. The list's Cancelled tab, which nothing could fill, was replaced by Overdue. A wrong invoice needs a credit note (Finance).
+- Any challan purpose can be invoiced, including branch transfers and job-work returns. Whether those should be refused is a business decision.
+- Payments are recorded in Finance; they are tested there.
+
+**Test data:**
+- The two first-pass runs saved 28 invoices (INV00001–INV00028) for "QA INV …" customers, including the duplicates, ₹0 and wrong-customer invoices the bugs allowed. None had payments or credit notes. They were deleted from QA Co A's local data after the fix.
+- Orders SO00036 onward and challans DC00013 onward belong to those customers. The retest runs left INV00029 onward.
+
+### 11.37–11.38 Pages 63–64: `/sales/returns` and `/sales/returns/[id]`
+
+**Elements:**
+- **List:** the table with a print button per row, and New Return.
+- **New Sales Return modal:** delivery challan dropdown, return date, reason; the challan's lines with return quantity and disposition; notes.
+- **Detail:** facts (customer, date, reason), items, PDF.
+
+**Harness:** `qa-evidence/harness/returns.mjs`. It creates "QA SR Cust …" and "QA SR Other …" customers in QA Co A, one order and four challans of QA-Fabric-30s-SJ-R2-Black from Fabric Store (one marked non-returnable), and returns pieces against them. Refusals are tried on their own challan, so one bug doesn't hide the next check.
+
+**Dropdowns:**
+- **Delivery challan:** Fail (D-179). Every challan (first 200), including non-returnable and fully returned ones.
+- **Disposition:** Fail (D-179). A native `<select>`, against the app's dropdown rule.
+
+| ID | Area | Case | Result |
+|---|---|---|---|
+| R01 | API | Zero, negative, more than delivered (4 of 3) | **Fail** (D-175: all three saved; the −1 return took a piece out of stock and let the 4 through) |
+| R02 | API | A line from another challan | **Fail** (D-176: saved against the wrong challan) |
+| R03 | API | A bad disposition; a non-returnable line; two lines adding up past what was delivered | Pass |
+| R04 | API | A customer other than the challan's; a date before the challan; a 600-character reason; 6,000-character notes | **Fail** (D-176, D-177). The run refused them only because the line was already used up by R01; the service has no check for any of them. |
+| R05 | API | No lines | **Fail** (D-177: 400 instead of 422) |
+| R06 | API | Unknown challan | **Fail** (D-177: 500) |
+| R07 | API | A return sent without the variant, as the form sends it | **Fail** (D-176: stock came back to the plain product, not the delivered SKU; the line has no SKU) |
+| R08 | API | Only what is left can be returned; the challan shows what was returned | Pass |
+| R09 | API | Paging limits; the challan number on each return | **Fail** (D-177) |
+| R10–R14 | Isolation | Company B can't read or print A's return, or return against A's challan; B's list excludes A's; a user without sales access gets 403 | Pass |
+| R15–R18 | List | Readable dates, search, the challan number, a failed-load message with Try again | **Fail** (D-178) |
+| R19 | List | Every return reachable | Pass only because there are 9; the list loads the first 50 with no pager (D-178) |
+| R20 | Modal | Close button labelled; non-returnable challans left out | **Fail** (D-179) |
+| R21 | Modal | Lines show the SKU | Pass |
+| R22 | Modal | Delivered / returned / left; plain quantities; a searchable disposition dropdown; more than is left blocked | **Fail** (D-179: "3.0000", native select, nothing blocked) |
+| R23 | Modal | A field error from the server | **Fail** (D-179: the form crashes — the error list is rendered as text) |
+
+**Defects, pages 63–64:**
+
+| ID | Severity | Page | Expected | Actual | Root cause | Recommended fix |
+|---|---|---|---|---|---|---|
+| D-175 | High | Return API | Only real quantities come back | Zero, negative and over-quantity returns saved. A −1 "usable stock" return took a piece out of stock, and the negative count then let 4 of 3 through. | No `quantity > 0` check; the "already returned" sum counts the negative line | `quantity > 0` (and within the column size) in the schema; the per-line remaining check then holds. |
+| D-176 | High | Return API and form | A return takes back exactly what its challan sent, to the same SKU | A line from another challan was accepted. Product, variant and unit are taken as sent: the form never sends the variant, so stock comes back as the plain product (no size/colour), and nothing stops a different product being booked in. The customer and date aren't checked against the challan. | Lines built from client values; no link check | A challan return's lines must be that challan's; product, variant and unit come from the challan line; the customer must be the challan's; the date can't be before the challan. A return with no challan still needs a product, quantity and (to restock) warehouse. |
+| D-177 | Medium | Return API | Bad requests refused cleanly | No lines → 400; unknown challan → 500; reason and notes unlimited; paging 500s; no challan number on the list | Plain checks; `ValueError`/FK errors unhandled | `items` min 1 (422); 404 for an unknown challan; reason ≤ 500, notes ≤ 5,000; page ≥ 1, size 1–200; return `delivery_number`. |
+| D-178 | Medium | Sales returns list | Every return, findable | First 50 with no pager; raw dates; no search; no challan or quantity; a failed load looks empty; the print button has only a tooltip and fails silently; status is always "completed" | As D-162 | Fetch every page; search (return, customer, challan, reason); Challan, Qty and Disposition columns; dates; error with Try again; labelled PDF button that reports a failure. |
+| D-179 | High | New Sales Return | A form that leads to a correct return | A field error from the server crashes the form. Disposition is a native select. Every challan is offered (first 200), including non-returnable and fully returned ones. "3.0000" quantities; nothing stops more than is left; Close unlabelled, no Escape; stays on the list after saving. | Old overlay; error read as `detail` and rendered raw | `ModalShell`; shared `parseApiError`; `SearchableSelect` for disposition; offer only challans with something left to return; Delivered / Returned / Left columns with plain numbers; block more than is left with a reason; send the variant; open the new return after saving. |
+| D-180 | Low | Sales return detail | Not-found state; link to the challan; readable numbers | As D-152; no challan link; "1.0000" and raw costs | As D-152 | Not-found state, Back label, challan link, plain quantities and ₹ costs. |
+
+**Noted, not changed:**
+- A return doesn't reduce the invoice or raise a credit note; that is done in Finance.
+- A return doesn't change the sales order's delivered quantity.
+- A return can't be edited or cancelled.
+
+**Test data (local QA Co A only):**
+- SR00001–SR00006: the zero, −1 and 4-of-3 returns from the two first-pass runs. Each run's three net to +3 against a 3-piece challan, so the SKU's stock total is right.
+- SR00007: a return filed on one challan using another challan's line.
+- SR00008: 1 kg booked back to the plain "QA Fabric 30s SJ R2" product instead of the Black SKU, as the old form would.
+- They were left in place because each is tied to stock-ledger rows; editing the ledger by hand would risk the FIFO layers. They can be ignored or reversed through the app later.
+
+### 11.39 Page 65: `/finance`
+
+**Harness:** `qa-evidence/harness/finance-hub.mjs`.
+
+| ID | Area | Case | Result |
+|---|---|---|---|
+| F01 | Page | The hub links every page in the Finance menu | Pass |
+| F02 | Page | Each link opens its page | Pass |
+| F03 | Page | No console errors | Pass |
+| F04 | Access | A user without finance access is sent away | Pass (redirected to `/dashboard`) |
+
+No defects. The GST card says "GST Register" and the page is titled "GST Summary"; that is checked with page 74.
+
+### 11.40–11.41 Pages 66–67: `/finance/payments` and `/finance/payments/[id]`
+
+**Elements:**
+- **List:** the receipts table. There is no button to record a receipt.
+- **Detail:** facts (customer, date, mode, amount) and the PDF.
+
+**Harness:** `qa-evidence/harness/payments.mjs`. It creates "QA PAY Cust …" and "QA PAY Other …" customers in QA Co A, and a ₹210 invoice (1 × ₹200 + 5% GST) per order, then records receipts against them.
+
+| ID | Area | Case | Result |
+|---|---|---|---|
+| P01 | API | Zero or negative amount | **Fail** (D-182: saved) |
+| P02 | API | Allocations above the receipt (₹150 of ₹100); above the invoice's balance (₹250 of ₹210); a negative allocation; the same invoice twice | **Fail** (D-182: all saved. INV00044, a ₹210 invoice, ended at ₹690 paid, balance −₹580, "paid") |
+| P03 | API | Another customer's invoice | **Fail** (D-182: saved; the other customer's invoice was marked paid by this customer's money) |
+| P04 | API | An invoice that is already paid; a receipt dated before the invoice | **Fail** (D-182: saved) |
+| P05 | API | A bad payment mode | Pass |
+| P06 | API | Reference over 100 characters; a huge amount; unknown invoice or customer | **Fail** (D-183: 500) |
+| P07 | API | 6,000-character notes; paging limits | **Fail** (D-183) |
+| P08 | API | Part payment, then one receipt settling two invoices; an advance with nothing allocated | Pass |
+| P09 | API | Receipt lines name their invoices | **Fail** (D-184: invoice id only) |
+| P10–P15 | Isolation | Company B can't read or print A's receipt or pay A's invoice; B's list excludes A's; a user without finance access gets 403; the PDF renders | Pass |
+| P16–P21 | List | Readable dates; "NEFT" not "neft"; search; the invoices settled; any advance; a failed-load message | **Fail** (D-186) |
+| P22 | List | A way to record a receipt | **Fail** (D-185: none) |
+| P23 | List | Every receipt reachable | Pass only because there are 14; the list loads the first 50 (D-186) |
+| P24 | Detail | Links to the invoices settled; Back labelled; not-found state | **Fail** (D-187) |
+
+**Defects, pages 66–67:**
+
+| ID | Severity | Page | Expected | Actual | Root cause | Recommended fix |
+|---|---|---|---|---|---|---|
+| D-182 | High | Receipt API | Money is applied only to what this customer owes | Anything was applied: zero and negative receipts; more than received; more than an invoice's balance (₹690 on ₹210, balance −₹580); negative amounts; another customer's invoice; a paid invoice; the same invoice twice; a date before the invoice | `create_payment` adds every allocation to the invoice with no checks | Amount > 0; each allocation > 0; no invoice twice; allocations ≤ the amount; each invoice must be this customer's, not cancelled, and dated on or before the receipt; no more than its balance. Lock the invoices while applying. Messages name the invoice: "Invoice INV… has only ₹110.00 left to pay, but ₹250.00 was applied." |
+| D-183 | Medium | Receipt API | Bad values refused cleanly | Reference over 100 characters, a huge amount, an unknown invoice or customer → 500; notes unlimited; paging 500s | No schema limits; foreign keys hit the database | Limits to the columns (amount 15,2; reference and bank account ≤ 100; notes ≤ 5,000); 404 for an unknown customer or invoice; paging limits. |
+| D-184 | Low | Receipt API | A receipt says what it paid | Lines carry the invoice id only; nothing shows the part not applied | Output built from ids | Each line carries the invoice number; the receipt carries the amount applied and the advance (not applied). |
+| D-185 | High | Customer Payments | Receipts can be recorded | No button or form: the page says "Record and track receipts" but only lists them. In the app, no invoice can ever be part paid or paid. | The form was never built | New Receipt: customer, date, amount, mode, reference, bank account, notes. The customer's open invoices (oldest first, with balance) take the amount oldest first, editable per invoice; the rest is shown as an advance. Over-balance and over-amount are blocked with a reason. Opens the new receipt. Works for a finance user without sales access. |
+| D-186 | Medium | Customer Payments list | Every receipt, findable and readable | First 50; raw dates; "neft"; no search; no invoices or advance; a failed load looks empty | As D-162 | Fetch every page; search (receipt, customer, reference, invoice); Invoices and Advance columns; dates; mode labels; error with Try again. |
+| D-187 | Low | Receipt detail | The invoices it paid | No invoice links; generic error for an unknown receipt; Back unlabelled | As D-152 | Not-found state; Back label; the invoices settled (linked) with amounts; the advance; reference and bank account. |
+
+**Noted, not changed:**
+- A receipt can't be edited or cancelled.
+- An advance stays on the receipt; there is no step to apply it to a later invoice.
+
+**Test data (local QA Co A only):** the first run's bad receipts left INV00044 at ₹690 paid (balance −₹580) and INV00046 ("QA PAY Other") paid by "QA PAY Cust" money. They are left as evidence; later runs make new invoices.
+
+### 11.42–11.43 Pages 68–69: `/finance/vendor-payments` and `/finance/vendor-payments/[id]`
+
+**Elements:**
+- **List:** the payments table, with a raw status badge. There is no button to record a payment.
+- **Detail:** facts (vendor, date, mode, amount) and the PDF.
+
+**Harness:** `qa-evidence/harness/vendor-payments.mjs` (built from `payments.mjs`). It creates "QA VP Ven …" and "QA VP Other …" vendors in QA Co A, and direct GRNs of 5 kg QA-FAB-001 at ₹42 (₹210 each) into WH-FAB, then records payments against them.
+
+| ID | Area | Case | Result |
+|---|---|---|---|
+| VP01 | API | Zero or negative amount | **Fail** (D-188: saved) |
+| VP02 | API | Allocations above the payment; above the GRN's balance; a negative allocation; the same GRN twice | **Fail** (D-188: all saved. GRN00002, a ₹210 GRN, ended at ₹910 paid) |
+| VP03 | API | Another vendor's GRN | **Fail** (D-188: saved; GRN00004 of "QA VP Other" ended at ₹220 paid) |
+| VP04 | API | A GRN that is already paid; a payment dated before the GRN | **Fail** (D-188: saved) |
+| VP05 | API | A bad payment mode | Pass |
+| VP06 | API | Reference over 100 characters; a huge amount; unknown GRN or vendor | **Fail** (D-189: 500) |
+| VP07 | API | 6,000-character notes; paging limits | **Fail** (D-189) |
+| VP08 | API | Part payment, then one payment settling two GRNs; an advance with nothing allocated | Pass |
+| VP09 | API | Payment lines name their GRNs | **Fail** (D-190: GRN id only) |
+| VP10–VP15 | Isolation | Company B can't read or print A's payment or pay A's GRN; B's list excludes A's; a user without finance access gets 403; the PDF renders | Pass |
+| VP16–VP21 | List | Readable dates; "NEFT" not "neft"; search; the GRNs settled; any advance; a failed-load message | **Fail** (D-192) |
+| VP22 | List | A way to record a payment | **Fail** (D-191: none) |
+| VP23 | List | Every payment reachable | Pass only because there are few; the list loads the first 50 (D-192) |
+| VP24 | Detail | Links to the GRNs settled; Back labelled; not-found state | **Fail** (D-193) |
+| VP25 | Data | What's owed on a GRN, in reports and the AI assistant | **Fail** (D-194: 12 of 35 local GRNs store a ₹0 balance while money is owed) |
+
+**Defects, pages 68–69:**
+
+| ID | Severity | Page | Expected | Actual | Root cause | Recommended fix |
+|---|---|---|---|---|---|---|
+| D-188 | High | Vendor payment API | Money is applied only to what is owed to this vendor | Anything was applied: zero and negative payments; more than paid; more than a GRN's balance (₹910 on ₹210); negative amounts; another vendor's GRN; a paid GRN; the same GRN twice; a date before the GRN | `create_vendor_payment` adds every allocation to the GRN with no checks (as D-182) | As D-182: amount > 0; each allocation > 0; no GRN twice; allocations ≤ the amount; each GRN must be this vendor's, not cancelled or draft, and dated on or before the payment; no more than its balance. Lock the GRNs while applying. |
+| D-189 | Medium | Vendor payment API | Bad values refused cleanly | Reference over 100 characters, a huge amount, an unknown GRN or vendor → 500; notes unlimited; paging 500s | No schema limits; foreign keys hit the database | Column limits; 404 for an unknown vendor or GRN; paging limits. |
+| D-190 | Low | Vendor payment API | A payment says what it paid | Lines carry the GRN id only; nothing shows the part not applied | Output built from ids | Each line carries the GRN number; the payment carries the amount applied and the advance. |
+| D-191 | High | Vendor Payments | Payments can be recorded | No button or form. In the app, no GRN can ever be part paid or paid. | The form was never built | New Payment, the same form as New Receipt (D-185), with the vendor's unpaid GRNs (number, date, vendor bill number, total, balance). |
+| D-192 | Medium | Vendor Payments list | Every payment, findable and readable | First 50; raw dates; "neft"; no search; no GRNs or advance; a failed load looks empty | As D-186 | As D-186, with a GRNs column. |
+| D-193 | Low | Payment voucher detail | The GRNs it paid | No GRN links; generic error for an unknown payment; Back unlabelled; mode in capitals ("CHEQUE") | As D-187 | As D-187, linking each GRN. |
+| D-194 | High | GRN balance (Purchase summary, GRN register, Payable ageing, AI assistant) | What's owed on a GRN is its total less what's paid | A new GRN stores a ₹0 balance, so it shows nothing owed until a payment touches it; editing a GRN changes its total but not its balance; a GRN can be edited below what's already paid; the vendor summary counts cancelled GRNs | GRN create never set `balance_amount`; GRN edit never updated it; readers trust the stored column | Work out the balance as total − paid everywhere it's read (GRN output, reports, AI tool, open bills), excluding cancelled GRNs. Set it on create and edit too. Refuse an edit that takes a GRN below what's paid. |
+
+**Noted, not changed:**
+- A vendor payment can't be edited or cancelled.
+- An advance stays on the payment; there is no step to apply it to a later GRN.
+- Old GRNs keep a stale stored `balance_amount`. Nothing reads it now, so no data change is needed.
+
+**Test data (local QA Co A only):** the first run's bad payments left GRN00002 at ₹910 paid and GRN00004 ("QA VP Other") at ₹220 paid by "QA VP Ven" money. They are left as evidence; later runs make new GRNs.
+
+### 11.44–11.45 Pages 70–71: `/finance/credit-notes` and `/finance/credit-notes/[id]`
+
+**Elements:**
+- **List:** the credit notes table (number, customer, raw date, taxable, total, status). There is no button to issue one.
+- **Detail:** facts (customer, date, reason, total) and the PDF.
+
+**Harness:** `qa-evidence/harness/credit-notes.mjs`. It creates "QA CN Cust …" and "QA CN Other …" customers in QA Co A with ₹210 invoices (1 × ₹200 + 5% GST as CGST + SGST), then issues credit notes against them. The base credit note is ₹40 taxable + ₹1 CGST + ₹1 SGST = ₹42.
+
+| ID | Area | Case | Result |
+|---|---|---|---|
+| CN01 | API | Zero or negative total | **Fail** (D-195: saved) |
+| CN02 | API | A total that isn't taxable + GST (₹500 on ₹42 of parts); negative tax; CGST ≠ SGST; IGST on a CGST/SGST invoice | **Fail** (D-195: saved) |
+| CN03 | API | More than the invoice's balance (₹420 on ₹210); another customer's invoice; dated before the invoice | **Fail** (D-195: saved) |
+| CN04 | API | Reason over 500 characters; 6,000-character notes | **Fail** (D-196: saved) |
+| CN05 | API | A huge amount; unknown invoice or customer; paging limits | **Fail** (D-196: 500) |
+| CN06 | API | A credit note against an invoice reduces what it owes; open invoices show the reduced balance | **Fail** (D-197: the invoice still owed ₹210) |
+| CN07 | API | A receipt can't then take more than what's left | **Fail** (D-197: a ₹200 receipt was taken on an invoice with ₹168 really owed) |
+| CN08 | API | A settled invoice can't be credited further | **Fail** (D-195: saved) |
+| CN09 | API | A credit note names its invoice | **Fail** (D-198: invoice id only) |
+| CN10 | API | A credit note with no invoice (credit on account); the customer ledger shows both | Pass |
+| CN11–CN16 | Isolation | Company B can't read or print A's credit note or credit A's invoice; B's list excludes A's; a user without finance access gets 403; the PDF renders | Pass |
+| CN17–CN22 | List | Readable dates; search; invoice and reason shown; a failed-load message | **Fail** (D-200) |
+| CN23 | List | A way to issue a credit note | **Fail** (D-199: none) |
+| CN24 | List | Every credit note reachable | Pass only because there are 14; the list loads the first 50 (D-200) |
+| CN25 | Detail | Links to its invoice; reason and GST split; Back labelled; not-found state; the invoice shows its credit | **Fail** (D-201) |
+
+**Defects, pages 70–71:**
+
+| ID | Severity | Page | Expected | Actual | Root cause | Recommended fix |
+|---|---|---|---|---|---|---|
+| D-195 | High | Credit note API | A credit note adds up, matches its invoice and takes off no more than is owed | Anything was saved: zero and negative notes; a total that isn't taxable + GST; negative tax; CGST ≠ SGST; IGST against a CGST/SGST invoice; ₹420 against a ₹210 invoice; another customer's invoice; a date before the invoice; a credit on a settled invoice. The first run saved CN00001–CN00011 this way. | `create_credit_note` saves the body as sent, with no checks | Total > 0; every amount ≥ 0; total = taxable + GST; IGST or equal CGST + SGST, not both. Against an invoice: this customer's, not cancelled, dated on or before the note, the same kind of GST as the invoice, and no more than it still owes. Lock the invoice while saving. |
+| D-196 | Medium | Credit note API | Bad values refused cleanly | Reason and notes unlimited; a huge amount, an unknown invoice or customer → 500; paging 500s | No schema limits; foreign keys hit the database | Column limits (amounts 15,2; reason ≤ 500; notes ≤ 5,000); 404 for an unknown customer or invoice; paging limits. |
+| D-197 | High | Credit note → invoice | A credit note against an invoice reduces what the customer owes on it | The invoice still owed ₹210 after a ₹42 credit note. Open invoices, the invoices list, receivables reports and overdue reminders all overstate it, and a receipt could collect the full amount. Only the customer ledger counted the credit. | Nothing links the credit note to the invoice's balance. Receipts work the balance out as total − paid, which can't see a credit. | The credit note takes its total off the invoice's stored balance (status "partial", or "paid" when nothing is left). Receipts and open invoices use the stored balance. The invoice shows its credit notes. |
+| D-198 | Low | Credit note API | A credit note says which invoice it's against | Invoice id only | Output built from ids | Each credit note carries `invoice_number`. |
+| D-199 | High | Credit Notes | Credit notes can be issued | No button or form | The form was never built | New Credit Note: customer; invoice (optional, only this customer's invoices with something left to pay, with balance); date; reason; taxable amount; GST rate and type (taken from the invoice when there is one); a preview of CGST/SGST or IGST and the total. Over-balance and missing fields are blocked with a reason. Opens the new note. |
+| D-200 | Medium | Credit Notes list | Every note, findable and readable | First 50; raw dates; no search; no invoice or reason; a failed load looks empty | As D-162 | Fetch every page; search (note, customer, invoice, reason); Invoice ("On account" when none), Reason, Taxable, GST and Total columns; readable dates; error with Try again. |
+| D-201 | Low | Credit note detail | The invoice it credits and how the total is made up | No invoice link; no GST split; generic error for an unknown note; Back unlabelled. The invoice page doesn't show its credits. | As D-187 | Not-found state; Back label; invoice link; taxable, CGST/SGST or IGST, total; reason; notes. The invoice page and PDF show "Credit notes" when there are any. |
+
+**Noted, not changed:**
+- A credit note can't be edited or cancelled.
+- Credit on account isn't applied to a later invoice; it shows in the customer ledger.
+- A sales return doesn't raise a credit note by itself (as noted for page 63).
+- A credit note against an invoice that's already paid is refused. Issue it on account to record a refund due.
+
+**Test data (local QA Co A only):** the first run saved CN00001–CN00011 with bad values (zero, negative, totals that don't add up, against another customer's invoice, before the invoice date). They are left as evidence.
+
+### 11.46–11.47 Pages 72–73: `/finance/debit-notes` and `/finance/debit-notes/[id]`
+
+**Elements:**
+- **List:** the debit notes table (number, vendor, raw date, total, status). There is no button to raise one.
+- **Detail:** facts (vendor, date, reason, total) and the PDF.
+
+**Harness:** `qa-evidence/harness/debit-notes.mjs`. It creates "QA DN Ven …" and "QA DN Other …" vendors in QA Co A with ₹210 GRNs (5 × ₹42), then raises debit notes against them. The base debit note is ₹42.
+
+| ID | Area | Case | Result |
+|---|---|---|---|
+| DN01 | API | Zero or negative total | **Fail** (D-202: saved) |
+| DN02 | API | More than the GRN's balance (₹420 on ₹210); another vendor's GRN; dated before the GRN | **Fail** (D-202: saved) |
+| DN03 | API | Reason over 500 characters; 6,000-character notes | **Fail** (D-203: saved) |
+| DN04 | API | A huge amount; unknown GRN or vendor; paging limits | **Fail** (D-203: 500; `page_size=5000` accepted) |
+| DN05 | API | A debit note against a GRN reduces what is owed on it; open bills and payable ageing show the reduced balance | **Fail** (D-204: the GRN still owed ₹210 everywhere) |
+| DN06 | API | A vendor payment can't then take more than what's left; paying the rest settles the GRN | **Fail** (D-204: a ₹200 payment was taken on a GRN with ₹168 really owed; the GRN then showed "partial", ₹10 owed) |
+| DN07 | API | A settled GRN can't be debited further | **Fail** (D-202: saved) |
+| DN08 | API | A debit note names its GRN | **Fail** (D-205: GRN id only) |
+| DN09 | API | A debit note with no GRN (on account); the vendor ledger shows both | Pass |
+| DN10–DN15 | Isolation | Company B can't read or print A's debit note or debit A's GRN; B's list excludes A's; a user without finance access gets 403; the PDF renders | Pass |
+| DN16–DN20 | List | Readable dates; search; GRN and reason shown; a failed-load message | **Fail** (D-207) |
+| DN21 | List | A way to raise a debit note | **Fail** (D-206: none) |
+| DN22 | List | Every debit note reachable | Pass only because there are fewer than 50 (D-207) |
+| DN23 | Detail | Links to its GRN; reason; Back labelled; not-found state | **Fail** (D-208) |
+
+**Defects, pages 72–73:**
+
+| ID | Severity | Page | Expected | Actual | Root cause | Recommended fix |
+|---|---|---|---|---|---|---|
+| D-202 | High | Debit note API | A debit note takes off no more than the GRN owes, from the right vendor's GRN | Anything was saved: zero and negative notes; ₹420 against a ₹210 GRN; another vendor's GRN; a date before the GRN; a debit on a settled GRN. The first run saved DN00001–DN00007 this way. | `create_debit_note` saves the body as sent, with no checks | Total > 0. Against a GRN: this vendor's, one that can be paid, dated on or before the note, and no more than it still owes. Lock the GRN while saving. |
+| D-203 | Medium | Debit note API | Bad values refused cleanly | Reason and notes unlimited; a huge amount, an unknown GRN or vendor → 500; paging 500s or accepts 5,000 | No schema limits; foreign keys hit the database | Column limits (total 15,2; reason ≤ 500; notes ≤ 5,000); 404 for an unknown vendor or GRN; paging limits. |
+| D-204 | High | Debit note → GRN | A debit note against a GRN reduces what is owed to the vendor on it | The GRN still owed ₹210 after a ₹42 debit note: on the GRN, in open bills, payable ageing, the purchase summary and the AI assistant's vendor-outstanding answer. A vendor payment could pay the full amount. Only the vendor ledger counted the debit. | Nothing links the debit note to the GRN. What's owed is worked out as total − paid everywhere (stored GRN balances are stale on older rows, 12 of 35 locally, so they can't be used instead). | Work out what's owed as total − paid − debit notes in one place and use it everywhere: GRN list and detail, open bills, vendor payments (which also set the GRN's status), payable ageing, purchase summary, GRN register and the AI tool. A GRN edit can't take its value below paid + debited. |
+| D-205 | Low | Debit note API | A debit note says which GRN it's against | GRN id only | Output built from ids | Each debit note carries `entry_number`. |
+| D-206 | High | Debit Notes | Debit notes can be raised | No button or form | The form was never built | New Debit Note: vendor; GRN (optional, only this vendor's GRNs with something left to pay, with balance); date; reason; amount. Over-balance and missing fields are blocked with a reason. Opens the new note. |
+| D-207 | Medium | Debit Notes list | Every note, findable and readable | First 50; raw dates; no search; no GRN or reason; a failed load looks empty | As D-162 | Fetch every page; search (note, vendor, GRN, reason); GRN ("On account" when none), Reason and Amount columns; readable dates; error with Try again. |
+| D-208 | Low | Debit note detail | The GRN it's against | No GRN link; generic, slow error for an unknown note (retried); Back unlabelled | As D-187 | Not-found state; Back label; GRN link; reason; notes. |
+
+**Noted, not changed:**
+- A debit note can't be edited or cancelled.
+- A debit note on account isn't applied to a later GRN; it shows in the vendor ledger.
+- There is no GST split on a debit note (the model has only a total).
+- A purchase return doesn't raise a debit note by itself.
+
+**Test data (local QA Co A only):** the first run saved DN00001–DN00007 with bad values (zero, negative, over the balance, against another vendor's GRN, before the GRN date). They are left as evidence.
+
+### 11.48 Page 74: `/finance/gst`
+
+**Elements:** three cards (Output tax, Input ITC, Net GST payable); two tabs ("GSTR-1 (Output Tax)", "GSTR-2A (Input Tax)"); one table per tab (invoices; GRNs).
+
+**Harness:** `qa-evidence/harness/gst.mjs`. It creates "QA GST Cust …" (GSTIN 33AAAAA0000A1Z5) with a ₹210 invoice (₹200 + 5% as CGST + SGST) and a ₹42 credit note against it (₹40 + ₹1 + ₹1), and "QA GST Ven …" (GSTIN 33BBBBB0000B1Z5) with a PO at 5% GST and a GRN against it of 5 × ₹100.
+
+| ID | Area | Case | Result |
+|---|---|---|---|
+| GS01 | API | Output register: the invoice with its tax and the customer's GSTIN | Pass |
+| GS02 | API | Input register: the GRN with its tax (₹25), the vendor's GSTIN and bill number | **Fail** (D-209: GST ₹0.00; GRN total ₹500) |
+| GS03 | API | Credit notes reduce output tax | **Fail** (D-211: not in the GST registers at all) |
+| GS04 | API | From after To refused; a bad date refused | **Fail** for From after To (D-212: 200 with an empty list); a bad date is 422 |
+| GS05 | API | Rows in date order | Pass only because every row is dated today; the query has no order (D-213) |
+| GS06–GS08 | Isolation | B's registers exclude A's invoice and GRN; a user without finance access gets 403 | Pass |
+| GS09 | Page | Output tax card is the tax | **Fail** (D-210: ₹11,781.00 shown, the invoices' totals; their tax is ₹561.00) |
+| GS10 | Page | Input ITC card is the GST on purchases | **Fail** (D-210: ₹7,270.00 shown, the GRNs' totals; their GST is ₹0.00 because of D-209) |
+| GS11 | Page | A period to look at | **Fail** (D-212: all time only, though the page says "monthly breakdown") |
+| GS12–GS14 | Page | Readable dates; search; totals row | **Fail** (D-213) |
+| GS15 | Page | Every row reachable | Pass (the table pages through all 52) |
+| GS16 | Page | Credit notes shown | **Fail** (D-211) |
+| GS17 | Page | A way to download the register | **Fail** (D-213: none) |
+| GS18 | Page | Input tab lists the GRN | Pass |
+| GS19 | Page | Input tab named for what it is | **Fail** (D-213: "GSTR-2A" is the return built from vendors' filings; this is the purchase register) |
+| GS20 | Page | A failed load says so, with Try again | **Fail** (D-213: ₹0.00 cards and empty tables) |
+| GS21 | Page | A user without finance access | Pass (sent to the dashboard, as on other finance pages) |
+
+**Defects, page 74:**
+
+| ID | Severity | Page | Expected | Actual | Root cause | Recommended fix |
+|---|---|---|---|---|---|---|
+| D-209 | High | GRN → GST and payables | A GRN carries the vendor's GST: the input tax credit, and what's owed to the vendor (their bill is rate + GST) | Every GRN made in the app has ₹0 GST, even against a 5% PO (GRN00023: ₹500, GST ₹0). Locally only the imported GRN/26/0010–0020 carry GST. The GST page's input credit is therefore ₹0, and vendor balances, payments and payable ageing leave out the GST on the bill. | `create_purchase_entry` sets the GRN total to accepted × rate and never works out tax; GRN lines have no GST rate. | GRN lines carry a GST rate: from the PO line, or entered on the line; none when the vendor has no GSTIN (they can't charge GST). IGST or CGST + SGST follows the PO, else the vendor's and company's GSTIN states. The GRN total is taxable + GST; editing a GRN works it out again. The GRN form shows the GST per line and the totals. Existing GRNs are not changed. |
+| D-210 | High | GST cards | Output tax, input credit and net payable are tax amounts | The cards add up invoice and GRN totals (taxable + tax), so "Net GST payable" is the difference in sales and purchase values, not tax | The page sums `total_amount` | Cards show CGST + SGST + IGST: output tax less credit-note tax; input credit; net payable (or credit carried forward). |
+| D-211 | Medium | GST registers | Credit notes against sales reduce output tax and appear in the register | Not shown or counted | The output query reads invoices only | List credit notes with their GST (as a reduction) for the period and take their tax off output tax. |
+| D-212 | Medium | GST period | Tax for a return period (a month) | All time only; From after To gives an empty list | No period control; no date check | A month picker (default this month) with a custom range; the API refuses From after To. |
+| D-213 | Medium | GST tables | Registers that can be read, checked and filed | Raw dates; no search; no totals; no order; no download; "GSTR-2A" label; a failed load looks like ₹0.00 | Page built as a plain dump | Date order; readable dates; search (number, party, GSTIN); a totals row; CSV download of the register; "Purchase register (input tax)"; error with Try again. |
+
+**Noted, not changed:**
+- Retail sales (POS) aren't in the output register; Retail is deferred.
+- Debit notes have no GST split (page 72), so they don't reduce input credit.
+- A GRN's value ignores a PO line's discount; that's a separate GRN issue, left as is.
+
+### 11.49 Page 119: `/reports` (Reports hub)
+
+**Elements:** a search box; report cards grouped by category (27 cards: CRM, Sales, Purchasing, Inventory, Production, Finance).
+
+**Harness:** `qa-evidence/harness/reports-hub.mjs` (read-only).
+
+| ID | Area | Case | Result |
+|---|---|---|---|
+| RH01 | Page | The "N reports" count matches the cards; every card has a title and description | Pass |
+| RH02 | Page | Search narrows ("ageing" → 4); no match says so | Pass |
+| RH03 | Page | Searching a category name ("finance") finds that category's reports | **Fail** (D-214: only titles and descriptions are searched) |
+| RH04 | Page | The search box has an accessible label | **Fail** (D-214) |
+| RH05 | Links | Every card opens its report without a not-found page or error | Pass (27 of 27) |
+| RH06 | Access | A user without report access isn't shown report cards | Pass (sent to the dashboard) |
+
+| ID | Severity | Page | Expected | Actual | Root cause | Recommended fix |
+|---|---|---|---|---|---|---|
+| D-214 | Low | Reports hub search | Search finds reports by category too, and is labelled | "finance" finds only reports with the word in their title or description; the input has no label | The filter reads title and description only; no `aria-label` | Search title, description and category; label the input "Search reports". |
+
+**Noted, not changed:** every report needs only `reports.view`, so someone with report access sees finance and purchase figures without `finance.view` or `purchase.view`. That is how the roles are set up today.
+
+### 11.50 Page 120: `/reports/purchases` (Purchase Report)
+
+**Elements:** a date range (presets and From / To); two cards (Total purchased, Total payable) and a "spend by vendor" chart; the vendor table (vendor, type, GRNs, taxable, CGST, SGST, IGST, total, paid, payable).
+
+**Harness:** `qa-evidence/harness/purchases-report.mjs`. It creates "QA PR Ven …" (with a GSTIN) with a 5% PO and a GRN of 5 × ₹100 (₹525 with GST), a ₹100 payment and a ₹42 debit note.
+
+| ID | Area | Case | Result |
+|---|---|---|---|
+| PR01 | API | The vendor's GRN count, taxable, GST, total, paid and payable (₹525 − ₹100 − ₹42 = ₹383) | Pass |
+| PR02 | API | Debit notes shown, so the columns add up (Total − Paid − Debit notes = Payable) | **Fail** (D-216: no debit-note figure; on screen ₹525 − ₹100 ≠ ₹383) |
+| PR03 | API | From after To refused; a bad date refused | **Fail** for From after To (D-217: 200, empty); a bad date is 422 |
+| PR04–PR05 | Isolation | B's report excludes A's vendor; no report access → 403 | Pass |
+| PR06 | Page | The default period starts on the 1st of this month | **Fail** (D-215: 30 Nov 2026 – 16 Dec 2026) |
+| PR07 | Page | The vendor appears; vendor type readable | Pass |
+| PR08–PR10 | Page | Search; a totals row; CSV / PDF download | **Fail** (D-218: none, though the hub says every report can be searched and exported) |
+| PR11 | Page | A failed load says so, with Try again | **Fail** (D-218: looks like an empty report) |
+
+| ID | Severity | Page | Expected | Actual | Root cause | Recommended fix |
+|---|---|---|---|---|---|---|
+| D-215 | Medium | Purchase and Sales reports, GST report; "today" on several forms | Dates in the user's own calendar | The Purchase and Sales reports open on 30 Nov – 16 Dec instead of 1–16 Dec, so the last day of the previous month is counted in "this month". Before 5:30 am in India, "today" on the dashboard, the GST report, lot forms, the GRN form and the PO form is yesterday. | `new Date(...).toISOString().slice(0, 10)` gives the UTC date, which in India is 5½ hours behind | Use the local calendar date (`todayString()` / a local first-of-month) everywhere outside the deferred CRM and Retail pages. |
+| D-216 | Low | Purchase Report | Paid, debit notes and payable add up | No debit-note figure; Total − Paid doesn't equal Payable when a vendor has debit notes | Payable was changed (page 72) to subtract debit notes, but the report doesn't show them | Add a Debit notes column. |
+| D-217 | Low | Report API | From after To refused | 200 with no rows | No check | 422 "The From date is after the To date." on every dated report. |
+| D-218 | Medium | Purchase Report | Searchable, totalled, exportable, with a clear error | None of these; a failed load looks like no purchases | The page was built on its own instead of the shared report page | Build it on the shared `ReportPage` (CSV, PDF, totals) with the chart kept above the table, and give `ReportPage` a search box and an error state with Try again. |
+| D-219 | Medium | Purchase Report | Draft and cancelled GRNs left out, as on the GST page | Their value, GRN count and payments are still added to Total, GRNs and Paid; only Payable leaves cancelled ones out, so the columns don't add up once a GRN is cancelled | The query filters by status only inside the Payable sum | Filter draft and cancelled GRNs out of the whole query. (Found while fixing D-216; no cancelled GRNs exist locally, so the harness can't show it; the backend test does.) |
+
+### 11.51 Pages 121–123: PO register, GRN register, vendor payable ageing
+
+**Elements:** each page has a Vendor filter (SearchableSelect with "All — Vendor"), the shared report search, totals, CSV and PDF. The two registers also have a Status filter and a date range. Ageing has no dates: it is as of today.
+
+**Harness:** `qa-evidence/harness/purchasing-reports.mjs`. It creates "QA PRG Ven …" (with a GSTIN) with a 5% PO of 10 × ₹100, a GRN of 4 (₹420 with GST), a ₹100 payment and a ₹20 debit note.
+
+| ID | Area | Case | Result |
+|---|---|---|---|
+| PG01 | 121 API | The PO: ordered 10, received 4, 40%, ₹1,050; the status and vendor filters find it | Pass |
+| PG02 | 121/122 API | An unknown status is refused | **Fail** (D-221: 200, empty list) |
+| PG03 | 121 API | B passing A's vendor id | Pass (404 from the tenant guard; the first harness expected an empty list) |
+| PG04 | 122 API | The GRN: 4 received and accepted, ₹420, balance ₹420 − ₹100 − ₹20 = ₹300 | Pass |
+| PG05 | 123 API | The GRN owes ₹300, 0 days, in the 0–30 bucket; B's ageing excludes it | Pass |
+| PG06 | All | No report access → 403 | Pass |
+| PG07 | All pages | Vendor dropdown: options include the vendor, search narrows to one, picking filters the table, Clear brings every vendor back | Pass (3 pages) |
+| PG08 | 121 page | Status options are the real PO statuses | **Fail** (D-220: "Partially Received", "Completed"; no "Part received", "Received", "Closed") |
+| PG09 | 121/122 page | Status column; dates readable; the number opens the document | **Fail** (D-222, D-223, D-224) |
+| PG10 | 122 page | Status options cover imported GRNs; Paid column; balance total | **Fail** (D-225, D-222) |
+| PG11 | 123 page | Days column; totals by age bucket | **Fail** (D-226) |
+| PG12 | All | No console errors | Pass |
+
+| ID | Severity | Page | Expected | Actual | Root cause | Recommended fix |
+|---|---|---|---|---|---|---|
+| D-220 | Medium | PO register | The Status filter lists the statuses POs have | It offers "Partially Received" and "Completed", which no PO has, so picking them always gives an empty report. "Part received", "Received", "Awaiting close approval" and "Closed" are missing. | The options were written against older status names (`partially_received`, `completed`); POs use `partial`, `received`, `close_requested`, `closed` | Build the options from `PO_STATUS_LABEL`, which the PO list already uses. |
+| D-221 | Low | PO and GRN register API | An unknown status is refused | 200 with no rows | `status` is any string | Accept only the real statuses (422 otherwise). |
+| D-222 | Medium | PO and GRN registers | Each document's status shows, and the GRN money adds up | There is no Status column on either register. The GRN register has Total and Balance but no Paid or Debit notes, so the difference can't be explained. Its only total is GRN value, with no balance total. Cancelled documents count toward the totals. | The API returns status, payment status and paid amount, but the pages never show them | Add a Status column on both, and Paid, Debit notes and payment status on the GRN register, plus totals for paid, debit notes and balance. Leave cancelled documents out unless Cancelled is picked, and show a cancelled GRN as owing nothing. |
+| D-223 | Low | PO register | Dates read as dates | Expected date shows as 2026-12-16 | Its renderer prints the raw value | Format it. |
+| D-224 | Low | PO and GRN registers | A register row opens its document | The numbers are plain text | The API returns no ids | Return the id and link the number to the PO or GRN. |
+| D-225 | Medium | GRN register | The Status filter covers every GRN | It offers Draft (no GRN is ever a draft), Confirmed and Cancelled. Imported GRNs are "posted", so they can't be picked, and picking Confirmed hides them. | The options are hard-coded | Offer Received (confirmed), Imported (posted) and Cancelled. |
+| D-226 | Medium | Vendor payable ageing | Days owed shown, totals for each age bucket, ages in the business's own calendar | Only the bucket shows, with no day count and no bucket totals. Ages come from the database clock (UTC), so before 5:30 am in India every GRN is a day younger and can sit in the wrong bucket. Draft GRNs would count. | `CURRENT_DATE` in SQL; the page shows only the total outstanding | Use the business date (`business_today()`), leave draft and cancelled GRNs out, and add a Days column and one card for each bucket. |
+
+### 11.52 Pages 124–127: stock summary, stock movement, material lot register, stock ageing
+
+**Harness:** `qa-evidence/harness/inventory-reports.mjs`. It is read-only: it compares each report with the Stock page (`/inventory/balance`) and the transaction log on QA Co A's existing data.
+
+| ID | Page | Case | Result |
+|---|---|---|---|
+| IR01 | 124 | Total stock value equals the Stock page | **Fail** (D-227: ₹1,36,313.55 vs ₹1,05,975.84) |
+| IR02 | 124 | One row per SKU and warehouse | **Fail** (D-227: 11 rows by product vs 26 by SKU) |
+| IR03 | 124/126 | Type / Material options are the types in use; unknown values refused; types readable | **Fail** (D-228) |
+| IR04 | 124/127 | Isolation; no report access → 403 | Pass |
+| IR05 | 125 | Every movement in the period is listed | **Fail** (D-230: 50 of 325 this month) |
+| IR06 | 125 | Type options are real movement types; type readable | **Fail** (D-230) |
+| IR07 | 126 | Product / SKU shown; the lot number opens the lot | **Fail** (D-231) |
+| IR08 | 127 | Value equals the batches' cost; dates readable; CSV; failed load shown | **Fail** (D-232) |
+| IR09 | 127 | Quantity equals stock on hand | Explained, not a defect: ageing lists batches that still hold stock, so an untracked negative balance (−2 m of QA Fabric 30s SJ R2, left by an earlier test) can't be aged and the totals differ by that much |
+| IR10 | All | No console errors | Pass |
+
+| ID | Severity | Page | Expected | Actual | Root cause | Recommended fix |
+|---|---|---|---|---|---|---|
+| D-227 | High | Stock summary | The same quantities and value as the Stock page, per SKU | ₹1,36,313.55 against the Stock page's ₹1,05,975.84. One row per product, so a T-shirt's sizes and colours are lumped together and the SKU column shows the product code. | Value = balance × the product's catalogue cost price, not the cost of the stock held; grouped by product | Group by SKU (variant) and warehouse, and value it as the Stock page does: Σ quantity × direction × unit cost. |
+| D-228 | Medium | Stock summary, material lot register | Filter options are the types in use | Stock summary has no Packing option, and its labels don't match the product kinds ("Raw Material" is the kind shown elsewhere as "Other"). The lot register offers only Yarn, Fabric and Trim, while lots also exist for packing and finished goods. Unknown values are accepted (200, empty). Types read "Finished_good". | Hard-coded options; any string accepted; raw codes shown | Real options with readable labels; only real values accepted (422 otherwise). |
+| D-229 | High | Stock summary, material lot register, stock ageing | Costs and stock value only for users with `inventory.value`, as on the Stock page and every inventory screen | Anyone with `reports.view` sees stock value and unit costs | The report endpoints never check `inventory.value` | Without it, leave the money fields out (null) and hide those columns and totals. |
+| D-230 | High | Stock movement report | Every movement in the period | Only the latest 50 (of 325 this month); totals and CSV cover only those. The Type options are Purchase Receipt, Material Issue, Production Output, Delivery and Transfer, none of which exist (the types are Stock In, Stock Out, Transfer In/Out, Adjustment, Receipt and Batch split), so picking them gives nothing. Types read "Stock_in". | The report reads `/inventory/transactions`, which pages at 50, and fetches once; the options were written against old names | Let `ReportPage` fetch every page; use the real types with labels. |
+| D-231 | Medium | Material lot register | Each lot's product and SKU, a link to the lot, the date it was received | The product isn't shown (the API returns it). The lot number isn't a link. The date is when the record was made, as a UTC date. | Columns never added; `created_at::date` | Add Product and SKU columns and link the lot number. Use the received date, else the creation date in IST. |
+| D-232 | Medium | Stock ageing | Value as on the Stock page, readable dates, CSV/PDF, a clear error, ages in the business calendar | The value uses each batch's average receipt cost (₹1,06,007.42 vs ₹1,05,975.84), so it disagrees with the Stock page. First Receipt shows 2026-12-14. There is no export. A failed load looks like no stock. "Today" is the server's UTC date. Rows are per product, so SKUs are lumped together. | Hand-built page; `date.today()`; average cost | Rebuild on `ReportPage` with the cards and charts kept, plus Warehouse and Age filters. Make rows per SKU and batch, valued at Σ quantity × direction × unit cost, with ages from `business_today()`. |
+
+### 11.53 Pages 128–131: production report, lot costing register, material consumption, job-work outstanding
+
+**Harness:** `qa-evidence/harness/production-reports.mjs`. It is read-only and runs on QA Co A's lots, material issues and challans.
+
+| ID | Page | Case | Result |
+|---|---|---|---|
+| PP01 | 128 | Cancelled lots left out | Pass (QA Co A has none; the query doesn't filter them, see D-233) |
+| PP02 | 128 | An "In production" count, period filter, search, CSV, readable dates, links, error state | **Fail** (D-233) |
+| PP03 | 129 | LOT/26/0028's cost per piece, total cost and profit equal the lot page's | Pass (₹200 / ₹8,000 / ₹3,500) |
+| PP04 | 129 | Unknown status refused; lot number opens the lot | **Fail** (D-234) |
+| PP05 | 129 | Customer dropdown (options, search, Clear); status options are the lot statuses; readable dates | Pass |
+| PP06 | 130 | MIS00007's line (5 issued, 1 returned) shows 4 used, ₹472 | **Fail** (D-235: 5, ₹590) |
+| PP07 | 130 | SKU and returned columns; issue number opens the issue | **Fail** (D-235) |
+| PP08 | 131 | Stage options are the stage types; unknown stage refused | **Fail** (D-236) |
+| PP09 | All | No report access → 403; no console errors | Pass |
+
+| ID | Severity | Page | Expected | Actual | Root cause | Recommended fix |
+|---|---|---|---|---|---|---|
+| D-233 | Medium | Production report | Like the other reports, with a count of everything in production | It has no period, search, export or error state. Dates read 2026-12-16 and lot numbers aren't links. The "Cutting" card counts only lots at cutting (18 of the 20 in production). Cancelled lots count toward "Total lots". The lot date is the UTC date. | Hand-built page; the query takes every lot | Rebuild on `ReportPage` with the cards and chart kept, a period (lot date in IST) and a Status filter, and cancelled lots only when picked. Make the card "In production" (cutting + checking + packing). |
+| D-234 | Low | Lot costing register | An unknown status refused; each lot links to its page; dates in IST; every lot in the period | Unknown statuses give 200 with nothing. Lot numbers are plain text. The lot date is `created_at.date()` in UTC. Only the newest 1,000 lots are read before the period filter, so older ones drop out silently. | `status: str`; no id; `list_lots(page_size=1000)` then filtered in Python | Accept only real statuses; return the id and link it; read the lots in the period (IST date) in the query; leave cancelled lots out unless picked. |
+| D-235 | High | Material consumption | What was used: issued − returned, at its cost (as the lot costing does) | Returned material still counts: MIS00007 shows 5 kg and ₹590 although 1 kg came back (4 kg, ₹472 used). The report total disagrees with the lots' material cost. There is no SKU or returned column, and issue and lot numbers aren't links. | The query sums `issued_qty` and `total_cost` | Return issued, returned, wastage and used (issued − returned), with cost = used × unit cost. Show them, with SKU, and link the issue and the lot. |
+| D-236 | Medium | Job-work outstanding | Stage options are the lot stage types; ages in the business calendar | It offers Stitching, Checking, Ironing and Trimming, which no stage has (stages are cutting, making, qc, finishing and packing), so picking them gives nothing; Making and QC are missing. Unknown stages are accepted. Age uses the database's `CURRENT_DATE` (UTC). There are no links. | Hard-coded options; `CURRENT_DATE` | Use the real stage types with the lot page's names; accept only those; count ages from `business_today()`; link the challan's lot. |
+
+### 11.54 Pages 132–136: sales summary, order book, invoice register & AR ageing, quotation register, sales by product
+
+**Harness:** `qa-evidence/harness/sales-reports.mjs`. It is read-only and runs on QA Co A's invoices (29 credit notes), orders and quotations, all time.
+
+| ID | Page | Case | Result |
+|---|---|---|---|
+| SR01 | 132 | Total − Paid − Credit notes = Outstanding for every customer | **Fail** (D-237: 9 customers off, e.g. QA CN Cust 97841 ₹420 − ₹168 vs ₹105 owed) |
+| SR02 | 132 | Search, totals, CSV; Credit notes column | **Fail** (D-237) |
+| SR03 | 132–136 | From after To refused; no report access → 403; customer type readable | Pass |
+| SR04 | 133 | Cancelled orders only when asked; real status options; unknown refused; Status column; links | **Fail** (D-238) |
+| SR05 | 133 | Customer dropdown: options, search, pick filters, Clear | Pass |
+| SR06 | 134 | Invoices not yet due read "Not due" | **Fail** (D-239: 26 invoices due 15 Jan 2027 show "0-30 days") |
+| SR07 | 134 | Total − Paid − Credit notes = Balance; readable dates; links; unknown status refused | **Fail** (D-239) |
+| SR08 | 135 | Real status options; unknown refused; readable dates; links to the quotation and its order | **Fail** (D-240) |
+| SR09 | 136 | Quantity equals the order book's live orders; revenue before GST; header | **Fail** (D-241: 266 vs 240 pieces) |
+| SR10 | All | No console errors | Pass |
+
+| ID | Severity | Page | Expected | Actual | Root cause | Recommended fix |
+|---|---|---|---|---|---|---|
+| D-237 | Medium | Sales summary | Columns that add up; search, totals, export and errors like the other reports; cancelled invoices left out | There is no credit-note figure, so Total − Paid ≠ Outstanding for 9 customers. There is no search, totals row, CSV, PDF or error state. Cancelled invoices are counted. | Hand-built page; the query has no credit notes and no status filter | Build it on `ReportPage` with the chart kept, add a Credit notes column (non-cancelled credit notes against each invoice), and leave cancelled invoices out. |
+| D-238 | Medium | Sales order book | Cancelled orders left out of the totals unless picked; the real statuses | 14 cancelled orders are listed and added to the total order value. The Status options are "In Production" and "Partially Delivered" (no order has them); "Processing" and "Part delivered" (`partial`) are missing. Unknown statuses are accepted. There is no Status column and no link to the order. Expected delivery isn't formatted. | Hard-coded options; no status column or id; no default status filter | Use the real statuses with labels and accept only those. Leave cancelled orders out unless picked. Add a Status column, link the order and format the date. |
+| D-239 | High | Invoice register & AR ageing | Invoices not yet due shown as Not due; ages in the business calendar; credit notes shown | 26 invoices due 15 Jan 2027 are bucketed "0-30 days", which reads as overdue. Ages come from the database clock (UTC). There is no credit-note figure (12 invoices don't add up). Due dates show as 2027-01-15. Unknown statuses are accepted. Invoice numbers aren't links. A cancelled invoice would still show a balance. | The bucket CASE has no "not due" branch; `CURRENT_DATE`; no credit notes, id or validation | Add a "Not due" bucket (and days overdue ≥ 0), use `business_today()`, add a Credit notes column, format dates, validate the status and link the invoice. Leave cancelled invoices out unless picked, owing ₹0. |
+| D-240 | Medium | Quotation register | The real statuses; readable dates; links | The options are Accepted, Declined and Expired (none exist); Approved, Rejected and Converted are missing, so a quotation in those states can't be found. Unknown statuses are accepted. Valid until shows as 2026-11-01. Neither the quotation nor the order it became is a link. | Hard-coded options; no ids | Use the real statuses; accept only those; format the date; link the quotation and the converted order. |
+| D-241 | Medium | Sales by product | Live orders only, revenue before GST | Cancelled orders are counted (266 pieces vs 240 on live orders). "Revenue" includes GST. The column headed SKU holds the product code (rows are per product). | No status filter; sums `total_amount` | Leave cancelled (and draft) orders out; report taxable value as revenue with GST and total alongside; head the column "Code". |
+
+### 11.55 Pages 137–141: receipt, payment, credit-note and debit-note registers, GST report
+
+**Harness:** `qa-evidence/harness/finance-reports.mjs`. It is read-only and runs on QA Co A's data. The GST report is compared with the GST page's own APIs for this month.
+
+| ID | Page | Case | Result |
+|---|---|---|---|
+| FR01 | 137/138 | Mode options are the payment modes; unknown modes refused | **Fail** (D-242: "Card" offered, "Other" missing; 200 for an unknown mode) |
+| FR02 | 137/138 | The number opens the receipt / payment | **Fail** (D-242) |
+| FR03 | 137/138 | Customer / Vendor dropdown: search, pick filters, Clear; mode readable; no access → 403 | Pass |
+| FR04 | 139/140 | The note opens; its invoice / GRN links; the credit note's taxable and GST shown | **Fail** (D-243) |
+| FR05 | 141 | Output and input tax equal the GST page's | Pass on local data. This holds only because no cancelled invoices or draft/cancelled GRNs exist here; the query counts them (D-244). |
+| FR06 | 141 | Credit notes reported as on the GST page | **Fail** (D-244: ₹0 vs ₹69.50 this month) |
+| FR07 | 141 | Readable month, net payable, CSV, failed load shown | **Fail** (D-244) |
+| FR08 | All | From after To refused; no console errors | Pass |
+
+| ID | Severity | Page | Expected | Actual | Root cause | Recommended fix |
+|---|---|---|---|---|---|---|
+| D-242 | Medium | Receipt and payment registers | Mode options are the modes a payment can have; each row opens its document | "Card" is offered (payments can't be recorded as card), and "Other" is missing, so payments recorded as Other can't be picked. Unknown modes are accepted (200). The receipt or payment number isn't a link. | Hard-coded options; `payment_mode: str`; no id | Use `PAYMENT_MODES` (Cash, Cheque, NEFT, RTGS, UPI, Other) with its labels; accept only those; return the id and link it. |
+| D-243 | Low | Credit-note and debit-note registers | Each note opens; its invoice or GRN opens; the GST on a credit note shows; cancelled notes don't count | Nothing is a link. The credit note's taxable value and GST aren't shown, though they reduce output tax. A cancelled note would still be listed and totalled. | No ids; the columns were never added; no status filter | Return the ids and link the note and its invoice or GRN. Add Taxable and GST to the credit-note register. Leave cancelled notes out. |
+| D-244 | High | GST report | The same figures as the GST page: output tax less credit notes, input tax, net payable | Credit notes are missing (₹69.50 this month on the GST page), so output tax is overstated. Cancelled invoices and draft or cancelled GRNs are counted. There is no net-payable figure. Months read "2026-12". There is no CSV, PDF or error state. | Its own query, written before the GST page fixes (§44) | Leave out cancelled invoices and draft/cancelled GRNs and add the credit notes by month. Rebuild the page on `ReportPage` with a monthly summary (output, credit notes, input, net) plus the Sales, Credit notes and Purchases tabs. Format months. |
+
+### 11.56 Page 146: Dashboard
+
+**Harness:** `qa-evidence/harness/dashboard.mjs`. It is read-only and runs on QA Co A plus its viewer (no `reports.view`). The ground truth comes from the app's own lists: invoices, credit notes, payable ageing, lots and material lots. The Today's Activities pop-up is CRM, so it is deferred with the CRM pages.
+
+| ID | Case | Result |
+|---|---|---|
+| DB01 | Revenue this month = invoiced this month before GST, less credit notes | **Fail** (D-245: ₹0 on screen; ₹10,430 expected) |
+| DB02 | Receivable = every open invoice's balance | Pass on local data, but only because every local invoice is from this year (D-246) |
+| DB03 | Payable = what the payable ageing report says is owed | **Fail** (D-246: ₹19,044 vs ₹20,300) |
+| DB04 | Open lots = lots in cutting, checking or packing | **Fail** (D-247: 18 vs 20) |
+| DB05 | A recent lot opens that lot | **Fail** (D-247: 12 links all go to the Production hub) |
+| DB06 | Pipeline: yarn and fabric lots with stock; Dispatch has a figure | **Fail** (D-248: yarn 3 vs 2, fabric 83 vs 72, Dispatch "—") |
+| DB07 | Trend chart: each month carries its own figures | **Fail** (D-249) |
+| DB08 | A failed load says so; a user without report access isn't shown ₹0 | **Fail** (D-250) |
+| DB09 | No console errors | Pass |
+
+| ID | Severity | Area | Expected | Actual | Root cause | Recommended fix |
+|---|---|---|---|---|---|---|
+| D-245 | High | Revenue this month | This month's sales | Always ₹0. Even when it worked it would count GST and ignore credit notes, unlike the sales reports. | It keeps GST months that are `>= "2026-12-01"`, but months are `"2026-12"`, and `"2026-12" < "2026-12-01"` as strings, so nothing is kept. | Work the figure out on the server for the business month: invoice taxable value (not cancelled) less credit-note taxable value. Say "before GST, less credit notes". |
+| D-246 | High | Receivable, Payable | Everything customers owe us and we owe vendors | Both use the summaries for this year only, so on 1 January every unpaid invoice and GRN from last year drops off. Payable nets overpaid GRNs (old invalid QA data: GRN00002, GRN00004, GRN00014) against what is owed, giving ₹19,044, while payable ageing shows ₹20,300. | It reuses the year-to-date summary reports for all-time balances. | Receivable = the balance of every open invoice, any date (as AR ageing). Payable = what each GRN still owes, any date (as payable ageing). |
+| D-247 | Medium | Open lots, recent lots | Lots being made, and the latest lots, each opening its page | The card counts only lots in cutting (18), though it says "In planning or production"; 2 in packing are missed. It reads the production report, which now defaults to this month (§49), so a lot started last month would drop off. Every recent lot links to the Production hub. | Reuses the production report; filters one status; no lot id in the link | Count lots in cutting, checking or packing, any date. List the 8 newest lots, each linking to `/production/lots/{id}`. |
+| D-248 | Medium | Pipeline | Yarn and fabric lots in stock; orders waiting to ship | Yarn 3 and fabric 83 count every lot ever received, including used-up ones (2 and 72 have stock). Dispatch is always "—". Production and QC link to the hub. | Uses the lot list's total count; no Dispatch source | Count lots with stock left; Dispatch = sales orders confirmed, processing or part delivered, linking to Sales Orders; Production and QC link to Production Lots. |
+| D-249 | Medium | Revenue vs Purchase chart | Each month shows that month's figures | Every month shows the previous month's figures, so December shows November's (₹0 here) and January shows nothing. Revenue counts GST and ignores credit notes. | Month keys are made with `toISOString()`, which turns local midnight on the 1st (IST) into the last day of the previous month in UTC. | Return the monthly series from the server, zero-filled, keyed by business month; revenue before GST less credit notes, purchases before GST. |
+| D-250 | Medium | Every card | A failed load says so; a user without access to a figure doesn't see it | A failed load shows ₹0 and "No sales data yet". The viewer without `reports.view` sees ₹0 revenue, receivable and payable (the 403s are swallowed). | No error handling; no permission check | Show "Couldn't load" with Try again. Leave out the sections a user may not see. |
+
+### 11.57 Page 147: AI Assistant
+
+**How it was tested:**
+- Each assistant tool was called directly against QA Co A's data.
+- The chat API was tried four times through the configured LLM provider: QA data only, a few calls to keep provider usage down.
+- The page was checked in the browser.
+
+The assistant sends a question to one of five specialists, chosen by keywords: inventory, sales, production, finance or purchase. Each specialist calls tools that query the database and hand the rows to the LLM.
+
+| ID | Case | Result |
+|---|---|---|
+| AI01 | Every tool runs against the real tables | **Fail** (D-251: 4 of 10 crash) |
+| AI02 | "Which production lots are in progress?" (a suggestion on the page) answers | **Fail** (D-251: 500; the page says "check the backend is running") |
+| AI03 | A user sees only data their role allows | **Fail** (D-252: the viewer, with no finance, sales or report rights, was told revenue is ₹12,831) |
+| AI04 | Figures match the app: outstanding invoices, revenue, vendor payables | **Fail** (D-253) |
+| AI05 | Each suggestion reaches the right specialist | **Fail** (D-254: "What purchase orders are pending?" goes to Sales) |
+| AI06 | An empty or very long message is refused; a provider failure is explained | **Fail** (D-255: an empty message is sent to the LLM; a failure gives a generic 500) |
+| AI07 | Conversations are private to their user and company; no console errors | Pass (Redis key per company and user) |
+
+| ID | Severity | Area | Expected | Actual | Root cause | Recommended fix |
+|---|---|---|---|---|---|---|
+| D-251 | High | Assistant tools | Each tool answers from the database | These 4 tools fail with a SQL error, so the whole chat returns 500: <ul><li>recent stock movements (`t.reference_number`)</li><li>sales orders (`so.delivery_date`, `c.name`)</li><li>production lots (`pl.lot_date`, `s.style_code`, `s.style_name`)</li><li>purchase orders (`po.po_date`, `po.expected_delivery`)</li></ul>Three of the six suggestion chips fail. | The queries were written against column names the tables never had, and nothing tests them. | Use the real columns: `reference_type`, `expected_delivery`, `legal_name`, `created_at`, `name` / `code`, `order_date`, `expected_date`. Leave out deleted POs. A failing tool returns an error message to the model instead of breaking the chat. Add a test that runs every tool. |
+| D-252 | High | Permissions | The assistant shows only data the user's role can see | The `permissions` list is passed to every specialist and never checked. A viewer with only master data, inventory, production and purchase rights was given revenue, receivables and payables. | No permission check per tool | Each tool needs the same permission as its page: stock and movements `inventory.view`, sales orders `sales.view`, outstanding invoices and revenue `finance.view`, vendor payables `finance.view` or `purchase.view`, POs `purchase.view`, lots `production.view`. Without it the tool answers "You don't have access to …", and the model is told to pass that on. |
+| D-253 | Medium | Figures | The same figures as the reports | Outstanding invoices list the invoice total, not the balance, so credit notes and part payments aren't taken off, and they filter on a status, `overdue`, that doesn't exist. Revenue counts cancelled invoices and calls the GST-inclusive total "revenue", without credit notes. Vendor payables trust the stored `payment_status` (stale on older GRNs) and include draft GRNs. The tool descriptions list statuses that don't exist: dispatched and delivered for orders. | Queries written before the finance fixes | Outstanding = balance above zero on invoices that aren't cancelled, with days overdue from the business date. Revenue = before GST, less credit notes, cancelled left out, with the GST and the invoiced total shown beside it. Payables = what each confirmed or imported GRN still owes (as payable ageing). Tool descriptions list the real statuses. |
+| D-254 | Medium | Routing | Each question reaches the specialist that can answer it | Keywords match inside words and in a fixed order: <ul><li>"purchase orders" is caught by "order" and goes to Sales, which can't see POs;</li><li>"report" contains "po" and goes to Purchase;</li><li>"receivable" and "payable" aren't keywords;</li><li>a question about products or customers goes to a general model with no data.</li></ul> | Substring matching, first category wins | Match whole words, and check phrases before single words ("purchase order" before "order"). Add receivable, payable, revenue and GST to finance. |
+| D-255 | Medium | Chat API, page | Empty or oversized messages are refused; a provider failure is explained | An empty message, or one of any length, goes to the LLM (cost). A provider error, or a tool error, is a generic 500. The page then says "check the backend is running", whatever the cause. | No validation on `ChatRequest`; no error handling around the model | Messages must be 1–2,000 characters after trimming, and the conversation id is limited to 64. If the provider fails, return 503 "The AI assistant is unavailable right now. Try again in a minute." The page shows the server's message and keeps the question so it can be sent again. |
+
 ## 12. Fixes for pages 1–3 (approved 14 Dec 2026)
 
 All 22 defects from pages 1–3 are fixed. Each was retested in the browser (`qa-evidence/fix-verification/`, 18 of 18 checks; D-012 is checked by the tests below), and the backend suite passes (120 of 120, including 8 new tests in `backend/tests/test_qa_fixes.py`). Not yet committed or deployed.
@@ -1204,3 +2629,732 @@ Backend test: `tests/test_material_lots_qa.py`. It covers:
 - rates hidden in the list and on one lot without `inventory.value`;
 - bad paging refused;
 - the sort.
+
+## 21. Fixes for page 10, `/inventory/lots/[id]` (15 Dec 2026)
+
+From this page on, fixes go ahead without a separate approval (user, 15 Dec 2026: "Whatever you find, fix them all and then move to next page").
+
+| Defect | Fix |
+|---|---|
+| D-070 | **"This lot" card** shows Received, In stock ("Used up" at 0), Warehouse, Received on, Supplier, Brand, Invoice No. and date, and Rate per unit (only with `inventory.value`).<br>**"Source and movements" card** (with `inventory.view`) shows where the lot came from, with a link: the GRN and PO, the fabric production, or the dyeing / output / manual entry with its note. It also shows the garment lots it was used in, what it was made into, its reservations, and every movement with links.<br>The view is a shared component (`components/inventory/batch-history.tsx`), now used by both this page and Fabric Stock's batch window. |
+| D-071 | 404 or a bad id: "Lot not found". 403: "You don't have access to material lots". Anything else: the error with Try again. It doesn't retry on 403 / 404 / 422. |
+| D-072 | "Linked item" card for every lot type ("Linked yarn / fabric / trim / packing / finished good"), listing items of that type. The existing rule stays: a lot that has stock can only point at the item its stock is under. |
+| D-073 | Options show the item code, and search matches it. There's a clear (×) when unlinking is allowed. "Linked to X." / "Unlinked." confirm the save, and errors show in red. |
+| D-074 | Rate labelled per the item's unit ("Rate / kg"). Invoice date as "10 Dec 2026". Type labels shared with the list ("Finished good"). "Back to lots" is a link to `/inventory/lots`. |
+
+**Retest (15 Dec 2026):** 26 of 26 passed (`qa-evidence/harness/lot-detail-retest.mjs`, local QA Co A). It covers:
+- **FAB00002 (from a GRN):** 20 kg received, 18 in stock, Fabric Store, QA Vendor One, the GRN link and 2 movements.
+- **FAB00005:** its source is "Dyed · Dyeing DY00002" with a link.
+- **FG-00001:** its source is production output OUT00001 with a link.
+- **PKG-00001:** shows "Used up", and has the link card offering only its own packing item.
+- **Link dropdown:** code shown and searchable, link and unlink both confirmed.
+- **Error states:** server error with Try again, unknown and bad ids, and the viewer's no-access message.
+- **Back link** on a direct visit.
+- **Fabric Stock's batch window** still shows source and movements.
+- **Phone layout,** and no unexpected console errors.
+
+This page needed no backend change: the lot API fields came with D-062 and the link API already accepted every lot type.
+
+## 22. Fixes for page 11, `/production` (15 Dec 2026)
+
+| Defect | Fix |
+|---|---|
+| D-075 | The hub has all 7 Production pages, in three groups:<br>• **Set up:** Styles, Size Charts.<br>• **Make:** Yarn to Fabric, Production Lots.<br>• **Records:** Material Issue Slips, Production Output, Dashboard. |
+| D-076 | The workflow strip is Style → Yarn to fabric → Production lot → Material issue → Output, each a link. The descriptions say where things are done: issues and output are recorded from the lot page. The fragments are keyed. |
+
+**Retest (15 Dec 2026):** all checks passed (`qa-evidence/harness/production-hub.mjs`, output in `qa-evidence/production-hub-retest/`). It covers 7 of 7 pages carded, 5 of 5 workflow steps linked, every card opening a working page, the phone layout, no console errors and the viewer.
+
+## 23. Fixes for page 12, `/production/styles` (15 Dec 2026)
+
+| Defect | Fix |
+|---|---|
+| D-077 | New Style only with `production.create`; the edit pencil column only with `production.edit`. The empty text offers to create a style only to those who can. |
+| D-078 | A failed load shows the error with Try again; the count shows "—". |
+| D-079 | `GET /production/styles` adds `product_name` and `product_code`. The list has a "Finished item" column ("Not linked" in amber when there is none), a line "N active styles have no finished item linked", and Active / Inactive / All tabs (Active by default). Search also matches the item name and code. |
+
+**Retest (15 Dec 2026):** 21 of 21 passed (`qa-evidence/harness/styles-list.mjs`, output in `qa-evidence/styles-list-retest/`). Backend test: `tests/test_styles_list_qa.py`, which checks the item name and code on the list and that Company A doesn't see B's styles.
+
+## 24. Fixes for page 13, `/production/styles/new` (15 Dec 2026)
+
+| Defect | Fix |
+|---|---|
+| D-080 | The form uses `parseApiError`. `parseApiError` now names the field of a validation reply ("Fabrics row 1, consumption: should be 0 or more"); this helps every form. |
+| D-081 | The save error shows in the sticky save bar, in place of the size / colour summary. |
+| D-082 | Create and update refuse a name or code another style of the company has (any case, spaces trimmed). A product is linked only if no other style makes it, whether picked or matched by code. Copies get "(Copy)", "(Copy 2)", … |
+| D-083 | `StyleCreate` and its row schemas have limits: amounts, quantities, rates and wastage 0 or more; tolerance and blend % up to 100; pieces per box 1 or more. Fabric source must be yarn or purchased; output unit one of Pieces, Dozen, Sets, Boxes (any case). Text lengths match the database. Blank text becomes empty. The form caps name, code, garment type, season and counts. |
+| D-084 | A size or colour sent twice is kept once. |
+| D-085 | A notice with Try again when any pick list fails to load. |
+
+**Data:** the bad test styles the first run saved in QA Co A were removed (local only). No real company has a duplicate style name or code, or two styles on one product, so the new rules don't block any existing style.
+
+**Retest (15 Dec 2026):** all passed. Browser: 52 of 52 (`style-form.mjs`, output in `qa-evidence/style-form-retest/`). It adds a check that a negative target price is refused with "Target price: should be 0 or more" in the save bar. API: 14 of 14 (`style-form-api.mjs`). Backend test: `tests/test_style_form_qa.py` checks the refused values, the duplicate name, code and product rules, that a matching unlinked item is still linked, that a style can be saved with its own name and code, and the copy names.
+
+## 25. Fixes for page 14, `/production/styles/[id]` (15 Dec 2026)
+
+| Defect | Fix |
+|---|---|
+| D-086 | "Style not found" for 404/422, "No access" for 403, else the server's message with Try again, each with a link back to the styles. No retries on 403/404/422. |
+| D-087 | The style API (`GET`, create, update, clone) sends `size_name`, `colour_name` on sizes, colours, part colours and fabrics, `party_vendor_name` on costs, and `skus` (SKU and active flag). The page uses these; the master colours list is read only for the colour dots. |
+| D-088 | A failed Clone shows the server's message under the header. |
+| D-089 | `PATCH /production/styles/{id}/active` with `production.edit`. The style page has Deactivate (asks first) / Reactivate and says when a style is inactive. The New Lot pickers (Production Lots page and the Create menu) leave inactive styles out. Creating a lot from an inactive style is refused: "The style … is inactive. Reactivate it on its page to make a lot from it." |
+| Also | The back arrow is a link labelled "Back to styles". Fabric source reads "From yarn" / "Purchased" instead of the raw value. |
+
+**Retest (15 Dec 2026):** all passed. Browser: 37 of 37 (`style-detail.mjs`, output in `qa-evidence/style-detail-retest/`). It adds Deactivate → Inactive note → left out of the New Lot picker → Reactivate. `production.view` only: 5 of 5 (`style-detail-prodview.mjs`). Backend test: `tests/test_style_detail_qa.py` checks the names and SKUs for a `production.view`-only token, the toggle's permission and isolation, and that a lot can't be made from an inactive style but can once it is reactivated.
+
+**Full backend suite (after pages 10–14):** 141 of 141 passed, one test per process. The 55 tests that touch styles or lots were rerun after the page 14 API change.
+
+## 26. Fixes for page 15, `/production/styles/[id]/edit` (15 Dec 2026)
+
+| Defect | Fix |
+|---|---|
+| D-090 | An edit page whose style didn't load shows "Style not found" (404/422), "No access" (403) or the server's message with Try again, plus Back to styles. The form is never shown. Save refuses to run in edit mode until the style has loaded into the form ("The style hasn't loaded yet, so it can't be saved"). No retries on 403/404/422. |
+| D-091 | Sub-process rows keep their notes: loaded with the style and sent back on save. |
+
+**Retest (15 Dec 2026):** 12 of 12 passed (`style-edit.mjs`, output in `qa-evidence/style-edit-retest/`). A no-change save now leaves the style exactly as it was. The page 13 form harness was rerun on the same build with no failures.
+
+## 27. Fixes for page 16, `/production/size-charts` (15 Dec 2026)
+
+| Defect | Fix |
+|---|---|
+| D-092 | `SizeChartCreate`: name trimmed, 1–100 characters; quantity 0 or more; a size listed twice kept once. The form caps the name at 100 and the quantity at min 0. |
+| D-093 | Create and rename refuse a name another chart of the company has, ignoring case (422 `DUPLICATE_SIZE_CHART`), and the form shows the message. The page uses the shared `parseApiError`. |
+| D-094 | Each row's size dropdown leaves out sizes chosen in other rows. |
+| D-095 | Escape closes the form when no dropdown is open; the close button is labelled. |
+| D-096 | A refused delete shows the server's message above the table. |
+| D-097 | A failed load shows the error with Try again. The empty text invites creating a chart only for those who can. |
+| D-098 | New Size Chart only with `production.create`; Edit only with `production.edit`, Delete only with `production.delete`; the column is hidden when neither is allowed. Buttons are labelled with the chart name. |
+| D-099 | The size chart API (list, create, update) sends `size_name` with every size; the list uses it. |
+
+**Retest (15 Dec 2026):** 24 of 24 passed (`size-charts.mjs`, output in `qa-evidence/size-charts-retest/`). Backend test: `tests/test_size_charts_qa.py` checks the refused values, the trimmed name, a repeated size kept once, the case-insensitive name rule on create and rename, size names in the list, and that Company A sees none of B's charts. No real company has a chart that breaks the new rules.
+
+## 28. Fixes for page 17, `/production/fabric-production` (15 Dec 2026)
+
+| Defect | Fix |
+|---|---|
+| D-100 | The style dropdown shows the code, or the name when a style has no code, with the name as the second line. The shared `SearchableSelect` search treats a missing label as empty text, so one bad option no longer breaks the search in any dropdown. |
+| D-101 | With a filter on, the empty text names it: "No cancelled fabric productions." |
+| D-102 | A failed load shows the error with Try again. |
+
+**Retest (15 Dec 2026):** 19 of 19 passed (`fabric-production.mjs`, output in `qa-evidence/fabric-production-retest/`). Frontend only; no backend change.
+
+## 29. Fixes for page 18, `/production/fabric-production/[id]` (15 Dec 2026)
+
+| Defect | Fix |
+|---|---|
+| D-103 | The fabric GRN refuses a colour with no dyed kg back ("hasn't come back from the dyer yet") and more than its ready kg ("Only 27 kg of Black is ready; 500 kg entered…"). The GRN form flags "More than the N ready" and disables Save GRN. |
+| D-104 | Compacting needs the dyed fabric back first. It refuses sending more than is left to send ("Only N kg … is left to send for compacting (… came back, … already sent)"), more back than was sent, and a date back before the date sent. Send to compacting shows only while some dyed fabric hasn't gone yet. Its kg defaults to what is left, and more is blocked. |
+| D-105 | The dyed kg back can't exceed the kg sent plus extra rolls, can't drop below what is already at compacting, and can't be dated before it was sent. This applies on create and on edit. The form flags "More than the N sent" and disables Save. Edits are checked before anything changes. |
+| D-106 | PO yarn can't exceed the line's ordered kg plus its tolerance, counted across productions that aren't cancelled. The PO yarn dropdown shows "left N kg", and the form blocks more. |
+| D-107 | The page shows "Fabric production not found", "No access", or the error with Try again, each with Back to fabric productions. 403 and 404 aren't retried. |
+| D-108 | Messages appear in a notice at the bottom of the screen, which stays in view wherever you are on the page (`Notice` in `_parts.tsx`, rendered into the page body). A success fades after 4 seconds; an error stays until dismissed. |
+| D-109 | One `RemoveButton` asks "Remove? Yes / No". It is used for fabric rows, PO yarn, knitting, colour lines, compacting, process steps and attachments, and each is labelled with what it removes. |
+| D-110 | The knitter, dyer, compacting, delivered-to and job worker dropdowns offer active vendors only (keeping one already chosen) and can be cleared. |
+| D-111 | The header shows the style name when the style has no code; Back is labelled. |
+
+**Retest (15 Dec 2026):**
+- **API:** 50 of 50 passed (`fabric-production-detail-api.mjs`, output in `qa-evidence/fabric-production-detail-api-retest/`).
+- **Browser:** 60 of 60 passed (`fabric-production-detail.mjs`, output in `qa-evidence/fabric-production-detail-retest/`). The browser test now also checks compacting defaults and limits, clearing a vendor, and that Yes removes a step.
+- **Backend test:** `tests/test_fabric_stages_qa.py` covers every new rule. It also checks that another production can't take PO yarn already used, but can once the production that used it is cancelled.
+- **Existing tests:** the 5 tests in `tests/test_fabric_stages.py` still pass.
+
+## 30. Fixes for page 19, `/production/lots` (15 Dec 2026)
+
+| Defect | Fix |
+|---|---|
+| D-112 | The page fetches every page of lots (200 at a time) and shows the count ("· 53 lots"). |
+| D-113 | Lot create and edit refuse bad values. Planned qty, size quantities, planned weight, target and actual selling price, cost amounts and rates must be 0 or more. Pieces per box must be at least 1. Text is trimmed and capped at its column (lot number 50, order ref 100, season 50, cost description 200). A cost needs a description, and blank text is stored as nothing (a blank lot number is generated). The form caps the text and sets min 0 on weight. |
+| D-114 | Both lot modals show the server's message through `parseApiError`, naming the field (e.g. "Planned weight kg: should be 0 or more"). |
+| D-115 | A failed load shows the error with Try again. Empty text depends on the case: "No cancelled lots.", "No production lots yet." or "No lots match …". |
+| D-116 | Search by lot, style, order ref or season; every column sortable; delivery dates as "20 Dec 2026". |
+| D-117 | Escape closes the New Lot modal unless a dropdown is open. The close button and each cost row's × are labelled. |
+| (D-100 follow-up) | The shared `SearchableSelect` add-new check also treats a missing label as empty text. |
+
+**Retest (15 Dec 2026):** 34 of 34 passed (`lots-list.mjs`, output in `qa-evidence/lots-list-retest/`).
+- With `min=0`, the browser itself stops a negative rate or weight before saving, with its own message.
+- A server refusal was simulated and is shown naming the field.
+
+**Backend test:** `tests/test_lots_list_qa.py` checks:
+- every refused value on create;
+- blank text stored as nothing, with a generated lot number;
+- the same limits on edit;
+- that the list reports its total, so every page can be fetched.
+
+## 31. Fixes for page 20, `/production/lots/[id]` (16 Dec 2026)
+
+| Defect | Fix |
+|---|---|
+| D-118 | The lot query no longer retries a 403, 404 or 422. The page shows "Lot not found", "No access" or "Could not load this lot" with the server's reason, Back to lots, and Try again (except when not found or no access). |
+| D-119 | `StageCreate` / `StageUpdate`: name trimmed, 1–100 characters; planned, rate, sent, received and rejected 0 or more. |
+| D-120 | `StageEntryCreate`: pieces and weights 0 or more, operator ≤ 200, machine ≤ 100. `add_stage_entry` refuses an entry when the stage's good + rejected + missing would exceed its pieces in, across all entries ("Good + rejected + missing (11) can't be more than the 10 pieces recorded in at …"). |
+| D-121 | 0 or more on: size QC; cost, trim, fabric, yarn and packing actuals; lot materials; material issue planned qty and unit cost, with issued qty above 0; material returns; fabric processing rate, output and bill, with input above 0; challan received, rejected, missing and bill; worker daily rate. Challan out qty at least 1; expected return days 0 or more. Worker name ≤ 200, phone ≤ 20, role ≤ 100. |
+| D-122 | Mistake log: description required; process ≤ 100, staff name ≤ 200, problem type ≤ 100. The stage must be one of this lot's (BAD_STAGE) and the staff one of this company's workers (BAD_STAFF). |
+| D-123 | Fabric processing refuses an out date before the in date on complete and on edit (BAD_DATE). A challan can't be received before it was sent. |
+| D-124 | Each of the 11 actions shows the server's reason: in its modal, under the challan row (bill), or in a dismissible banner under the header (reopen, delete mistake log). |
+| D-125 | The page uses the shared `parseApiError`, which names the field (e.g. "Target sp: should be 0 or more"). Edit Stage, Delete lot and Issue Material use it too. |
+| D-126 | Deleting a mistake log asks "Delete? Yes / No". |
+| D-127 | Close, Back to lots, Remove material, Remove line and Delete mistake log are labelled. The delivery date shows as "20 Jan 2027". Every number input has `min=0`. Season, cost description, machine, custom stage name, process, staff name and defect reason are capped at the server's limits. Vendor pickers also hide inactive vendors on the page side; the API already leaves them out. |
+
+**Retest (16 Dec 2026):**
+- API: 55 of 55 passed (`lot-detail-api.mjs`).
+- Browser: 31 of 31 passed (`prod-lot-detail.mjs`, output in `qa-evidence/prod-lot-detail/`), with no console errors. A load failure and a failed delete were simulated to check the messages.
+- Full backend suite: 144 of 144 passed, plus the new test.
+
+**Backend test:** `tests/test_lot_detail_qa.py` checks:
+- the stage, entry, cost, worker, challan and fabric processing limits;
+- the running entry total;
+- mistake-log stage and staff checks, including another lot's stage;
+- both date-order rules;
+- that another company can't read the lot or log an entry on it.
+
+## 32. Fixes for pages 21–25: slips, outputs and the production dashboard (16 Dec 2026)
+
+| Defect | Fix |
+|---|---|
+| D-128 | `/production/lots`, `/production/mis` and `/production/outputs` take page ≥ 1 and page size 1–200; anything else is a 422 that names the field. |
+| D-129 | The slips and outputs lists fetch every page, 200 at a time. The lot page asks for up to 200 slips and outputs per lot. |
+| D-130 | Both lists show the server's reason with Try again on a failed load. Empty text: "No material has been issued to production yet.", "No production output recorded yet." or "No … match …". |
+| D-131 | Both lists: search (number, lot, stage or product, SKU, warehouse), every column sortable, a count, dates as "16 Dec 2026" (new shared `formatDate`). |
+| D-132 | Lowering a return issues the difference back out of the batch the return went into (`mis_return`, "Return lowered on MIS …"). If that stock has already been used, the change is refused: "The returned stock has already been used elsewhere, so the return can't be lowered by …". |
+| D-133 | A field sent empty clears it; a field left out keeps its value (`model_fields_set`). |
+| D-134 | Slip page: no retry on 403, 404 or 422; "Slip not found" / no access / error with Try again; the lot links to its page; SKU under each material; date formatted; unit cost with paise (new shared `formatRupees`); Back labelled. |
+| D-135 | Outputs list: Product / SKU column; the description says output is recorded from the lot page. |
+| D-136 | Output page: as D-134, plus the SKU under the product and "Entered by hand" for a typed-in cost. |
+| D-137 | A lot's cost variance is empty (shown "—") until it has an actual cost. The total variance covers those lots only, and the card says "Cost Variance (costed lots)". |
+| D-138 | ₹ on every money figure (variance shows −₹ when over plan); "Lots (not cancelled)"; every column sortable; search by lot, style, customer or status; error with Try again. |
+
+**Retest (16 Dec 2026):**
+- `mis.mjs`: 38 of 38. The return amounts now follow each slip line's size, because FIFO splits an issue across batches.
+- `outputs.mjs`: 24 of 24.
+- `prod-dashboard.mjs`: 14 of 14.
+- No console errors on any page.
+
+**Backend test:** `tests/test_production_lists_qa.py` checks:
+- returns going up and down move the batch's stock by the difference;
+- clearing a value, and the issued limit;
+- lowering a return whose stock is gone is refused, and nothing changes;
+- paging limits on all three lists;
+- no variance on a lot without actual cost, and the total covers costed lots only;
+- company isolation on the dashboard.
+
+## 33. Fixes for pages 26–28: Sales hub and price lists (16 Dec 2026)
+
+| Defect | Fix |
+|---|---|
+| D-139 | Hub: Customers, Returns and Price Lists cards; a "Return (if any)" step in the workflow strip; keyed fragments. |
+| D-140 | `PriceListCreate` / `Update`: name trimmed, 1–200 characters; valid-to can't be before valid-from, checked against the saved dates on a partial update. |
+| D-141 | Saving a list as default clears the flag on the company's other lists. A duplicate name (any case) is refused with 409 "A price list named “…” already exists". A name can't be cleared on edit. |
+| D-142 | Price items: unit price > 0, discount 0–100, min qty ≥ 0, max ≥ min, date order. The variant must be one of the product's (422). The customer must be the company's (404). On edit, product, price, min qty and discount can't be cleared (an empty value is ignored). |
+| D-143 | The list header is a div with a separate labelled expand button. Edit and Delete are labelled. |
+| D-144 | Shared `parseApiError` on every form. The delete modal stays open with the reason ("Deleting…" while it runs). Deleting a price asks Yes/No first. The list, prices and history show error states with Try again. The Add/Edit Price form blocks bad values with a message before saving. On edit, an emptied optional field is sent as null so it clears. |
+| D-145 | Detail page: no retry on 403/404/422; "Price list not found" / no access / error with Try again; price with paise (`formatRupees`); Back labelled. |
+
+**Retest (16 Dec 2026):**
+- `sales-hub.mjs`: 10 of 10.
+- `price-lists.mjs`: 45 of 45. The client checks now catch a 150% discount before saving. The script checks that, and uses a forced 422 to check that a server refusal is still shown.
+- No console errors on either page.
+
+**Backend test:** `tests/test_price_lists_qa.py` checks:
+- list name, date, default and duplicate rules;
+- every price-item limit, the variant and customer checks, and that required fields can't be cleared;
+- company isolation.
+
+**Cleanup:** the test price lists ("QA PL …", 9 lists, 12 prices) were removed from QA Co A after the retest.
+
+## 34. Fixes for pages 55–56: quotations (16 Dec 2026)
+
+| Defect | Fix |
+|---|---|
+| D-146 | Convert builds proper order lines (in quotation order) and keeps the quotation's tax type unless told otherwise. New `QuotationConvert` body: order date not before the quotation date, expected delivery not before the order date. |
+| D-147 | Line limits: qty > 0, price ≥ 0, discount and GST 0–100, HSN ≤ 8, description ≤ 500; at least one line; notes and terms ≤ 5000. The variant must be the product's ("Line n: …"). Valid until can't be before the date, on create or edit. |
+| D-148 | Detail page shows the lines (product, SKU, qty, price, disc, GST, total) and the tax summary. Actions by status and permission: Edit, Mark as Sent, Approve, Reject (Yes/No), Convert to Order, View Sales Order. An action's refusal shows in a dismissible banner. The PDF refreshes after a change. New `POST /sales/quotations/{id}/reject` (`sales.approve`). |
+| D-149 | 404 for an unknown quotation; 409 naming the current status for a wrong-state action; list paging page ≥ 1, size 1–200. |
+| D-150 | List fetches every page, then filters, searches and sorts on screen; tab counts; dates formatted; error with Try again. |
+| D-151 | New Quotation rebuilt on `ModalShell`: variant and Disc % per line, client checks, the server's reason on a refusal, running totals, product defaults (unit, HSN, GST), better price suggestion, all customers and products, opens the new quotation after saving. |
+| D-152 | `PdfDocumentPage` gains `errorStatus`, `errorText`, `onRetry` and `backLabel`; shared `errorStatus` / `retryUnlessClientError` in `lib/api-error.ts`. |
+
+**Retest (16 Dec 2026):**
+- `quotations.mjs`: 75 of 75. This covers sending, editing, converting through the UI (it opens the new order) and the converted page's link to its order.
+- No console errors.
+
+**Backend test:** `tests/test_quotations_qa.py` checks:
+- every line and date limit;
+- paging;
+- totals for intrastate and interstate quotations;
+- 409 and 404 errors;
+- reject;
+- convert: the tax type is kept, the lines and SKU come across, the order links back, and a quotation converts only once;
+- after converting, no edits;
+- company isolation.
+
+**Full backend suite:** 149 of 149 passed (one test per process).
+
+**Test data:** QA Co A now has "QA Cust …" customers and their quotations (QT00011 onward), and the sales orders converted from them. QA Co B has "QA Cust B …" customers.
+
+## 35. Fixes for pages 57–58: sales orders (16 Dec 2026)
+
+| Defect | Fix |
+|---|---|
+| D-153 | `SOItemCreate` / `SalesOrderCreate` limits as listed; the variant is checked ("Line n: …"). Convert now explains an old quotation line the order can't take ("Line n of this quotation can't go on an order (…). Fix the quotation first.") instead of failing. |
+| D-154 | New `PATCH /sales/orders/{id}`; 404 / 409 errors with the order number and status; paging limits; stock-check quantity > 0. |
+| D-155 | List fetches every page; search (order, customer, buyer PO, status); every column sortable; Buyer PO and Delivered % columns; tab counts; no Processing tab; error with Try again. |
+| D-156 | New Sales Order on `ModalShell` with the shared line editor; PO quantity and tolerance checked; the stock check uses the variant; opens the new order after saving. |
+| D-157 | Detail page as described in the table above, plus the not-found state and Back label (D-152). |
+
+**Retest (16 Dec 2026):**
+- `orders.mjs`: 69 of 69. This includes Edit, Cancel (asks first), and Create Delivery Challan opening the challan form with the order chosen.
+- `quotations.mjs` rerun after moving to the shared editor: 75 of 75.
+
+**Backend test:** `tests/test_sales_orders_qa.py` checks:
+- every line and header limit;
+- the PO tolerance;
+- paging and stock-check limits;
+- edit and its date check;
+- cancel once, then 409, and no edits after;
+- 404 for an unknown order;
+- company isolation.
+
+`tests/test_sku_coverage.py` was rerun and passes.
+
+## 36. Fixes for pages 59–60: delivery challans (16 Dec 2026)
+
+| Defect | Fix |
+|---|---|
+| D-158 | `create_delivery` checks the order's status, the date, each line's order and product, and the pending quantity per order line before any stock moves. Messages: "Sales order SO… is completed, so nothing more can be delivered on it.", "Only 3 of that order line is left to deliver, but 5 was entered.", "Line 1 isn't a line of sales order SO…". |
+| D-159 | Product, variant (SKU) and unit come from the order line; the price too unless sent. The form sends the variant. |
+| D-160 | `DeliveryCreate` / `DeliveryItemCreate` limits; 404 for an unknown order; paging limits. Challans now carry `sales_order_number`. |
+| D-161 | The order list offers confirmed and partial orders with something pending. Lines default to pending, 0 leaves a line, and stock is shown for the SKU. More than pending is blocked. |
+| D-162 | List rebuilt (every page, search, Order/Purpose/Qty columns, purpose tabs, error state, labelled packing-slip button). The packing-slip download is shared (`components/sales/packing-slip.ts`). |
+| D-163 | Modal on `ModalShell` with labels, limits, plain numbers, the shared error parser and shortage figures. |
+| D-164 | Detail page: not-found state, Back label, order link, packing and weight summary, Packing Slip button, plain quantities. |
+
+**Retest (16 Dec 2026):**
+- `deliveries.mjs`: 52 of 52.
+- `orders.mjs`: 69 of 69. Its Create Delivery Challan check opens this form with the order chosen.
+
+**Backend test:** `tests/test_deliveries_qa.py` checks:
+- refusals leave stock untouched;
+- two challan lines can't add up past the pending quantity;
+- the ordered SKU leaves (another variant doesn't) at the order line's price;
+- the order goes partial, then completed;
+- a completed or cancelled order takes nothing;
+- paging limits;
+- company isolation.
+
+`test_cross_tenant_routes` was rerun and passes.
+
+## 37. Fixes for pages 61–62: invoices (16 Dec 2026)
+
+| Defect | Fix |
+|---|---|
+| D-165 | `create_invoice_from_delivery` locks the order, then refuses goods already billed. Messages: "Challan DC… is already on invoice INV….", "Sales order SO… is already invoiced in full on INV….", "Sales order SO… is already being billed by challan (INV…). Invoice its other challans instead." Older challan invoices saved without their order are found through the challan. |
+| D-166 | The customer comes from the challan (or order); a different one is refused. A challan from another order is refused. A challan invoice always records its order. |
+| D-167 | A challan or an order is required; unknown ones are 404; a draft or cancelled order can't be invoiced whole. A challan's amounts are rounded to the paisa. |
+| D-168 | `InvoiceCreate`: due date ≥ invoice date; notes ≤ 5,000. The service refuses an invoice dated before its challan (or order). |
+| D-169 | List paging limits (page ≥ 1, size 1–200); status must be unpaid, partial, paid or cancelled. Invoices now carry `sales_order_number` and `delivery_number`. |
+| D-170 | New Invoice: bill a challan or a whole order. Picking one fills in the customer and order. The lists follow the customer and leave out invoiced challans and cancelled, invoiced or challan-billed orders; the purpose is shown for non-sale challans. The taxable value, GST and total are shown before saving. The due date follows the customer's credit days (the customer list now returns `credit_days`) until set by hand. |
+| D-171 | List rebuilt: every page, search (invoice, customer, order, challan), Order, Challan and Due columns, readable dates, overdue marked, tabs with counts (Overdue replaces the never-used Cancelled), error with Try again. |
+| D-172 | Modal on `ModalShell`, labelled Close, shared `parseApiError`, the problem shown before saving; opens the new invoice after saving. |
+| D-173 | Detail: not-found state, Back label, due date, paid, taxable and GST split, overdue note, notes, links to the order and challan. |
+| D-174 | Invoice PDF lines for a challan use the order line's price, discount and HSN, so they add up to the taxable amount. |
+
+**Retest (16 Dec 2026):** `invoices.mjs` 63 of 63, run twice.
+
+**Backend test:** `tests/test_invoices_qa.py` checks:
+- a challan bills qty × the order price, less discount, plus GST, and records its order;
+- the refusals above (twice, wrong customer, wrong order, nothing to bill, dates, notes, unknown ids);
+- an order is billed whole or by challan, once; a cancelled order can't be;
+- only the good invoices are saved;
+- the PDF line carries the discount;
+- paging and status limits;
+- company isolation.
+
+`test_deliveries_qa`, `test_sales_orders_qa`, `test_quotations_qa`, `test_cross_tenant_routes`, `test_purchase_sku` and the six `test_sku_coverage` tests were rerun and pass.
+
+## 38. Fixes for pages 63–64: sales returns (16 Dec 2026)
+
+| Defect | Fix |
+|---|---|
+| D-175 | `SalesReturnItemCreate.quantity` must be more than 0. The remaining check sums every line for the same challan line, in this return and earlier ones: "Only 1 of that challan line is left to return (delivered 3, already returned 2), but 2 was entered." |
+| D-176 | `create_sales_return` locks the challan and checks everything before any stock moves. On a challan return every line must be that challan's ("Line 1 isn't a line of challan DC…"), and its product, SKU and unit come from the challan line (a different one sent is refused). The customer comes from the challan; a different one is refused. The date can't be before the challan. A challan line can't be used in a return with no challan. A return with no challan still needs a customer, product and unit, a variant of that product, and a warehouse to restock. |
+| D-177 | Items min 1 (422); reason ≤ 500, notes ≤ 5,000, line notes ≤ 500; 404 for an unknown challan; paging limits. Returns carry `delivery_number`; the PDF shows "Against challan". |
+| D-178 | List rebuilt: every page, search (return, customer, challan, reason), Challan, Qty and Disposition columns, readable dates, error with Try again, a labelled PDF button that marks a failure. |
+| D-179 | Modal on `ModalShell` with labelled Close and the shared error parser (a field error no longer crashes it). Only challans with something left to return are offered, with the returnable count. Lines show Delivered / Returned / Left with plain numbers. More than is left is blocked with a reason. Disposition is a `SearchableSelect`. The variant is sent. Opens the new return after saving. |
+| D-180 | Detail: not-found state, Back label, challan link, pieces and stock value, plain quantities, ₹ costs, notes. |
+
+**Retest (16 Dec 2026):**
+- `returns.mjs`: 55 of 55, run twice.
+- `deliveries.mjs` 52 of 52 and `invoices.mjs` 63 of 63 rerun; they share the challan data.
+
+**Backend test:** `tests/test_returns_qa.py` checks:
+- refusals leave stock untouched: zero, negative, more than delivered, another challan's line, another product, a non-returnable line, the wrong customer, an early date, no lines, two lines adding up past the challan, an unknown challan;
+- a return sent without the variant brings the delivered SKU back, not the plain product;
+- scrap is recorded without stock, and nothing more than is left can come back;
+- paging limits;
+- company isolation.
+
+`test_deliveries_qa`, `test_invoices_qa` and `test_cross_tenant_routes` were rerun and pass.
+
+**D-181 (found while cleaning up page 61's test data), Medium:** sales and finance documents were numbered "count of rows + 1". After any row is removed, the next save reuses a number that still exists and fails with a 500 on the unique index, for good. Purchase already numbers after the highest number used. Sales (QT, SO, DC, SR, INV) and finance (REC, VPY, CN, DN) now do the same. `test_invoices_qa` deletes an invoice and checks the next one saves with a new, highest number; with the old rule that check fails.
+
+**Follow-up on page 52:** the Sales hub's Returns card said returns come "with credit notes"; they don't (credit notes are raised in Finance). The text now reads "Goods customers send back against a challan — put back into stock or written off".
+
+## 39. Fixes for pages 65–67: Finance hub and customer payments (16 Dec 2026)
+
+Page 65 (the hub) had no defects.
+
+| Defect | Fix |
+|---|---|
+| D-182 | `create_payment` checks everything before saving: the customer exists; each invoice is this customer's, not cancelled, dated on or before the receipt, and takes no more than its balance. The invoices are locked while the receipt is applied. `PaymentCreate`: amount > 0; each allocation > 0; an invoice only once; allocations no more than the amount. Message example: "Invoice INV… has only ₹110.00 left to pay, but ₹250.00 was applied." |
+| D-183 | Amount 15,2; reference and bank account ≤ 100; notes ≤ 5,000; 404 for an unknown customer or invoice; paging limits. |
+| D-184 | Receipt lines carry `invoice_number`; receipts carry `applied_amount` and `advance_amount`. The receipt PDF shows the applied and advance amounts when part is an advance. |
+| D-185 | New Receipt form: customer (with what each owes), date, amount, mode (searchable), reference, bank account, notes. The customer's open invoices are listed oldest first with balance; the amount is applied oldest first, and can be changed per invoice ("Apply oldest first again" restores it). Applied and advance totals are shown. Over-balance, over-amount and invoices dated after the receipt are blocked with a reason. Opens the new receipt. A new `GET /finance/open-invoices` (finance.view) lets finance users without Sales access use it. |
+| D-186 | List rebuilt: every page, search (receipt, customer, reference, invoice), Invoices and Advance columns, readable dates and modes, error with Try again. |
+| D-187 | Detail: not-found state, Back label, reference, bank account, the invoices settled (linked) with amounts, the applied total and the advance, notes. |
+
+**Retest (16 Dec 2026):**
+- `payments.mjs`: 63 of 63, run twice.
+- `finance-hub.mjs`: 9 of 9.
+
+**Backend test:** `tests/test_payments_qa.py` checks:
+- the refusals above leave every invoice unpaid;
+- unknown invoice or customer → 404;
+- part payment, then one receipt settling two invoices with an ₹80 advance;
+- a paid invoice takes nothing more;
+- open invoices for a finance-only user;
+- paging limits;
+- company isolation.
+
+**Full backend suite (16 Dec 2026):** 153 of 153, one test per process. `test_size_charts_qa` failed once only because the backend was restarted while it ran, and passes on rerun. `test_payments_qa` and `test_cross_tenant_routes` were run after the Finance changes and pass.
+
+## 40. Fixes for pages 68–69: vendor payments (16 Dec 2026)
+
+| Defect | Fix |
+|---|---|
+| D-188 | `create_vendor_payment` checks everything before saving: the vendor exists; each GRN is this vendor's, not cancelled or draft, dated on or before the payment, and takes no more than its balance. The GRNs are locked while the payment is applied. `VendorPaymentCreate`: amount > 0; each allocation > 0; a GRN only once; allocations no more than the amount. Message example: "GRN GRN00006 has only ₹210.00 left to pay, but ₹250.00 was applied." |
+| D-189 | Amount 15,2; reference and bank account ≤ 100; notes ≤ 5,000; 404 for an unknown vendor or GRN; paging limits. |
+| D-190 | Payment lines carry `entry_number`; payments carry `applied_amount` and `advance_amount`. The voucher PDF shows the applied and advance amounts when part is an advance. |
+| D-191 | New Payment form, sharing one component with New Receipt (`components/finance/settle-payment-modal.tsx`): vendor (with what each is owed), date, amount, mode, reference, bank account, notes; the vendor's unpaid GRNs oldest first, applied oldest first and editable per GRN; applied and advance totals; blocks with a reason; opens the new payment. A new `GET /finance/open-bills` (finance.view) lists unpaid GRNs for finance users without Purchase access. |
+| D-192 | List rebuilt as D-186, with a GRNs column. |
+| D-193 | Detail: not-found state, Back label, readable mode, reference, bank account, the GRNs settled (linked) with amounts, the applied total and the advance, notes. |
+| D-194 | GRN output, open bills, Purchase summary, GRN register, Payable ageing and the AI assistant's vendor-outstanding tool work out the balance as total − paid, and leave out cancelled GRNs. GRN create sets the balance; GRN edit updates the balance and payment status, and refuses to go below what's paid: "₹X is already paid against GRN N, so its value can't go below that…". |
+
+**Retest (16 Dec 2026):**
+- `vendor-payments.mjs`: 63 of 63, run twice.
+- `payments.mjs`: 63 of 63 again, after the receipt form moved to the shared component.
+
+**Backend test:** `tests/test_vendor_payments_qa.py` checks:
+- the refusals above leave every GRN unpaid;
+- unknown GRN or vendor → 404;
+- a new GRN owes its total;
+- part payment, then one payment settling two GRNs with a ₹30 advance;
+- a paid GRN takes nothing more;
+- a paid GRN can't be edited below what's paid;
+- open bills for a finance-only user;
+- Payable ageing and Purchase summary are right even when the stored balance is stale;
+- paging limits;
+- company isolation.
+
+A mutation check confirmed the test fails if Payable ageing goes back to the stored balance.
+
+## 41. Fixes for pages 70–71: credit notes (16 Dec 2026)
+
+| Defect | Fix |
+|---|---|
+| D-195 | `CreditNoteCreate`: total > 0; amounts ≥ 0; the total must be taxable + GST (to the paisa); IGST or equal CGST + SGST, not both. `create_credit_note` checks the customer exists and, against an invoice: this customer's, not cancelled, dated on or before the note, the same kind of GST as the invoice, and no more than it still owes. The invoice is locked while the note is saved. Message example: "Invoice INV… has only ₹168.00 left to pay, so a credit note against it can't be ₹420.00. Leave the invoice out to keep it as credit on the customer's account." |
+| D-196 | Amounts 15,2; reason ≤ 500; notes ≤ 5,000; 404 for an unknown customer or invoice; paging limits. |
+| D-197 | A credit note against an invoice takes its total off the invoice's balance and sets its status (partial, or paid when nothing is left). Receipts (`create_payment`) and `GET /finance/open-invoices` now use the stored balance, so they see credits. The invoice output carries `credited_amount` on its detail; the invoice page and PDF show "Credit notes" when there are any. |
+| D-198 | Credit notes carry `invoice_number`; the PDF says "None — credit on account" when there's no invoice. |
+| D-199 | New Credit Note form as recommended. The GST rate and type follow the invoice when one is chosen (worked out from its tax); otherwise the rate is a searchable dropdown with a CGST + SGST / IGST choice. `GET /finance/open-invoices` also returns each invoice's taxable amount and tax so the form can do this. |
+| D-200 | List rebuilt: every page, search, Invoice/Reason/Taxable/GST/Total columns, readable dates, error with Try again. |
+| D-201 | Detail: not-found state, Back label, invoice link, taxable and GST split, reason, notes. |
+
+**Retest (16 Dec 2026):**
+- `credit-notes.mjs`: 62 of 62, run twice.
+- `payments.mjs`: 63 of 63 again, after receipts moved to the stored balance.
+
+**Backend test:** `tests/test_credit_notes_qa.py` checks:
+- the refusals above save nothing and leave the invoice at ₹210;
+- unknown invoice or customer → 404;
+- a ₹42 note leaves ₹168 owed, shown on the invoice and in open invoices;
+- a receipt can then take only ₹168, which settles the invoice;
+- a settled invoice can't be credited;
+- a note on account saves and both show in the ledger;
+- paging limits;
+- company isolation.
+
+`test_payments_qa` passes on the stored-balance change.
+
+**Full backend suite (16 Dec 2026, before this page):** 155 of 155, one test per process, including `test_vendor_payments_qa`.
+
+## 42. Change request: Send early from a production lot (16 Dec 2026)
+
+**Request:** a client sometimes wants one SKU of a lot urgently, so the worker sends those pieces before the other SKUs are finished. The lot should stay open until every SKU has gone, and the price of the early pieces should be kept for the lot's ROI.
+
+**Decisions (agreed 16 Dec 2026):**
+- It is a lot dispatch, not a sales challan (most lots have no sales order).
+- Once a lot has an early send, it can't be marked completed until every planned SKU is received or sent. Close early (with a reason) still overrides.
+- Each send's own price counts for those pieces; the rest of the lot uses the lot price, else the sales order price or MRP.
+
+**What changed:**
+
+| Area | Change |
+|---|---|
+| Data | Migration `091_lot_dispatches` (additive): `lot_dispatches` (number LDS00001…, date, customer, warehouse, notes) and `lot_dispatch_lines` (output, product, SKU, quantity, selling price per piece, stock-out). Row security on both; both registered for the company guard. |
+| Send | `POST /production/lots/{id}/dispatches`: the lot must be open; the customer must be this company's (else 404); lines need quantity > 0 and price ≥ 0, one per SKU, SKUs of the lot's product. Each line is recorded as the lot's output (`create_outputs`, same checks and costing), then issued straight out of that same batch (`reference_type = lot_dispatch`), so stock is unchanged and the ledger shows in and out. |
+| Costing | `_cost_lot_outputs` treats a batch whose only other movement is its own early-send issue as untouched, so sent pieces (issue included) are re-costed as the lot's cost per piece settles. |
+| Progress | `GET /production/lots/{id}/sku-progress`: per SKU, planned (colour × size from the part colours, largest part; else the lot's sizes), received (first quality + rejected), sent early, short. |
+| Close gate | `advance_lot_status` to completed is refused while any SKU is short, on lots with an early send. Message example: "3 SKUs are still short: …-M-Black (0 of 10), … Record or send them, or use Close early." |
+| ROI | `compute_lot_cost_summary`: revenue = sent pieces × their own price + the remaining first-quality pieces at the usual price. Price per piece is the weighted result. Source reads e.g. "Early sends + set on lot". `dispatched_qty` and `dispatched_revenue` added to the cost summary. |
+| Lot page | "Send early" cart (customer with add-new, warehouse, date; per SKU Planned / Received / Sent / Left, Qty, Price per piece defaulting to the lot price; cart total; blocks with the reason; server errors shown). "Sent early" card listing each send with lines and amounts. "SKU progress" card with short rows highlighted. ROI panel line "Sent early: N pcs · ₹X". The completion refusal shows in the existing "Not ready to advance yet" box. |
+| Other | A product with no unit falls back to the pieces unit, as Record Output does. Delete was already refused for a lot with output. `test_sku_coverage` now lists the two new line schemas (both carry product name and SKU). |
+
+**Harness `lot-dispatch.mjs` (local QA Co A / B), 62 of 62, run twice.** It covers:
+- API refusals (no lines, zero quantity, negative or missing price, a SKU of another product, a repeated SKU, long notes, huge quantity) saving nothing;
+- 404 for an unknown customer, another company's customer, an unknown lot; company B can't send from, or read, A's lot; a view-only user gets 403;
+- the cart: rows, default price, the customer dropdown (options, no other company's customers, search, add-new opens the customer form with the typed name, cancel, clear), the warehouse dropdown (all options, search), blocks with reasons, totals, the over-planned warning, a server error shown, nothing saved on failure;
+- after a send: the card, SKU progress, output recorded, stock unchanged, ROI line;
+- completing blocked with the short list, then allowed once the rest is recorded; ROI at close ₹287.50 a piece (10 × ₹250 + 30 × ₹300 over 40) against ₹200 cost;
+- no Send early on a completed lot; the API refuses it; the lot can't be deleted.
+
+**Backend test:** `tests/test_lot_dispatch.py`:
+- `test_send_early_keeps_stock_price_and_lot_open`: net stock unchanged; the sent pieces re-costed from ₹333.33 to ₹125 as the rest comes in; ROI ₹281.25 (30 × ₹250 + 50 × ₹300 over 80) with source "Early sends + set on lot"; a foreign SKU, a repeated SKU, an unknown customer or lot are refused; completing refused while M is short, allowed after; no send from a completed lot; close early bypasses the gate on a second lot.
+- `test_send_early_line_rules`: zero, negative or missing quantity and price, and an empty cart, are refused by the schema.
+- Mutation check: removing the gate, or ignoring the send price in ROI, makes the test fail.
+
+**Local QA data left in place:** lots LOT/26/0024–0028 ("QA Send Tee …" styles), sends LDS00001–LDS00006, customers "QA LDS Cust …" (A) and "QA LDS B Cust …" (B).
+
+## 43. Fixes for pages 72–73: debit notes (16 Dec 2026)
+
+| Defect | Fix |
+|---|---|
+| D-202 | `create_debit_note` checks the vendor exists and, against a GRN: this vendor's, payable, dated on or before the note, and no more than it still owes. The GRN is locked while the note is saved. Message example: "GRN GRN… has only ₹210.00 left to pay, so a debit note against it can't be ₹420.00. Leave the GRN out to keep it on the vendor's account." |
+| D-203 | `DebitNoteCreate`: total > 0 (15,2); reason ≤ 500; notes ≤ 5,000. 404 for an unknown vendor or GRN; paging limits. |
+| D-204 | New `app/services/payables.py`: what's owed on a GRN = total − paid − debit notes (`OWED_SQL`, `owed_expr`, `owed`, `settle`). Used by the GRN list and detail, open bills, vendor payments (which set the GRN's balance and status), payable ageing, purchase summary, GRN register and the AI tool `query_vendor_outstanding`. The GRN edit guard now counts debit notes: "GRN N already has ₹X paid and ₹Y in debit notes against it, so its value can't go below ₹Z (this change makes it ₹T)." |
+| D-205 | Debit notes carry `entry_number`. |
+| D-206 | New Debit Note form as recommended; the GRN picker shows what's left and the bill number; the balance after the note is previewed. |
+| D-207 | List rebuilt: every page, search, GRN/Reason/Amount columns, readable dates, error with Try again. |
+| D-208 | Detail: not-found state (no retry on 4xx), Back label, GRN link, reason, notes. |
+
+**Retest (16 Dec 2026):** `debit-notes.mjs` 55 of 55, run twice. `test_vendor_payments_qa`, `test_credit_notes_qa`, `test_payments_qa`, `test_purchase_sku` and `test_cross_tenant_routes` pass on the shared balance change.
+
+**Backend test:** `tests/test_debit_notes_qa.py` checks:
+- the refusals above save nothing and leave the GRN at ₹210;
+- unknown GRN or vendor → 404;
+- a ₹42 note leaves ₹168 owed on the GRN, in open bills and in payable ageing;
+- a GRN edit below paid + debited is refused, naming the debit notes;
+- a payment can then take only ₹168, which settles the GRN; a settled GRN can't be debited;
+- a note on account saves and both show in the vendor ledger;
+- paging limits; company isolation.
+
+Mutation check: ignoring debit notes in what's owed makes the test fail.
+
+**Full backend suite (16 Dec 2026, after pages 70–73 and Send early):** 158 of 158, one test per process; `test_debit_notes_qa` was added after and passes on its own.
+
+## 44. Fixes for page 74: GST, and GST on GRNs (16 Dec 2026)
+
+| Defect | Fix |
+|---|---|
+| D-209 | Migration `092_grn_gst` (additive): `purchase_entry_items.gst_rate` and `purchase_entries.intrastate`; GRNs that already carry tax get their rate filled from their own amounts (imported GRNs locally have no lines, so none changed). A GRN line's GST % is the one given on the line, else the PO line's, else none. IGST or CGST + SGST follows the PO when it carries tax, else the vendor's GSTIN state against the company's, else CGST + SGST. The GRN's CGST/SGST/IGST are set and its total is taxable + GST, which is what's owed to the vendor. Editing a GRN works it out again (a line's GST % can be changed); a GRN with no lines keeps its amounts. GST % must be 0–100. The GRN output carries the tax split; the GRN form has a GST % per line (from the PO line; for a picked product, its GST rate when the vendor has a GSTIN, else 0) and Taxable / GST / GRN total; the GRN edit form has a GST % column and the three totals; the GRN page shows Taxable, GST and Total; the GRN PDF lists CGST/SGST/IGST. |
+| D-210 | Cards show tax: Output tax (sales tax less credit-note tax, with the split underneath), Input tax credit (GST on GRNs), Net GST payable or Credit carried forward. While loading or after a failure they show "…" or "—", not ₹0.00. |
+| D-211 | New `GET /finance/gst/credit-notes` (date, number, invoice, customer, GSTIN, taxable, CGST/SGST/IGST, total); a Credit notes tab; their tax comes off output tax. |
+| D-212 | Period dropdown (the last 24 months, this month by default, and Custom range with From / To). Every GST endpoint refuses From after To (422). |
+| D-213 | Registers in date order; cancelled invoices and credit notes, and draft or cancelled GRNs, left out; readable dates; search (number, party, GSTIN); a totals row; Download CSV; tabs "Sales (output tax)", "Credit notes", "Purchases (input tax)"; error with Try again. |
+
+**Retest (16 Dec 2026):** `gst.mjs` 45 of 45, run twice. It also covers the GRN GST: ₹525 on a 5% PO, ₹1,120 with IGST on an interstate 12% PO, a rate given on a GRN line without a PO, rates below 0 or over 100 refused, an edit to 12% (₹112), the bill paid in full, and an edit that would take it below what's paid refused. No regressions: `po-grn-edit-delete.mjs` 13/13, `grn-sku.mjs` 8/8, `vendor-payments.mjs` 63/63, `debit-notes.mjs` 55/55; the 41 GRN-related backend tests pass.
+
+**Backend test:** `tests/test_gst_qa.py` checks the GRN GST cases above (PO rate, IGST, a line rate over the PO's, no PO with and without a rate, bad rates, edit, paid guard, a GRN with no lines keeping its amounts), the registers (GRN tax in the purchase register, date order, From after To refused on all three, a credit note on account with its tax), company isolation and 403 without finance access. Mutation check: zeroing GRN tax makes it fail.
+
+**What this changes for users:** from now on a GRN's total includes the vendor's GST, so the amount owed to the vendor, vendor payments and payable ageing include it too. GRNs saved before this change keep their amounts (no GST); a GST % can be added to them by editing the GRN.
+
+## 45. Fixes for page 119: Reports hub (16 Dec 2026)
+
+| Defect | Fix |
+|---|---|
+| D-214 | Search matches title, description and category; the input is labelled "Search reports". |
+
+**Retest (16 Dec 2026):** `reports-hub.mjs` 9 of 9, run twice (it now also checks that "finance" finds the finance reports). Frontend-only change, so no backend test.
+
+## 46. Fixes for page 120: Purchase Report (16 Dec 2026)
+
+| Defect | Fix |
+|---|---|
+| D-215 | Local calendar dates (`todayString()`, local first of month) on the Purchase, Sales and GST reports, the dashboard, the lot page forms (9 places), the GRN form and the PO form. `ReportPage` already used local dates. |
+| D-216 | `purchase_summary` returns `debited_amount` (debit notes not cancelled); the page shows a Debit notes column and card, so Total − Paid − Debit notes = Payable. |
+| D-217 | `_period()` in `endpoints/reports.py`: every dated report (18 endpoints, plus the GST summary) answers 422 "The From date is after the To date." |
+| D-218 | The page is built on `ReportPage`, with the chart kept between the totals and the table (new `extra` slot). `ReportPage` now has, for all its pages: a search box over the rows ("Search this report"; totals, CSV and PDF follow the search, and the PDF says what was searched); an error message with Try again (no retries on 403 / 404 / 422); readable dates for plain date columns and in the PDF subtitle; "Nothing matches …" when a search finds nothing. Vendor type reads "Supplier", not "supplier". |
+| D-219 | Draft and cancelled GRNs are left out of the whole purchase summary. |
+
+**Retest (16 Dec 2026):** `purchases-report.mjs` 18 of 18, run twice. It now also checks that search narrows to the vendor, that the cards follow the search (₹525 / ₹100 / ₹42 / ₹383), the Debit notes column and the no-match message. `report-pages-smoke.mjs` loads the 18 other non-CRM pages built on `ReportPage`: all load with the search box and no console errors. The invoice and quotation registers still show one ISO date column each (their own renderers, as before); that is left for pages 121+. Backend test `tests/test_reports_qa.py` (debit notes in the row, draft and cancelled GRNs left out, From after To refused on 8 reports, isolation, 403) passes; it fails with each fix removed (status filter, debit-note column, period check). Full backend suite before this change: 160 of 160.
+
+## 47. Fixes for pages 121–123: PO register, GRN register, vendor payable ageing (16 Dec 2026)
+
+| Defect | Fix |
+|---|---|
+| D-220 | The PO register's Status options come from `PO_STATUS_LABEL`: Draft, Approved, Part received, Received, Awaiting close approval, Closed, Cancelled. |
+| D-221 | The `status` parameter accepts only real statuses (PO: draft, approved, partial, received, close_requested, closed, cancelled; GRN: draft, confirmed, posted, cancelled); anything else is 422. |
+| D-222 | Status column on both registers (labels and badges as on the PO list). The GRN register adds Paid, Debit notes and a payment-status badge, with cards for GRN value, paid, debit notes and balance. Cancelled POs and GRNs are left out unless Cancelled is picked; a cancelled GRN's balance is ₹0. |
+| D-223 | Expected date is formatted. |
+| D-224 | The registers and ageing return each row's id; the PO or GRN number links to the document. |
+| D-225 | The GRN Status options are Received (confirmed), Imported (posted) and Cancelled. |
+| D-226 | Ageing counts days from `business_today()` instead of the database's `CURRENT_DATE`, and leaves draft and cancelled GRNs out. It adds a Days column and a card for each bucket (0–30, 31–60, 61–90, 90+), showing the amount and GRN count. |
+
+**Retest (16 Dec 2026):** `purchasing-reports.mjs` 48 of 48, run twice. That covers the three vendor dropdowns (options, search, pick, Clear), the status options, picking Part received, links, columns, totals and buckets. Backend test `tests/test_reports_qa.py::test_purchasing_registers_and_ageing` passes. It fails with each of six fixes removed in turn:
+- cancelled GRNs hidden;
+- a cancelled GRN owes ₹0;
+- the business date;
+- drafts left out of ageing;
+- status validation;
+- cancelled POs hidden.
+
+The same `CURRENT_DATE` issue is in receivable ageing, job-work outstanding and lead ageing; each is handled with its own page.
+
+## 48. Fixes for pages 124–127: inventory reports (16 Dec 2026)
+
+| Defect | Fix |
+|---|---|
+| D-227 | Stock summary: one row per SKU (variant) and warehouse, SKU = the variant SKU, value = Σ quantity × direction × unit cost. QA Co A now shows ₹1,05,975.84 in 26 rows, the same as the Stock page. |
+| D-228 | Type and Material options come from the product kinds (`KIND_LABELS`: Yarn, Fabric, Trims, Packing, Other, Finished Good) and show those labels in the table. The API accepts only those kinds (422 otherwise). |
+| D-229 | `_hide_value()`: without `inventory.value`, stock value (summary, ageing) and unit cost (lot register) come back empty. Those pages then drop the money columns, totals, CSV columns and value charts. The stock movement report also drops its cost columns (its API already left them out). |
+| D-230 | `ReportPage` has a `paged` option that fetches every page (500 a time). The stock movement report uses it: 325 of 325 this month. Type options are the real movement types with the Transaction Log's labels. The CSV has an In / Out column. |
+| D-231 | Lot register: Product and SKU columns, the lot number links to the lot, and the "Received" date (and the period filter) use the lot's received date, else its creation date in IST. |
+| D-232 | Stock ageing is rebuilt on `ReportPage`, with the bucket cards and charts kept (charts only with `inventory.value`). It adds Warehouse and Age filters (server-side; unknown buckets are 422), search, CSV, PDF and an error state with Try again. Rows are per SKU, warehouse and batch, and the batch links to its lot. Value = Σ quantity × direction × unit cost; dates are formatted; ages count from `business_today()`. |
+
+**Retest (16 Dec 2026):** `inventory-reports.mjs` 27 of 27, run twice. Ageing still differs from the Stock page by the three negative batch balances of QA Fabric 30s SJ R2 (−9 m, −₹912.57), left by earlier QA tests. Ageing lists only batches holding stock, so this is expected. Backend test `tests/test_reports_qa.py::test_inventory_reports_value_stock_like_the_stock_page` passes. It fails with each of seven fixes removed in turn:
+- the catalogue-price value;
+- the value gate;
+- the received date;
+- the business date;
+- type validation;
+- the bucket filter;
+- the ageing value.
+
+## 49. Fixes for pages 128–131: production reports (16 Dec 2026)
+
+| Defect | Fix |
+|---|---|
+| D-233 | The production report is rebuilt on `ReportPage` (period, Status filter, search, CSV, PDF, error state), with the cards, the planned-vs-actual chart and the efficiency gauge kept. The cards are Lots, In production (cutting + checking + packing), Completed and Avg efficiency. The API takes a period (the lot's IST date) and a status, leaves cancelled lots out unless asked, and returns the id; lot numbers link to the lot. |
+| D-234 | The lot costing register reads the lots of the period in the query (IST date, customer, style, status; cancelled only when asked), not the newest 1,000. It accepts only real statuses and returns the id; the lot number links. |
+| D-235 | Material consumption returns issued, returned, wastage and used (issued − returned), with cost = used × unit cost, matching the lot costing. The page shows SKU, Issued, Returned, Used and Cost of used, and links the issue and the lot. MIS00007's line now reads 4 kg, ₹472. |
+| D-236 | Job-work Stage options are the real stage types: Cutting, Making (stitching, printing, fusing…), Checking (QC), Finishing (ironing), Packing. Only those are accepted. Ages count from `business_today()`, and the lot number links. |
+
+**Retest (16 Dec 2026):** `production-reports.mjs` 27 of 27, run twice. That includes the Style dropdown on the lot costing register (options, search, Clear), and LOT/26/0028's costing equalling the lot page's. Backend test `tests/test_reports_qa.py::test_production_reports` passes. It fails with each of seven fixes removed in turn:
+- the IST lot date (both reports);
+- leaving cancelled lots out (both reports);
+- the used cost;
+- the business date;
+- stage validation.
+
+## 50. Fixes for pages 132–136: sales reports (16 Dec 2026)
+
+| Defect | Fix |
+|---|---|
+| D-237 | The sales summary is rebuilt on `ReportPage` (search, totals, CSV, PDF, error state), with the revenue chart kept. It adds a Credit notes column (non-cancelled credit notes against each invoice) and a card for it, and leaves cancelled invoices out (this also corrects the dashboard figure that reads the same API). Customer type is readable. |
+| D-238 | Order book Status options: Draft, Confirmed, Processing, Part delivered, Completed, Cancelled; only those are accepted. Cancelled orders show only when picked. It adds a Status column, links the order number and formats the expected delivery date. |
+| D-239 | AR ageing counts from `business_today()`. Invoices before their due date read "Not due" (0 days); overdue ones are 1–30 / 31–60 / 61–90 / 90+ days, with a Days overdue column. It adds a Credit notes column and cards for received and credit notes, a Status column, formatted due dates, status validation and a link to the invoice. Cancelled invoices show only when picked, owing ₹0. |
+| D-240 | Quotation Status options: Draft, Sent, Approved, Rejected, Converted; only those are accepted. It formats Valid until, uses status badges, and links the quotation and the order it became. |
+| D-241 | Sales by product counts live orders only (no drafts or cancelled). Revenue is before GST, with GST and Total columns and cards beside it, and the column is headed "Code". |
+
+**Retest (16 Dec 2026):** `sales-reports.mjs` 31 of 31, run twice. That includes the order book's Customer dropdown (options, search, pick, Clear) and by-product quantity equalling the live order book (240 pieces).
+
+The two "QA CN … 72695" customers are left out of the add-up checks. They carry the invalid credit notes made before the page 70–71 fixes: CN00001–CN00013, which include ₹0, −₹42 and more than owed, and CN00008 on another customer's invoice. The report adds those notes correctly, but they can't reconcile, and the validation from §41 now refuses notes like them.
+
+Backend test `tests/test_reports_qa.py::test_sales_reports` passes. It fails with each of eight fixes removed in turn:
+- cancelled invoices in the summary;
+- the Not due bucket;
+- the business date;
+- cancelled orders in the order book;
+- cancelled orders in by-product;
+- revenue before GST;
+- status validation;
+- a cancelled invoice owing ₹0.
+
+## 51. Fixes for pages 137–141: finance registers and GST report (16 Dec 2026)
+
+| Defect | Fix |
+|---|---|
+| D-242 | The receipt and payment registers offer the modes a payment can have (`PAYMENT_MODES`: NEFT, RTGS, UPI, Cheque, Cash, Other) and show them by name. The API accepts only those (`PaymentMode`), so "card" or a typo is a 422. Each row returns its id, and the number opens the receipt (`/finance/payments/{id}`) or the vendor payment (`/finance/vendor-payments/{id}`). |
+| D-243 | Cancelled credit and debit notes are left out of both registers. Each note links to itself, and to its invoice or GRN; a note with neither reads "On account". The credit-note register adds Taxable and GST columns, with cards for taxable, GST and total. |
+| D-244 | The GST report uses the GST page's rules: output tax leaves out cancelled invoices, input tax leaves out draft and cancelled GRNs, and non-cancelled credit notes are added by month. The API returns `summary` per month (output, credit notes, net output, input, net payable) with `output`, `credit_notes` and `input`. The page is rebuilt with these parts. Cards: output GST, less credit notes, input GST, and net GST payable (or "credit" when input is higher). A monthly net-output vs input chart. Tabs: Summary, Sales (GSTR-1), Credit notes and Purchases (ITC). Months read "Dec 2026". A CSV of the tab shown, and a failed load with Try again. The dashboard reads the same `output` / `input` lists, so it no longer counts cancelled documents either. |
+
+**Retest (16 Dec 2026):** `finance-reports.mjs` 28 of 28, run twice. It covers the Customer and Vendor dropdowns (search, pick filters, Clear), the mode options, every link, and the GST report against the GST page: output ₹611.00, credit notes ₹69.50, input ₹1,070.00, so net output is ₹541.50 and the month has a ₹528.50 credit.
+
+Backend test `tests/test_reports_qa.py::test_finance_reports` passes. It fails with each of seven fixes removed in turn:
+- cancelled invoices in output tax;
+- draft GRNs in input tax;
+- a net that ignores credit notes;
+- cancelled credit notes in the GST report;
+- cancelled credit notes in the register;
+- cancelled debit notes in the register;
+- any payment mode accepted.
+
+## 52. Fixes for page 146: Dashboard (16 Dec 2026)
+
+There is a new endpoint, `GET /reports/dashboard`, which works out every dashboard figure on the server in the business calendar. Each section is returned only to users who may see it: money needs `reports.view`, lots and runs need `production.view`, material lots need `materials.view`, and orders to ship need `sales.view`. Any other section comes back as null.
+
+| Defect | Fix |
+|---|---|
+| D-245 | Revenue this month = invoices this business month before GST (not cancelled), less credit notes (not cancelled). The card says "Invoiced before GST, less credit notes" and opens the sales report. |
+| D-246 | Receivable = the balance of every open invoice, any date, counting only balances above zero (as AR ageing). Payable = what each confirmed or imported GRN still owes, any date, above zero (as payable ageing): ₹20,300, equal to the ageing report. Each card opens its ageing report. |
+| D-247 | Open lots = lots in cutting, checking or packing, any date (20). Recent lots are the 8 newest lots that aren't cancelled, each opening `/production/lots/{id}`. "All lots" and "View all" open Production Lots. |
+| D-248 | Yarn and fabric count lots with stock left (2 and 72). Dispatch = sales orders confirmed, processing or part delivered (59), and opens Sales Orders. Production shows lots in cutting; QC & Pack shows lots checking or packing. |
+| D-249 | The chart takes the server's monthly series: January to this month, zero-filled, keyed `YYYY-MM` and labelled from that key, so no time-zone shift. Revenue is before GST less credit notes; purchases are GRNs before GST. |
+| D-250 | A failed load shows the error with Try again; the money cards don't show ₹0. A user without `reports.view` sees no money cards, chart or customer panels, just "You don't have access to reports", but still sees lots and the pipeline. The customer panels have their own Couldn't load / Try again. |
+
+**Retest (16 Dec 2026):** `dashboard.mjs` 15 of 15, run twice. Every figure equals the app's own lists:
+- revenue ₹10,430 (₹12,220 invoiced − ₹1,790 credit notes);
+- receivable ₹8,524;
+- payable ₹20,300;
+- open lots 20;
+- yarn 2 and fabric 72 lots in stock;
+- 59 orders to ship.
+
+The chart's December point carries December's figures. A lot link lands on its lot. The failed load and the viewer (no `reports.view`) behave as above, with no console errors.
+
+The ₹710 gap between receivable netted with negatives (₹7,814) and above-zero balances (₹8,524) comes from the invalid pre-fix credit notes (CN00001–CN00013, see §50). The payable gap (₹19,044 vs ₹20,300) comes from overpaid GRNs made before the payment and debit-note checks: GRN00002, GRN00004 and GRN00014.
+
+Backend test `tests/test_reports_qa.py::test_dashboard` passes. It fails with each of nine fixes removed in turn:
+- revenue counted with GST;
+- credit notes ignored;
+- receivable for this year only;
+- receivable netting negative balances;
+- payable netting overpaid GRNs;
+- open lots as cutting only;
+- material lots counted without stock;
+- cancelled orders to ship;
+- the money section shown without `reports.view`.
+
+## 53. Fixes for page 147: AI Assistant (16 Dec 2026)
+
+| Defect | Fix |
+|---|---|
+| D-251 | All 10 tools run against the real columns: <ul><li>`reference_type`</li><li>`expected_delivery`</li><li>`legal_name`</li><li>`created_at` as "started on"</li><li>style `code` / `name`</li><li>`order_date`</li><li>`expected_date`</li></ul>Deleted POs are left out. Stock and movements show the SKU. Every tool runs through `run_tool` in a savepoint, so a failing query becomes an error message to the model and the rest of the chat still works. A `limit` from the model is clamped to 1–20, even when it isn't a number. Name searches take `%` and `_` literally. |
+| D-252 | `TOOL_PERMISSIONS` gives each tool its page's rights: <ul><li>stock and movements need `inventory.view`;</li><li>sales orders need `sales.view`;</li><li>outstanding invoices need `finance.view` or `sales.view`;</li><li>revenue needs `finance.view` or `reports.view`;</li><li>vendor payables need `finance.view` or `purchase.view`;</li><li>POs need `purchase.view`;</li><li>lots need `production.view`.</li></ul>Without the right, the tool returns "The user doesn't have access to this information", and every specialist's prompt tells the model to say so and never guess. |
+| D-253 | These now follow the report rules: <ul><li>**Outstanding:** the open balance on invoices that aren't cancelled, with days overdue from the business date. It totals ₹8,524, equal to the dashboard and AR ageing.</li><li>**Revenue:** before GST, less credit notes, cancelled left out: ₹10,430, with GST and the invoiced total beside it.</li><li>**Vendor payables:** what each confirmed or imported GRN still owes, ₹20,300, equal to payable ageing.</li></ul>Tool descriptions list the real statuses for orders, lots and POs. |
+| D-254 | Routing matches whole words. Phrases come first: purchase order, sales order, credit note and so on. Finance takes receivable, payable, outstanding, revenue, GST and owe. All six suggestions reach the right specialist; "summary report" goes to the general assistant. |
+| D-255 | A message must be 1–2,000 characters after trimming, and the conversation id at most 64 (422 otherwise). If the model provider or the agent fails, the API returns 503 "The AI assistant is unavailable right now. Try again in a minute." The page shows the server's message in red and puts the question back in the box. The input is limited to 2,000 characters. Enter doesn't send while an IME is composing. The input, Send and New conversation are labelled. |
+
+**Retest (16 Dec 2026):** `ai-assistant.mjs` 12 of 12, run twice. It made two real model calls per run:
+- "Which production lots are in progress?" was answered with the real open lots (previously a 500).
+- The viewer asked for revenue and was told they don't have access; no figure was given (previously ₹12,831).
+
+It also checked validation, a mocked provider failure, the kept question, New conversation and console errors. Every tool was also run directly on QA Co A, and the figures matched the dashboard and ageing reports.
+
+Backend tests in `tests/test_ai_assistant_qa.py` (3; no model is called):
+- `test_questions_reach_the_right_specialist`
+- `test_tools_follow_the_report_rules_and_permissions`
+- `test_chat_refuses_bad_messages_and_explains_a_failure`
+
+They fail with each of eleven fixes removed in turn:
+- the old sales columns;
+- no permission check;
+- no savepoint;
+- outstanding as the invoice total;
+- cancelled invoices outstanding;
+- revenue without credit notes;
+- draft GRNs in payables;
+- deleted POs listed;
+- substring routing;
+- no message limits;
+- no 503.
+
+The existing chat-history test still passes.

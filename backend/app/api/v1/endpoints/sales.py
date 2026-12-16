@@ -3,7 +3,7 @@ from datetime import date, datetime, timezone
 from decimal import Decimal
 from uuid import UUID
 
-from fastapi import APIRouter, HTTPException, Response
+from fastapi import APIRouter, HTTPException, Query, Response
 from sqlalchemy import func, select
 from sqlalchemy.orm import selectinload
 
@@ -21,13 +21,14 @@ from app.schemas.sales import (
     NatureOfBusinessOut,
     PriceHistoryOut, PriceListCreate, PriceListItemCreate, PriceListItemOut,
     PriceListItemUpdate, PriceListOut, PriceListUpdate, PriceResolveOut,
-    QuotationCreate, QuotationItemOut, QuotationOut, QuotationUpdate,
+    QuotationConvert, QuotationCreate, QuotationItemOut, QuotationOut, QuotationUpdate,
     SalesOrderCreate, SalesOrderOut, SalesOrderUpdate, SOItemOut, StockCheckOut,
     SalesReturnCreate, SalesReturnOut, SalesReturnItemOut,
 )
 from app.services.inventory import InventoryService
 from app.services.packing_slip import packing_slip_filename, render_packing_slip_pdf
 from app.services.pricing import PricingService
+from app.services.finance import FinanceService
 from app.services.sales import SalesService, QuantityValidationError
 from app.services.sku import attach_skus
 
@@ -86,6 +87,7 @@ def _so_out(so: SalesOrder) -> SalesOrderOut:
 def _delivery_out(d: Delivery) -> DeliveryOut:
     return DeliveryOut(
         id=d.id, delivery_number=d.delivery_number, sales_order_id=d.sales_order_id,
+        sales_order_number=d.sales_order.order_number if "sales_order" in d.__dict__ and d.sales_order else None,
         customer_id=d.customer_id,
         customer_name=d.customer.legal_name if d.customer else None,
         warehouse_id=d.warehouse_id, delivery_date=d.delivery_date, status=d.status,
@@ -159,6 +161,8 @@ async def _enrich_delivery_out(db: DBSession, d: Delivery, out: DeliveryOut) -> 
 def _sales_return_out(r: SalesReturn) -> SalesReturnOut:
     return SalesReturnOut(
         id=r.id, return_number=r.return_number, delivery_id=r.delivery_id,
+        # Only when the caller loaded it (list, detail, create do).
+        delivery_number=r.delivery.delivery_number if "delivery" in r.__dict__ and r.delivery else None,
         customer_id=r.customer_id,
         customer_name=r.customer.legal_name if r.customer else None,
         return_date=r.return_date, reason=r.reason, status=r.status, notes=r.notes,
@@ -171,6 +175,9 @@ def _invoice_out(inv: Invoice) -> InvoiceOut:
         id=inv.id, invoice_number=inv.invoice_number, customer_id=inv.customer_id,
         customer_name=inv.customer.legal_name if inv.customer else None,
         sales_order_id=inv.sales_order_id, delivery_id=inv.delivery_id,
+        # Only when the caller loaded them (list, detail, create do).
+        sales_order_number=inv.sales_order.order_number if "sales_order" in inv.__dict__ and inv.sales_order else None,
+        delivery_number=inv.delivery.delivery_number if "delivery" in inv.__dict__ and inv.delivery else None,
         invoice_date=inv.invoice_date, due_date=inv.due_date, status=inv.status,
         subtotal=inv.subtotal, taxable_amount=inv.taxable_amount,
         cgst_amount=inv.cgst_amount, sgst_amount=inv.sgst_amount, igst_amount=inv.igst_amount,
@@ -248,11 +255,32 @@ async def update_customer(customer_id: UUID, body: CustomerUpdate, db: DBSession
 
 # ── Quotations ────────────────────────────────────────────────────────────────
 
+async def _check_line_variants(db, items) -> None:
+    """A line's variant must be one of its product's variants."""
+    for n, it in enumerate(items, 1):
+        if it.variant_id is None:
+            continue
+        owner = (await db.execute(select(ProductVariant.product_id).where(ProductVariant.id == it.variant_id))).scalar_one_or_none()
+        if owner != it.product_id:
+            raise HTTPException(422, f"Line {n}: that variant isn't one of the chosen product's variants")
+
+
+async def _quotation_or_404(svc: SalesService, quotation_id: UUID, company_id: UUID) -> Quotation:
+    q = await svc.get_quotation(quotation_id, company_id)
+    if not q:
+        raise HTTPException(404, "Quotation not found")
+    return q
+
+
+def _wrong_state(q: Quotation, action: str, allowed: str) -> HTTPException:
+    return HTTPException(409, f"Quotation {q.quotation_number} is {q.status}, so it can't be {action}. Only a {allowed} quotation can be.")
+
+
 @router.get("/quotations")
 async def list_quotations(
     db: DBSession, user: AuthUser,
     status: str | None = None, customer_id: UUID | None = None,
-    page: int = 1, page_size: int = 50,
+    page: int = Query(1, ge=1), page_size: int = Query(50, ge=1, le=200),
 ):
     user.require("sales.view")
     svc = SalesService(db)
@@ -266,8 +294,7 @@ async def list_quotations(
 @router.post("/quotations", status_code=201)
 async def create_quotation(body: QuotationCreate, db: DBSession, user: AuthUser):
     user.require("sales.create")
-    if not body.items:
-        raise HTTPException(400, "Quotation must have at least one item")
+    await _check_line_variants(db, body.items)
     svc = SalesService(db)
     q = await svc.create_quotation(body, user.company_id, user.user_id)
     return ApiResponse(success=True, data=await _with_skus(db, _quotation_out(q)))
@@ -276,10 +303,7 @@ async def create_quotation(body: QuotationCreate, db: DBSession, user: AuthUser)
 @router.get("/quotations/{quotation_id}")
 async def get_quotation(quotation_id: UUID, db: DBSession, user: AuthUser):
     user.require("sales.view")
-    svc = SalesService(db)
-    q = await svc.get_quotation(quotation_id, user.company_id)
-    if not q:
-        raise HTTPException(404, "Quotation not found")
+    q = await _quotation_or_404(SalesService(db), quotation_id, user.company_id)
     return ApiResponse(success=True, data=await _with_skus(db, _quotation_out(q)))
 
 
@@ -287,9 +311,10 @@ async def get_quotation(quotation_id: UUID, db: DBSession, user: AuthUser):
 async def update_quotation(quotation_id: UUID, body: QuotationUpdate, db: DBSession, user: AuthUser):
     user.require("sales.edit")
     svc = SalesService(db)
+    current = await _quotation_or_404(svc, quotation_id, user.company_id)
     q = await svc.update_quotation(quotation_id, body, user.company_id)
     if not q:
-        raise HTTPException(400, "Quotation not found or not editable")
+        raise _wrong_state(current, "edited", "draft or sent")
     return ApiResponse(success=True, data=await _with_skus(db, _quotation_out(q)))
 
 
@@ -297,9 +322,10 @@ async def update_quotation(quotation_id: UUID, body: QuotationUpdate, db: DBSess
 async def send_quotation(quotation_id: UUID, db: DBSession, user: AuthUser):
     user.require("sales.edit")
     svc = SalesService(db)
+    current = await _quotation_or_404(svc, quotation_id, user.company_id)
     q = await svc.send_quotation(quotation_id, user.company_id)
     if not q:
-        raise HTTPException(400, "Quotation not found or already sent")
+        raise _wrong_state(current, "marked as sent", "draft")
     return ApiResponse(success=True, data=await _with_skus(db, _quotation_out(q)))
 
 
@@ -307,39 +333,53 @@ async def send_quotation(quotation_id: UUID, db: DBSession, user: AuthUser):
 async def approve_quotation(quotation_id: UUID, db: DBSession, user: AuthUser):
     user.require("sales.approve")
     svc = SalesService(db)
+    current = await _quotation_or_404(svc, quotation_id, user.company_id)
     q = await svc.approve_quotation(quotation_id, user.company_id, user.user_id)
     if not q:
-        raise HTTPException(400, "Quotation not found or not approvable")
+        raise _wrong_state(current, "approved", "draft or sent")
     return ApiResponse(success=True, data=await _with_skus(db, _quotation_out(q)))
 
 
-class ConvertBody(QuotationUpdate):
-    from datetime import date as _date
-    order_date: _date
-    expected_delivery: _date | None = None
-    intrastate: bool = True
+@router.post("/quotations/{quotation_id}/reject")
+async def reject_quotation(quotation_id: UUID, db: DBSession, user: AuthUser):
+    """The buyer turned the quote down."""
+    user.require("sales.approve")
+    svc = SalesService(db)
+    current = await _quotation_or_404(svc, quotation_id, user.company_id)
+    q = await svc.reject_quotation(quotation_id, user.company_id)
+    if not q:
+        raise _wrong_state(current, "marked as rejected", "draft, sent or approved")
+    return ApiResponse(success=True, data=await _with_skus(db, _quotation_out(q)))
 
 
 @router.post("/quotations/{quotation_id}/convert")
-async def convert_quotation(quotation_id: UUID, body: ConvertBody, db: DBSession, user: AuthUser):
+async def convert_quotation(quotation_id: UUID, body: QuotationConvert, db: DBSession, user: AuthUser):
     user.require("sales.create")
     svc = SalesService(db)
+    current = await _quotation_or_404(svc, quotation_id, user.company_id)
     so = await svc.convert_quotation_to_so(
         quotation_id, user.company_id, user.user_id,
         body.order_date, body.expected_delivery, body.intrastate,
     )
     if not so:
-        raise HTTPException(400, "Quotation not found or not convertible")
+        raise _wrong_state(current, "converted to an order", "draft, sent or approved")
     return ApiResponse(success=True, data=await _with_skus(db, _so_out(so)))
 
 
 # ── Sales Orders ──────────────────────────────────────────────────────────────
 
+async def _order_or_404(svc: SalesService, so_id: UUID, company_id: UUID) -> SalesOrder:
+    so = await svc.get_sales_order(so_id, company_id)
+    if not so:
+        raise HTTPException(404, "Sales order not found")
+    return so
+
+
 @router.get("/orders")
 async def list_sales_orders(
     db: DBSession, user: AuthUser,
     status: str | None = None, customer_id: UUID | None = None,
-    page: int = 1, page_size: int = 50,
+    page: int = Query(1, ge=1), page_size: int = Query(50, ge=1, le=200),
 ):
     user.require("sales.view")
     svc = SalesService(db)
@@ -353,8 +393,7 @@ async def list_sales_orders(
 @router.post("/orders", status_code=201)
 async def create_sales_order(body: SalesOrderCreate, db: DBSession, user: AuthUser):
     user.require("sales.create")
-    if not body.items:
-        raise HTTPException(400, "Sales order must have at least one item")
+    await _check_line_variants(db, body.items)
     svc = SalesService(db)
     try:
         so = await svc.create_sales_order(body, user.company_id, user.user_id)
@@ -366,7 +405,7 @@ async def create_sales_order(body: SalesOrderCreate, db: DBSession, user: AuthUs
 @router.get("/orders/stock-check")
 async def check_order_stock(
     db: DBSession, user: AuthUser,
-    product_id: UUID, quantity: Decimal, variant_id: UUID | None = None,
+    product_id: UUID, quantity: Decimal = Query(gt=0), variant_id: UUID | None = None,
 ):
     """Informational only (ERP Upgrade §2) - never blocks order creation.
     Lets the Sales Order form show Ordered/Available/Committed/Remaining
@@ -391,10 +430,18 @@ async def check_order_stock(
 @router.get("/orders/{so_id}")
 async def get_sales_order(so_id: UUID, db: DBSession, user: AuthUser):
     user.require("sales.view")
+    so = await _order_or_404(SalesService(db), so_id, user.company_id)
+    return ApiResponse(success=True, data=await _with_skus(db, _so_out(so)))
+
+
+@router.patch("/orders/{so_id}")
+async def update_sales_order(so_id: UUID, body: SalesOrderUpdate, db: DBSession, user: AuthUser):
+    user.require("sales.edit")
     svc = SalesService(db)
-    so = await svc.get_sales_order(so_id, user.company_id)
+    current = await _order_or_404(svc, so_id, user.company_id)
+    so = await svc.update_sales_order(so_id, body, user.company_id)
     if not so:
-        raise HTTPException(404, "Sales order not found")
+        raise HTTPException(409, f"Sales order {current.order_number} is {current.status}, so it can't be edited.")
     return ApiResponse(success=True, data=await _with_skus(db, _so_out(so)))
 
 
@@ -402,9 +449,11 @@ async def get_sales_order(so_id: UUID, db: DBSession, user: AuthUser):
 async def cancel_sales_order(so_id: UUID, db: DBSession, user: AuthUser):
     user.require("sales.edit")
     svc = SalesService(db)
+    current = await _order_or_404(svc, so_id, user.company_id)
     so = await svc.cancel_sales_order(so_id, user.company_id)
     if not so:
-        raise HTTPException(400, "Sales order cannot be cancelled in its current status")
+        why = " Part of it has been delivered." if current.status == "partial" else ""
+        raise HTTPException(409, f"Sales order {current.order_number} is {current.status}, so it can't be cancelled.{why} Only a confirmed order can be.")
     return ApiResponse(success=True, data=await _with_skus(db, _so_out(so)))
 
 
@@ -414,7 +463,7 @@ async def cancel_sales_order(so_id: UUID, db: DBSession, user: AuthUser):
 async def list_deliveries(
     db: DBSession, user: AuthUser,
     status: str | None = None, sales_order_id: UUID | None = None,
-    page: int = 1, page_size: int = 50,
+    page: int = Query(1, ge=1), page_size: int = Query(50, ge=1, le=200),
 ):
     user.require("sales.view")
     svc = SalesService(db)
@@ -428,11 +477,11 @@ async def list_deliveries(
 @router.post("/deliveries", status_code=201)
 async def create_delivery(body: DeliveryCreate, db: DBSession, user: AuthUser):
     user.require("sales.create")
-    if not body.items:
-        raise HTTPException(400, "Delivery must have at least one item")
     svc = SalesService(db)
     try:
         d = await svc.create_delivery(body, user.company_id, user.user_id)
+    except LookupError as e:
+        raise HTTPException(404, str(e))
     except ValueError as e:
         raise HTTPException(400, str(e))
     # BusinessRulesError (insufficient stock) is left to the global handler
@@ -457,7 +506,8 @@ async def get_delivery(delivery_id: UUID, db: DBSession, user: AuthUser):
 @router.get("/returns")
 async def list_sales_returns(
     db: DBSession, user: AuthUser,
-    customer_id: UUID | None = None, page: int = 1, page_size: int = 50,
+    customer_id: UUID | None = None,
+    page: int = Query(1, ge=1), page_size: int = Query(50, ge=1, le=200),
 ):
     user.require("sales.view")
     svc = SalesService(db)
@@ -469,11 +519,13 @@ async def list_sales_returns(
 @router.post("/returns", status_code=201)
 async def create_sales_return(body: SalesReturnCreate, db: DBSession, user: AuthUser):
     user.require("sales.create")
-    if not body.items:
-        raise HTTPException(400, "A return must have at least one item")
+    # Lines not taken from a challan: the variant must be the product's.
+    await _check_line_variants(db, [i for i in body.items if not i.delivery_item_id])
     svc = SalesService(db)
     try:
         r = await svc.create_sales_return(body, user.company_id, user.user_id)
+    except LookupError as e:
+        raise HTTPException(404, str(e))
     except QuantityValidationError as e:
         raise HTTPException(422, str(e))
     return ApiResponse(success=True, data=await _with_skus(db, _sales_return_out(r)))
@@ -584,13 +636,17 @@ async def get_packing_slip(delivery_id: UUID, db: DBSession, user: AuthUser):
 
 # ── Invoices ──────────────────────────────────────────────────────────────────
 
+INVOICE_STATUSES = ("unpaid", "partial", "paid", "cancelled")
+
 @router.get("/invoices")
 async def list_invoices(
     db: DBSession, user: AuthUser,
     status: str | None = None, customer_id: UUID | None = None,
-    page: int = 1, page_size: int = 50,
+    page: int = Query(1, ge=1), page_size: int = Query(50, ge=1, le=200),
 ):
     user.require("sales.view")
+    if status and status not in INVOICE_STATUSES:
+        raise HTTPException(422, f"Status must be one of: {', '.join(INVOICE_STATUSES)}")
     svc = SalesService(db)
     invoices, total = await svc.list_invoices(
         user.company_id, status=status, customer_id=customer_id, page=page, page_size=page_size,
@@ -603,7 +659,10 @@ async def list_invoices(
 async def create_invoice(body: InvoiceCreate, db: DBSession, user: AuthUser):
     user.require("sales.create")
     svc = SalesService(db)
-    inv = await svc.create_invoice_from_delivery(body, user.company_id, user.user_id)
+    try:
+        inv = await svc.create_invoice_from_delivery(body, user.company_id, user.user_id)
+    except LookupError as e:
+        raise HTTPException(404, str(e))
     return ApiResponse(success=True, data=_invoice_out(inv))
 
 
@@ -614,12 +673,47 @@ async def get_invoice(invoice_id: UUID, db: DBSession, user: AuthUser):
     inv = await svc.get_invoice(invoice_id, user.company_id)
     if not inv:
         raise HTTPException(404, "Invoice not found")
-    return ApiResponse(success=True, data=_invoice_out(inv))
+    out = _invoice_out(inv)
+    out.credited_amount = await FinanceService(db).credited_on(inv.id)
+    return ApiResponse(success=True, data=out)
 
 
 # ── Price Lists (Phase 7) ──────────────────────────────────────────────────────
 # Catalogue/customer-specific pricing — items always reference the real ERP
 # Product/ProductVariant master, never a separate CRM-only product table.
+
+async def _price_list_name_free(db, company_id, name: str, exclude_id=None) -> None:
+    q = select(PriceList.id).where(PriceList.company_id == company_id, func.lower(PriceList.name) == name.lower())
+    if exclude_id:
+        q = q.where(PriceList.id != exclude_id)
+    if (await db.execute(q)).first():
+        raise HTTPException(409, f"A price list named “{name}” already exists")
+
+
+async def _make_only_default(db, company_id, keep_id) -> None:
+    """Only one price list is the default: marking one clears the rest."""
+    others = (await db.execute(select(PriceList).where(
+        PriceList.company_id == company_id, PriceList.is_default.is_(True), PriceList.id != keep_id,
+    ))).scalars().all()
+    for other in others:
+        other.is_default = False
+
+
+async def _check_price_item(db, company_id, item) -> None:
+    """The variant must be the product's, the customer this company's, and the ranges in order."""
+    if item.variant_id is not None:
+        owner = (await db.execute(select(ProductVariant.product_id).where(ProductVariant.id == item.variant_id))).scalar_one_or_none()
+        if owner != item.product_id:
+            raise HTTPException(422, "That variant isn't one of the chosen product's variants")
+    if item.customer_id is not None:
+        ok = (await db.execute(select(Customer.id).where(Customer.id == item.customer_id, Customer.company_id == company_id))).scalar_one_or_none()
+        if ok is None:
+            raise HTTPException(404, "Customer not found")
+    if item.max_quantity is not None and item.max_quantity < (item.min_quantity or 0):
+        raise HTTPException(422, "Max qty can't be less than min qty")
+    if item.valid_from and item.valid_to and item.valid_to < item.valid_from:
+        raise HTTPException(422, "Valid to can't be before valid from")
+
 
 @router.get("/price-lists")
 async def list_price_lists(db: DBSession, user: AuthUser):
@@ -644,9 +738,13 @@ async def create_price_list(body: PriceListCreate, db: DBSession, user: AuthUser
     name = body.name.strip()
     if not name:
         raise HTTPException(400, "Price list name is required")
+    await _price_list_name_free(db, user.company_id, name)
     pl = PriceList(company_id=user.company_id, name=name, is_default=body.is_default,
                     valid_from=body.valid_from, valid_to=body.valid_to)
     db.add(pl)
+    await db.flush()
+    if pl.is_default:
+        await _make_only_default(db, user.company_id, pl.id)
     await db.commit()
     await db.refresh(pl)
     return ApiResponse(success=True, data=PriceListOut(
@@ -661,8 +759,19 @@ async def update_price_list(price_list_id: UUID, body: PriceListUpdate, db: DBSe
     pl = result.scalar_one_or_none()
     if not pl:
         raise HTTPException(404, "Price list not found")
-    for field, val in body.model_dump(exclude_unset=True).items():
+    changes = body.model_dump(exclude_unset=True)
+    if changes.get("name") is None:
+        changes.pop("name", None)   # the name can't be cleared
+    if "name" in changes:
+        await _price_list_name_free(db, user.company_id, changes["name"], exclude_id=pl.id)
+    valid_from = changes.get("valid_from", pl.valid_from)
+    valid_to = changes.get("valid_to", pl.valid_to)
+    if valid_from and valid_to and valid_to < valid_from:
+        raise HTTPException(422, "Valid to can't be before valid from")
+    for field, val in changes.items():
         setattr(pl, field, val)
+    if pl.is_default:
+        await _make_only_default(db, user.company_id, pl.id)
     await db.commit()
     await db.refresh(pl)
     return ApiResponse(success=True, data=PriceListOut(
@@ -724,6 +833,7 @@ async def create_price_list_item(price_list_id: UUID, body: PriceListItemCreate,
         unit_price=body.unit_price, discount_pct=body.discount_pct,
         valid_from=body.valid_from, valid_to=body.valid_to,
     )
+    await _check_price_item(db, user.company_id, item)
     db.add(item)
     await db.flush()
     db.add(PriceHistory(
@@ -746,8 +856,13 @@ async def update_price_list_item(item_id: UUID, body: PriceListItemUpdate, db: D
     if not item:
         raise HTTPException(404, "Price list item not found")
     old_price = item.unit_price
-    for field, val in body.model_dump(exclude_unset=True).items():
+    changes = body.model_dump(exclude_unset=True)
+    for required in ("product_id", "unit_price", "min_quantity", "discount_pct"):
+        if required in changes and changes[required] is None:
+            changes.pop(required)   # these can't be cleared, only changed
+    for field, val in changes.items():
         setattr(item, field, val)
+    await _check_price_item(db, user.company_id, item)
     if item.unit_price != old_price:
         db.add(PriceHistory(
             company_id=user.company_id, product_id=item.product_id, variant_id=item.variant_id,

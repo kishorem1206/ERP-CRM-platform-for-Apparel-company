@@ -1,25 +1,17 @@
 "use client";
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Plus, Trash2, Pencil, X } from "lucide-react";
 import api from "@/lib/api";
 import { DataTable, Column } from "@/components/shared/data-table";
 import { SearchableSelect } from "@/components/shared/searchable-select";
-import { Can } from "@/lib/permissions";
+import { Can, usePermissions } from "@/lib/permissions";
+import { parseApiError } from "@/lib/api-error";
 
 const INDIGO = "#0049A7";
 
-interface SizeChartItem { id: string; size_id: string; quantity: string | null; sort_order: number }
+interface SizeChartItem { id: string; size_id: string; size_name: string | null; quantity: string | null; sort_order: number }
 interface SizeChart { id: string; name: string; items: SizeChartItem[] }
-
-function parseApiError(e: unknown, fallback: string): string {
-  const data = (e as { response?: { data?: Record<string, unknown> } })?.response?.data;
-  if (!data) return fallback;
-  const err = data.error;
-  if (typeof err === "string") return err;
-  if (err && typeof (err as { message?: string }).message === "string") return (err as { message: string }).message;
-  return fallback;
-}
 
 let rowSeq = 0;
 function newId() {
@@ -73,21 +65,27 @@ function ChartEditor({ chart, onClose }: { chart: SizeChart | null; onClose: () 
       qc.invalidateQueries({ queryKey: ["size-charts"] });
       onClose();
     },
-    onError: (e: unknown) => setError(parseApiError(e, `Failed to ${isEdit ? "update" : "create"} size chart`)),
+    onError: (e: unknown) => setError(parseApiError(e, `Couldn't save the size chart. Please try again.`)),
   });
+
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => { if (e.key === "Escape" && !document.querySelector("div.fixed.z-\\[10000\\]")) onClose(); };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [onClose]);
 
   return (
     <div className="fixed inset-0 z-50 flex items-start justify-center p-6 overflow-y-auto [&>*]:my-auto bg-black/40 backdrop-blur-[2px]">
       <div className="bg-card border rounded-2xl shadow-2xl w-full max-w-lg max-h-[90vh] overflow-y-auto">
         <div className="flex items-center justify-between px-5 py-4 border-b border-border">
           <h2 className="font-semibold text-base">{isEdit ? "Edit Size Chart" : "New Size Chart"}</h2>
-          <button onClick={onClose} className="text-muted-foreground hover:text-foreground"><X className="h-4 w-4" /></button>
+          <button type="button" onClick={onClose} aria-label="Close" title="Close" className="text-muted-foreground hover:text-foreground"><X className="h-4 w-4" /></button>
         </div>
         <form className="p-5 space-y-4" onSubmit={(e) => { e.preventDefault(); setError(""); mut.mutate(); }}>
           <div>
             <label className="block text-xs font-medium text-muted-foreground mb-1">Chart Name</label>
             <input
-              value={name} onChange={(e) => setName(e.target.value)} placeholder="e.g. T-Shirt Standard"
+              value={name} onChange={(e) => setName(e.target.value)} placeholder="e.g. T-Shirt Standard" maxLength={100}
               className="w-full rounded border border-input bg-background px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-ring"
               required
             />
@@ -103,11 +101,14 @@ function ChartEditor({ chart, onClose }: { chart: SizeChart | null; onClose: () 
                       onChange={(v) => updateRow(r.key, { size_id: v })}
                       placeholder="Select size"
                       accent={INDIGO}
-                      options={(sizes.data ?? []).map((s) => ({ value: s.id, label: s.name }))}
+                      // A size already in this chart isn't offered again.
+                      options={(sizes.data ?? [])
+                        .filter((s) => s.id === r.size_id || !rows.some((o) => o.key !== r.key && o.size_id === s.id))
+                        .map((s) => ({ value: s.id, label: s.name }))}
                     />
                   </div>
                   <input
-                    type="number" step="0.001" value={r.quantity}
+                    type="number" step="0.001" min="0" value={r.quantity}
                     onChange={(e) => updateRow(r.key, { quantity: e.target.value })}
                     placeholder="Quantity"
                     className="w-28 rounded border border-input bg-background px-2 py-1.5 text-sm focus:outline-none focus:ring-2 focus:ring-ring"
@@ -149,20 +150,18 @@ export default function SizeChartsPage() {
   const [editorOpen, setEditorOpen] = useState(false);
   const [editingChart, setEditingChart] = useState<SizeChart | null>(null);
 
-  const { data, isLoading } = useQuery({
+  const { can } = usePermissions();
+  const [actionErr, setActionErr] = useState<string | null>(null);
+  const { data, isLoading, isError, error, refetch } = useQuery({
     queryKey: ["size-charts"],
     queryFn: async () => (await api.get("/production/size-charts")).data.data as SizeChart[],
   });
 
-  const sizes = useQuery({
-    queryKey: ["master-sizes"],
-    queryFn: async () => (await api.get("/master/sizes")).data.data as { id: string; name: string }[],
-  });
-  const sizeById = new Map((sizes.data ?? []).map((s) => [s.id, s.name]));
-
   const deleteMut = useMutation({
     mutationFn: (id: string) => api.delete(`/production/size-charts/${id}`),
+    onMutate: () => setActionErr(null),
     onSuccess: () => qc.invalidateQueries({ queryKey: ["size-charts"] }),
+    onError: (e) => setActionErr(parseApiError(e, "Couldn't delete the size chart. Please try again.")),
   });
 
   const columns: Column<SizeChart & Record<string, unknown>>[] = [
@@ -173,35 +172,35 @@ export default function SizeChartsPage() {
         <div className="flex gap-1.5 flex-wrap">
           {[...row.items].sort((a, b) => a.sort_order - b.sort_order).map((i) => (
             <span key={i.id} className="text-[11px] px-2 py-0.5 rounded bg-muted">
-              {sizeById.get(i.size_id) ?? "—"}{i.quantity ? `: ${Number(i.quantity)}` : ""}
+              {i.size_name ?? "—"}{i.quantity ? `: ${Number(i.quantity)}` : ""}
             </span>
           ))}
           {row.items.length === 0 && <span className="text-muted-foreground text-xs">No sizes</span>}
         </div>
       ),
     },
-    {
+    ...(can("production.edit") || can("production.delete") ? [{
       key: "id", header: "",
       className: "w-24",
-      render: (row) => (
+      render: (row: SizeChart & Record<string, unknown>) => (
         <div className="flex items-center gap-1 justify-end">
-          <button
+          <Can perm="production.edit"><button
             onClick={(e) => { e.stopPropagation(); setEditingChart(row); setEditorOpen(true); }}
             className="p-1.5 rounded-lg text-muted-foreground hover:bg-muted hover:text-foreground"
-            title="Edit"
+            title="Edit" aria-label={`Edit ${row.name}`}
           >
             <Pencil className="h-3.5 w-3.5" />
-          </button>
+          </button></Can>
           <Can perm="production.delete"><button
             onClick={(e) => { e.stopPropagation(); if (confirm(`Delete "${row.name}"?`)) deleteMut.mutate(row.id); }}
             className="p-1.5 rounded-lg text-muted-foreground hover:bg-[#1D0DB0]/10 hover:text-[#1D0DB0]"
-            title="Delete"
+            title="Delete" aria-label={`Delete ${row.name}`}
           >
             <Trash2 className="h-3.5 w-3.5" />
           </button></Can>
         </div>
       ),
-    },
+    } as Column<SizeChart & Record<string, unknown>>] : []),
   ];
 
   return (
@@ -215,17 +214,23 @@ export default function SizeChartsPage() {
             entering quantities from scratch on every style.
           </p>
         </div>
-        <button
+        <Can perm="production.create"><button
           onClick={() => { setEditingChart(null); setEditorOpen(true); }}
           className="flex items-center gap-2 px-4 py-2 rounded-xl text-sm font-semibold text-white transition-all hover:opacity-90 active:scale-95"
           style={{ background: INDIGO }}
         >
           <Plus className="h-4 w-4" /> New Size Chart
-        </button>
+        </button></Can>
       </div>
 
+      {actionErr && (
+        <p role="alert" className="text-sm text-[#1D0DB0] bg-[#1D0DB0]/10 border border-[#1D0DB0]/20 rounded-xl px-4 py-3">{actionErr}</p>
+      )}
+
       <div className="bg-card border border-border rounded-2xl overflow-hidden">
-        <DataTable columns={columns} data={(data ?? []) as (SizeChart & Record<string, unknown>)[]} loading={isLoading} emptyMessage="No size charts yet." />
+        <DataTable columns={columns} data={(data ?? []) as (SizeChart & Record<string, unknown>)[]} loading={isLoading}
+          error={isError ? parseApiError(error, "Couldn't load the size charts.") : null} onRetry={() => refetch()}
+          emptyMessage={can("production.create") ? "No size charts yet. Add one with New Size Chart." : "No size charts yet."} />
       </div>
 
       {editorOpen && <ChartEditor chart={editingChart} onClose={() => setEditorOpen(false)} />}

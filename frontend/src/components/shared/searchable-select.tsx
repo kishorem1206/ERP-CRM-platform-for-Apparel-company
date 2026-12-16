@@ -79,14 +79,15 @@ export function SearchableSelect({
   // Filtered list
   const filtered = query.trim()
     ? options.filter((o) =>
-        o.label.toLowerCase().includes(query.toLowerCase()) ||
+        // A missing label must not break the search for every other option.
+        (o.label ?? "").toLowerCase().includes(query.toLowerCase()) ||
         (o.meta ?? "").toLowerCase().includes(query.toLowerCase())
       )
     : options;
 
   const typed = query.trim();
   const canCreate = !!onCreate && !!typed &&
-    !options.some((o) => o.label.trim().toLowerCase() === typed.toLowerCase());
+    !options.some((o) => (o.label ?? "").trim().toLowerCase() === typed.toLowerCase());
 
   async function create() {
     if (!onCreate || !canCreate || creating) return;

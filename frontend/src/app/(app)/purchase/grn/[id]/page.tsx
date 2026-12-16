@@ -27,6 +27,7 @@ interface GRNLine {
   rejected_qty: string;
   accepted_qty: string;
   unit_price: string;
+  gst_rate?: string;
 }
 
 interface GRN {
@@ -38,6 +39,10 @@ interface GRN {
   invoice_number: string | null;
   invoice_date: string | null;
   notes: string | null;
+  taxable_amount?: string;
+  cgst_amount?: string;
+  sgst_amount?: string;
+  igst_amount?: string;
   total_amount: string;
   items: GRNLine[];
 }
@@ -53,6 +58,7 @@ function EditGRNModal({ grn, onClose, onSaved }: { grn: GRN; onClose: () => void
   const [lines, setLines] = useState(grn.items.map((it) => ({
     id: it.id, product_id: it.product_id, product_name: it.product_name, sku: it.sku, unit_id: it.unit_id,
     received: String(Number(it.received_qty)), rejected: String(Number(it.rejected_qty)), price: String(Number(it.unit_price)),
+    gst: String(Number(it.gst_rate ?? 0)),
   })));
   const [error, setError] = useState("");
 
@@ -71,14 +77,16 @@ function EditGRNModal({ grn, onClose, onSaved }: { grn: GRN; onClose: () => void
       invoice_number: invoiceNumber,
       invoice_date: invoiceDate || null,
       notes,
-      items: lines.map((l) => ({ id: l.id, received_qty: num(l.received), rejected_qty: num(l.rejected), unit_price: num(l.price) })),
+      items: lines.map((l) => ({ id: l.id, received_qty: num(l.received), rejected_qty: num(l.rejected), unit_price: num(l.price), gst_rate: num(l.gst) })),
     }),
     onSuccess: onSaved,
     onError: (e: unknown) => setError(parseApiError(e, "Could not save this GRN.")),
   });
 
   const badLine = lines.find((l) => num(l.rejected) > num(l.received));
-  const total = lines.reduce((sum, l) => sum + Math.max(num(l.received) - num(l.rejected), 0) * num(l.price), 0);
+  const taxable = lines.reduce((sum, l) => sum + Math.max(num(l.received) - num(l.rejected), 0) * num(l.price), 0);
+  const gst = lines.reduce((sum, l) => sum + Math.round(Math.max(num(l.received) - num(l.rejected), 0) * num(l.price) * num(l.gst)) / 100, 0);
+  const badGst = lines.some((l) => num(l.gst) < 0 || num(l.gst) > 100);
   const set = (id: string, patch: Partial<(typeof lines)[number]>) =>
     setLines((prev) => prev.map((l) => (l.id === id ? { ...l, ...patch } : l)));
 
@@ -119,6 +127,7 @@ function EditGRNModal({ grn, onClose, onSaved }: { grn: GRN; onClose: () => void
                     <th className="text-right px-2 py-1.5 font-medium">Rejected</th>
                     <th className="text-right px-2 py-1.5 font-medium">Accepted</th>
                     <th className="text-right px-2 py-1.5 font-medium">Price</th>
+                    <th className="text-right px-2 py-1.5 font-medium">GST %</th>
                   </tr>
                 </thead>
                 <tbody>
@@ -139,13 +148,25 @@ function EditGRNModal({ grn, onClose, onSaved }: { grn: GRN; onClose: () => void
                       <td className="px-2 py-1 text-right">
                         <input type="number" min="0" step="0.01" required value={l.price} onChange={(e) => set(l.id, { price: e.target.value })} className={`${cellInputCls} w-24`} />
                       </td>
+                      <td className="px-2 py-1 text-right">
+                        <input type="number" min="0" max="100" step="0.01" required value={l.gst} aria-label={`GST % ${l.sku ?? l.product_name ?? ""}`}
+                          onChange={(e) => set(l.id, { gst: e.target.value })} className={`${cellInputCls} w-16`} />
+                      </td>
                     </tr>
                   ))}
                 </tbody>
                 <tfoot>
                   <tr className="border-t bg-muted/30">
-                    <td colSpan={5} className="px-2 py-1.5 text-right font-medium">Total (accepted × price)</td>
-                    <td className="px-2 py-1.5 text-right font-semibold tabular-nums">{money(total)}</td>
+                    <td colSpan={6} className="px-2 py-1.5 text-right font-medium">Taxable (accepted × price)</td>
+                    <td className="px-2 py-1.5 text-right tabular-nums">{money(taxable)}</td>
+                  </tr>
+                  <tr className="bg-muted/30">
+                    <td colSpan={6} className="px-2 py-1.5 text-right font-medium">GST</td>
+                    <td className="px-2 py-1.5 text-right tabular-nums">{money(gst)}</td>
+                  </tr>
+                  <tr className="bg-muted/30">
+                    <td colSpan={6} className="px-2 py-1.5 text-right font-medium">Total</td>
+                    <td className="px-2 py-1.5 text-right font-semibold tabular-nums">{money(taxable + gst)}</td>
                   </tr>
                 </tfoot>
               </table>
@@ -156,10 +177,11 @@ function EditGRNModal({ grn, onClose, onSaved }: { grn: GRN; onClose: () => void
               <textarea value={notes} onChange={(e) => setNotes(e.target.value)} rows={2} className={`mt-1 ${inputCls} resize-none`} />
             </div>
             {badLine && <p className="text-xs text-destructive">Rejected can&apos;t be more than received.</p>}
+            {badGst && <p className="text-xs text-destructive">GST % must be between 0 and 100.</p>}
             {error && <p className="text-xs text-destructive">{error}</p>}
             <div className="flex justify-end gap-2 pt-1">
               <button type="button" onClick={onClose} className="px-4 py-1.5 rounded border border-input text-sm hover:bg-muted">Cancel</button>
-              <button type="submit" disabled={save.isPending || !!badLine}
+              <button type="submit" disabled={save.isPending || !!badLine || badGst}
                 className="px-4 py-1.5 rounded bg-primary text-primary-foreground text-sm hover:bg-primary/90 disabled:opacity-60">
                 {save.isPending ? "Saving…" : "Save changes"}
               </button>
@@ -227,6 +249,8 @@ export default function Page() {
           { label: "Vendor", value: data?.vendor_name },
           { label: "Receipt date", value: fmtDate(data?.entry_date) },
           { label: "Vendor invoice", value: data?.invoice_number },
+          { label: "Taxable", value: money(data?.taxable_amount) },
+          { label: "GST", value: data ? money(Number(data.cgst_amount ?? 0) + Number(data.sgst_amount ?? 0) + Number(data.igst_amount ?? 0)) : null },
           { label: "Total", value: money(data?.total_amount) }
         ]}
         actions={

@@ -4,6 +4,7 @@ LangGraph orchestrator for the Apparel ERP AI assistant.
 Graph flow:
   START → orchestrator_node → [specialist routing] → confirmation_node → execute_node → response_node → END
 """
+import re
 from typing import Literal
 
 from langgraph.graph import END, START, StateGraph
@@ -31,22 +32,29 @@ When a user asks about stock levels, sales, production, or wants to create/updat
 use the appropriate tool rather than answering from memory.
 """
 
-INTENT_CATEGORIES = {
-    "inventory": ["stock", "fabric", "yarn", "trim", "warehouse", "transfer", "balance", "ledger"],
-    "sales": ["quotation", "order", "delivery", "invoice", "customer payment"],
-    "purchase": ["purchase order", "po", "vendor", "receipt", "goods"],
-    "production": ["lot", "cutting", "making", "sewing", "finishing", "production", "wip"],
-    "finance": ["payment", "receipt", "outstanding", "overdue", "aging", "expense", "revenue", "income", "earning", "profit", "sales total", "total sales"],
-    "reports": ["report", "summary", "analytics", "export"],
-    "master_data": ["product", "customer", "vendor", "price list", "master"],
-    "crm": ["lead", "opportunity", "follow up", "activity"],
-}
+# Checked in this order; the first that matches a whole word (or phrase) wins. Phrases come first,
+# so "purchase orders" isn't taken by "order" and "credit note" isn't taken by "note".
+INTENT_RULES: list[tuple[str, list[str]]] = [
+    ("purchase", ["purchase orders?", "pos?", "grns?", "goods receipts?"]),
+    ("sales", ["sales orders?", "quotations?", "challans?", "deliver(?:y|ies)"]),
+    ("finance", ["receivables?", "payables?", "outstanding", "overdue", "ag(?:e)?ing", "revenue", "income",
+                 "earnings?", "profit", "gst", "credit notes?", "debit notes?", "payments?", "receipts?",
+                 "total sales", "sales total", "owe[sd]?"]),
+    ("purchase", ["vendors?", "suppliers?", "purchases?"]),
+    ("production", ["lots?", "production", "cutting", "checking", "packing", "stitching", "sewing",
+                    "making", "finishing", "wip", "output"]),
+    ("inventory", ["stock", "inventory", "fabrics?", "yarns?", "trims?", "warehouses?", "transfers?",
+                   "balance", "ledger", "movements?"]),
+    ("sales", ["orders?", "invoices?", "customers?", "sales"]),
+]
+_COMPILED = [(intent, re.compile(r"\b(?:" + "|".join(words) + r")\b")) for intent, words in INTENT_RULES]
 
 
 def detect_intent(message: str) -> str:
-    message_lower = message.lower()
-    for intent, keywords in INTENT_CATEGORIES.items():
-        if any(kw in message_lower for kw in keywords):
+    """The specialist for a question: inventory, sales, purchase, production, finance or general."""
+    text = message.lower()
+    for intent, pattern in _COMPILED:
+        if pattern.search(text):
             return intent
     return "general"
 

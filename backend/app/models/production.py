@@ -557,6 +557,7 @@ class ProductionLot(Base):
     )
     material_issues: Mapped[list["MaterialIssue"]] = relationship(back_populates="production_lot")
     outputs: Mapped[list["ProductionOutput"]] = relationship(back_populates="production_lot")
+    dispatches: Mapped[list["LotDispatch"]] = relationship(back_populates="production_lot", order_by="LotDispatch.created_at")
     additional_costs: Mapped[list["LotAdditionalCost"]] = relationship(back_populates="production_lot", cascade="all, delete-orphan")
     trims: Mapped[list["LotTrim"]] = relationship(back_populates="production_lot", cascade="all, delete-orphan")
     lot_fabrics: Mapped[list["LotFabric"]] = relationship(back_populates="production_lot", cascade="all, delete-orphan")
@@ -1051,3 +1052,41 @@ class ProductionOutput(Base):
     created_by: Mapped[Optional[uuid.UUID]] = mapped_column(UUID(as_uuid=True), ForeignKey("users.id"))
 
     production_lot: Mapped["ProductionLot"] = relationship(back_populates="outputs")
+
+
+class LotDispatch(Base):
+    """Pieces of some SKUs sent to a customer before the lot is finished
+    ("send early"). Each line is received as lot output and taken straight
+    out of stock, with the price it was sold at for the lot's ROI."""
+    __tablename__ = "lot_dispatches"
+
+    id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
+    company_id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), ForeignKey("companies.id"), nullable=False)
+    production_lot_id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), ForeignKey("production_lots.id"), nullable=False)
+    dispatch_number: Mapped[str] = mapped_column(String(50), nullable=False)
+    dispatch_date: Mapped[date] = mapped_column(Date, nullable=False)
+    customer_id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), ForeignKey("customers.id"), nullable=False)
+    warehouse_id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), ForeignKey("warehouses.id"), nullable=False)
+    notes: Mapped[Optional[str]] = mapped_column(Text)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    created_by: Mapped[Optional[uuid.UUID]] = mapped_column(UUID(as_uuid=True), ForeignKey("users.id"))
+
+    production_lot: Mapped["ProductionLot"] = relationship(back_populates="dispatches")
+    lines: Mapped[list["LotDispatchLine"]] = relationship(back_populates="dispatch", cascade="all, delete-orphan")
+    customer: Mapped["Customer"] = relationship(viewonly=True)  # type: ignore[name-defined]
+
+
+class LotDispatchLine(Base):
+    __tablename__ = "lot_dispatch_lines"
+
+    id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
+    company_id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), ForeignKey("companies.id"), nullable=False)
+    dispatch_id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), ForeignKey("lot_dispatches.id", ondelete="CASCADE"), nullable=False)
+    production_output_id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), ForeignKey("production_outputs.id"), nullable=False)
+    product_id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), ForeignKey("products.id"), nullable=False)
+    variant_id: Mapped[Optional[uuid.UUID]] = mapped_column(UUID(as_uuid=True), ForeignKey("product_variants.id"))
+    quantity: Mapped[Decimal] = mapped_column(Numeric(15, 4), nullable=False)
+    selling_price: Mapped[Decimal] = mapped_column(Numeric(15, 2), nullable=False)   # per piece
+    inv_transaction_id: Mapped[Optional[uuid.UUID]] = mapped_column(UUID(as_uuid=True), ForeignKey("inventory_transactions.id"))
+
+    dispatch: Mapped["LotDispatch"] = relationship(back_populates="lines")

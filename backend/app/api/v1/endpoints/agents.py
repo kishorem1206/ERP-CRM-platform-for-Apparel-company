@@ -1,6 +1,8 @@
+import logging
 import uuid
-from fastapi import APIRouter
-from pydantic import BaseModel
+
+from fastapi import APIRouter, HTTPException
+from pydantic import BaseModel, Field, field_validator
 
 from app.agents.history import load_history, owner_of, save_history
 from app.agents.orchestrator import detect_intent
@@ -9,6 +11,9 @@ from app.core.config import settings
 from app.core.llm import get_client
 
 router = APIRouter()
+log = logging.getLogger(__name__)
+
+UNAVAILABLE = "The AI assistant is unavailable right now. Try again in a minute."
 
 GENERAL_SYSTEM = (
     "You are an AI assistant for an Apparel Manufacturing ERP system. "
@@ -20,9 +25,17 @@ GENERAL_SYSTEM = (
 
 
 class ChatRequest(BaseModel):
-    message: str
-    conversation_id: str | None = None
+    message: str = Field(min_length=1, max_length=2000)
+    conversation_id: str | None = Field(default=None, max_length=64)
     confirmed: bool = False
+
+    @field_validator("message")
+    @classmethod
+    def _not_blank(cls, v: str) -> str:
+        v = v.strip()
+        if not v:
+            raise ValueError("Type a question first.")
+        return v
 
 
 class ChatResponse(BaseModel):
@@ -86,14 +99,20 @@ async def chat(body: ChatRequest, user: AuthUser, db: DBSession):
     history = await load_history(owner, conversation_id)
     intent = detect_intent(body.message)
 
-    response_text = await _dispatch(
-        intent=intent,
-        message=body.message,
-        history=history,
-        db=db,
-        company_id=str(user.company_id),
-        permissions=user.permissions,
-    )
+    try:
+        response_text = await _dispatch(
+            intent=intent,
+            message=body.message,
+            history=history,
+            db=db,
+            company_id=str(user.company_id),
+            permissions=user.permissions,
+        )
+    except HTTPException:
+        raise
+    except Exception:  # noqa: BLE001 — the model provider failed or timed out
+        log.exception("AI assistant failed (intent %s)", intent)
+        raise HTTPException(503, UNAVAILABLE)
 
     history.append({"role": "user", "content": body.message})
     history.append({"role": "assistant", "content": response_text})

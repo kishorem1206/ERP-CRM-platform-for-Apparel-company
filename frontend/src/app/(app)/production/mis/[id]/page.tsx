@@ -9,7 +9,7 @@ import api from "@/lib/api";
 import { parseApiError } from "@/lib/api-error";
 import { Can } from "@/lib/permissions";
 import { ModalShell } from "@/components/shared/modal-shell";
-import { formatIndianFull } from "@/lib/format";
+import { formatDate, formatIndianFull, formatRupees } from "@/lib/format";
 
 const INDIGO = "#0049A7";
 
@@ -35,6 +35,8 @@ interface MISItem {
   id: string;
   product_id: string;
   product_name: string | null;
+  product_code?: string | null;
+  sku?: string | null;
   unit_abbreviation: string | null;
   planned_qty: string | null;
   issued_qty: string;
@@ -164,10 +166,18 @@ export default function MISDetailPage() {
   const { id } = useParams<{ id: string }>();
   const [returnItem, setReturnItem] = useState<MISItem | null>(null);
 
-  const { data, isLoading, isError } = useQuery({
+  const { data, isLoading, isError, error, refetch, isFetching } = useQuery({
     queryKey: ["production-mis-detail", id],
     queryFn: () => api.get(`/production/mis/${id}`).then((r) => r.data.data as MISDetail),
+    enabled: !!id,
+    // A missing slip, another company's slip or no access won't fix itself on retry.
+    retry: (count, e) => {
+      const st = (e as { response?: { status?: number } })?.response?.status;
+      return !(st === 403 || st === 404 || st === 422) && count < 2;
+    },
   });
+  const errStatus = (error as { response?: { status?: number } } | null)?.response?.status;
+  const notFound = errStatus === 404 || errStatus === 422;
 
   const card = "rounded-2xl border border-border bg-card p-5";
   const label = "text-[11px] font-semibold uppercase tracking-wider text-muted-foreground";
@@ -175,33 +185,54 @@ export default function MISDetailPage() {
   return (
     <div className="p-8 space-y-6">
       <div className="flex items-center gap-3">
-        <Link href="/production/mis" className="rounded-lg p-2 hover:bg-muted" aria-label="Back">
+        <Link href="/production/mis" className="rounded-lg p-2 hover:bg-muted" aria-label="Back to material issue slips">
           <ArrowLeft className="h-4 w-4" />
         </Link>
         <div className="flex items-center gap-3">
           <div>
             <p className="text-[11px] font-semibold uppercase tracking-widest text-muted-foreground">Material Issue Slip</p>
-            <h1 className="text-2xl font-bold tracking-tight">{data?.issue_number ?? (isLoading ? "Loading…" : "—")}</h1>
+            <h1 className="text-2xl font-bold tracking-tight">{data?.issue_number ?? (isLoading ? "Loading…" : notFound ? "Slip not found" : "—")}</h1>
           </div>
           {data?.status && <StatusDot status={data.status} />}
         </div>
       </div>
 
       {isError ? (
-        <div className={card + " text-sm text-muted-foreground"}>This material issue could not be loaded.</div>
+        <div role="alert" className={card + " text-sm text-muted-foreground space-y-3"}>
+          <p>
+            {notFound
+              ? "This material issue slip was not found. It may have been deleted, or it belongs to another company."
+              : errStatus === 403
+                ? "You don't have permission to view material issue slips."
+                : parseApiError(error, "This material issue could not be loaded.")}
+          </p>
+          {!notFound && errStatus !== 403 && (
+            <button onClick={() => refetch()} disabled={isFetching}
+              className="px-4 py-2 text-sm rounded-xl text-white font-semibold disabled:opacity-50" style={{ background: INDIGO }}>
+              {isFetching ? "Trying…" : "Try again"}
+            </button>
+          )}
+        </div>
       ) : data && (
         <>
           <div className="grid grid-cols-2 gap-3 md:grid-cols-5">
+            <div className={card + " min-w-0"}>
+              <p className={label}>Lot</p>
+              {data.lot_number ? (
+                <Link href={`/production/lots/${data.production_lot_id}`} className="mt-1 block truncate font-semibold hover:underline" style={{ color: INDIGO }}>
+                  {data.lot_number}
+                </Link>
+              ) : <p className="mt-1 font-semibold">—</p>}
+            </div>
             {[
-              ["Lot", data.lot_number],
               ["Stage", data.stage_name],
               ["Warehouse", data.warehouse_name],
-              ["Issue Date", data.issue_date],
+              ["Issue Date", formatDate(data.issue_date)],
               ["Notes", data.notes],
             ].map(([k, v]) => (
               <div key={k as string} className={card + " min-w-0"}>
                 <p className={label}>{k}</p>
-                <p className="mt-1 truncate font-semibold">{(v as string) || "—"}</p>
+                <p className="mt-1 truncate font-semibold" title={(v as string) || undefined}>{(v as string) || "—"}</p>
               </div>
             ))}
           </div>
@@ -231,6 +262,9 @@ export default function MISDetailPage() {
                     <tr key={it.id} className="border-t border-border">
                       <td className="px-4 py-2.5 font-medium">
                         {it.product_name || "—"}
+                        {(it.sku || it.product_code) && (
+                          <span className="block text-[10px] font-normal font-mono text-muted-foreground">SKU {it.sku || it.product_code}</span>
+                        )}
                         {it.material_lot_number && (
                           <span className="ml-2 text-[10px] font-normal text-muted-foreground">from {it.material_lot_number}</span>
                         )}
@@ -245,7 +279,7 @@ export default function MISDetailPage() {
                       <td className="px-4 py-2.5 text-right tabular-nums">{fmtQty(it.used_qty)}</td>
                       <td className="px-4 py-2.5 text-right tabular-nums">{fmtQty(it.returned_qty)}</td>
                       <td className="px-4 py-2.5 text-right tabular-nums">{fmtQty(it.wastage_qty)}</td>
-                      <td className="px-4 py-2.5 text-right tabular-nums">{formatIndianFull(Number(it.unit_cost))}</td>
+                      <td className="px-4 py-2.5 text-right tabular-nums">{formatRupees(it.unit_cost)}</td>
                       <td className="px-4 py-2.5 text-right tabular-nums font-semibold">{formatIndianFull(Number(it.total_cost))}</td>
                       <td className="px-4 py-2.5 text-right">
                         <Can perm="production.edit">

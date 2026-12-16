@@ -8,9 +8,10 @@ import { DataTable, Column } from "@/components/shared/data-table";
 import { StatusBadge } from "@/components/shared/status-badge";
 import { ModalPortal } from "@/components/shared/modal-portal";
 import { SearchableSelect } from "@/components/shared/searchable-select";
-import { DatePicker } from "@/components/shared/date-picker";
+import { DatePicker, todayString } from "@/components/shared/date-picker";
 import { Can, usePermissions } from "@/lib/permissions";
 import { parseApiError } from "@/lib/api-error";
+import { formatRupees as formatINR } from "@/lib/format";
 import { fetchLastRate, lastRateNote } from "@/lib/last-rate";
 import { fmtQty, rangeText, toleranceRange } from "@/lib/po-tolerance";
 import { PickBy, ProductWithSkus, productSkuOptions, skuValue, splitSkuValue } from "@/lib/product-sku-options";
@@ -38,6 +39,7 @@ interface POLine {
   ordered_qty: string;
   received_qty: string;
   unit_price: string;
+  gst_rate?: string | null;
   tolerance_pct: string | null;
 }
 
@@ -50,6 +52,8 @@ interface GRNItem {
   received_qty: string;
   rejected_qty: string;
   unit_price: string;
+  /** GST % on the vendor's bill for this line ("" = the PO line's rate, else none). */
+  gst_rate?: string;
   supplier_batch_no?: string;
   additional_cost?: string;
   ordered_qty?: number;
@@ -104,7 +108,11 @@ const PICK_BY_KEY = "po-pick-by";
 const initialPickBy = (): PickBy =>
   typeof window !== "undefined" && localStorage.getItem(PICK_BY_KEY) === "sku" ? "sku" : "name";
 
-const emptyItem = (): GRNItem => ({ product_id: "", unit_id: "", received_qty: "1", rejected_qty: "0", unit_price: "0" });
+const emptyItem = (): GRNItem => ({ product_id: "", unit_id: "", received_qty: "1", rejected_qty: "0", unit_price: "0", gst_rate: "" });
+
+/** A line's taxable value and GST (accepted pieces × rate, at its GST %). */
+const lineValue = (it: GRNItem) => acceptedOf(it) * (parseFloat(it.unit_price) || 0);
+const lineGst = (it: GRNItem) => Math.round(lineValue(it) * (parseFloat(it.gst_rate ?? "") || 0)) / 100;
 
 const acceptedOf = (it: GRNItem) => Math.max((parseFloat(it.received_qty) || 0) - (parseFloat(it.rejected_qty) || 0), 0);
 
@@ -119,6 +127,7 @@ const poLineToItem = (purchaseOrderId: string, line: POLine): GRNItem => ({
   received_qty: String(pendingQty(line)),
   rejected_qty: "0",
   unit_price: line.unit_price,
+  gst_rate: line.gst_rate != null ? String(Number(line.gst_rate)) : "",
   ordered_qty: Number(line.ordered_qty),
   received_so_far: Number(line.received_qty),
   tolerance_pct: line.tolerance_pct,
@@ -128,7 +137,7 @@ const poLineToItem = (purchaseOrderId: string, line: POLine): GRNItem => ({
 
 function AddGRNModal({ onClose }: { onClose: () => void }) {
   const qc = useQueryClient();
-  const today = new Date().toISOString().slice(0, 10);
+  const today = todayString();
   const [vendorId, setVendorId] = useState("");
   const [warehouseId, setWarehouseId] = useState("");
   const [entryDate, setEntryDate] = useState(today);
@@ -146,6 +155,7 @@ function AddGRNModal({ onClose }: { onClose: () => void }) {
     queryKey: ["vendors-list"],
     queryFn: async () => (await api.get("/purchase/vendors?page_size=200")).data.data ?? [],
   });
+  const vendorGstin = ((vendors ?? []) as { id: string; gstin?: string | null }[]).find((v) => v.id === vendorId)?.gstin ?? null;
   const { can } = usePermissions();
   const { data: allVendorPOs } = useQuery({
     queryKey: ["purchase-orders-for-grn", vendorId],
@@ -178,7 +188,7 @@ function AddGRNModal({ onClose }: { onClose: () => void }) {
   });
   const { data: products } = useQuery({
     queryKey: ["products-list"],
-    queryFn: async () => ((await api.get("/products?page_size=200")).data.data ?? []) as (ProductWithSkus & { unit_id?: string | null })[],
+    queryFn: async () => ((await api.get("/products?page_size=200")).data.data ?? []) as (ProductWithSkus & { unit_id?: string | null; gst_rate?: number | string | null })[],
   });
   const { data: units } = useQuery({
     queryKey: ["units-list"],
@@ -210,6 +220,7 @@ function AddGRNModal({ onClose }: { onClose: () => void }) {
           accepted_qty: acceptedOf(it),
           rejected_qty: parseFloat(it.rejected_qty) || 0,
           unit_price: parseFloat(it.unit_price),
+          gst_rate: (it.gst_rate ?? "").trim() === "" ? null : parseFloat(it.gst_rate!),
           supplier_batch_no: it.supplier_batch_no?.trim() || null,
           additional_cost: parseFloat(it.additional_cost ?? "") || 0,
           quality_status: (parseFloat(it.rejected_qty) || 0) === 0 ? "accepted" : acceptedOf(it) === 0 ? "rejected" : "partial",
@@ -223,6 +234,9 @@ function AddGRNModal({ onClose }: { onClose: () => void }) {
   });
 
   const overRejected = items.some((it) => (parseFloat(it.rejected_qty) || 0) > (parseFloat(it.received_qty) || 0));
+  const badGst = items.some((it) => (it.gst_rate ?? "").trim() !== "" && !((parseFloat(it.gst_rate!) || 0) >= 0 && (parseFloat(it.gst_rate!) || 0) <= 100));
+  const taxableTotal = items.reduce((t, it) => t + lineValue(it), 0);
+  const gstTotal = items.reduce((t, it) => t + lineGst(it), 0);
 
   const updateItem = (i: number, k: keyof GRNItem, v: string) =>
     setItems((prev) => prev.map((it, idx) => (idx === i ? { ...it, [k]: v } : it)));
@@ -230,8 +244,11 @@ function AddGRNModal({ onClose }: { onClose: () => void }) {
   // Picking a product fills its unit and the latest rate paid for it.
   const pickProduct = async (i: number, value: string) => {
     const { product_id: productId, variant_id } = splitSkuValue(value);
-    const unit = (products ?? []).find((p: { id: string; unit_id?: string | null }) => p.id === productId)?.unit_id;
-    setItems((prev) => prev.map((it, idx) => (idx === i ? { ...it, product_id: productId, variant_id, unit_id: unit ?? it.unit_id, rate_note: undefined } : it)));
+    const product = (products ?? []).find((p) => p.id === productId);
+    const unit = product?.unit_id;
+    // A GST-registered vendor charges the product's GST; an unregistered one can't charge any.
+    const gst = vendorGstin && product?.gst_rate != null ? String(Number(product.gst_rate)) : "0";
+    setItems((prev) => prev.map((it, idx) => (idx === i ? { ...it, product_id: productId, variant_id, unit_id: unit ?? it.unit_id, gst_rate: gst, rate_note: undefined } : it)));
     if (!productId) return;
     const rate = await fetchLastRate(productId, vendorId);
     if (!rate) return;
@@ -493,6 +510,13 @@ function AddGRNModal({ onClose }: { onClose: () => void }) {
                           <input value={it.supplier_batch_no ?? ""} onChange={(e) => updateItem(i, "supplier_batch_no", e.target.value)}
                             placeholder="Supplier batch / lot no."
                             className="w-44 rounded border border-input bg-background px-1.5 py-1 text-xs focus:outline-none focus:ring-1 focus:ring-ring" />
+                          <label className="flex items-center gap-1">
+                            GST %
+                            <input type="number" min="0" max="100" step="0.01" value={it.gst_rate ?? ""} aria-label={`GST % line ${i + 1}`}
+                              onChange={(e) => updateItem(i, "gst_rate", e.target.value)} placeholder="0"
+                              className="w-16 rounded border border-input bg-background px-1.5 py-1 text-xs text-right focus:outline-none focus:ring-1 focus:ring-ring" />
+                          </label>
+                          {lineGst(it) > 0 && <span>GST ₹{lineGst(it).toLocaleString("en-IN", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</span>}
                           <input type="number" min="0" step="0.01" value={it.additional_cost ?? ""} onChange={(e) => updateItem(i, "additional_cost", e.target.value)}
                             placeholder="Other charges ₹ (freight…)"
                             className="w-44 rounded border border-input bg-background px-1.5 py-1 text-xs text-right focus:outline-none focus:ring-1 focus:ring-ring" />
@@ -536,12 +560,18 @@ function AddGRNModal({ onClose }: { onClose: () => void }) {
             <textarea value={notes} onChange={(e) => setNotes(e.target.value)} rows={2}
               className="mt-1 w-full rounded border border-input bg-background px-3 py-1.5 text-sm focus:outline-none focus:ring-2 focus:ring-ring resize-none" />
           </div>
+          <div className="rounded border bg-muted/30 px-3 py-2 text-xs flex flex-wrap justify-end gap-x-5 gap-y-1" data-testid="grn-totals">
+            <span><span className="text-muted-foreground">Taxable:</span> {formatINR(taxableTotal)}</span>
+            <span><span className="text-muted-foreground">GST:</span> {formatINR(gstTotal)}</span>
+            <span className="font-semibold"><span className="text-muted-foreground font-normal">GRN total (as on the bill):</span> {formatINR(taxableTotal + gstTotal)}</span>
+          </div>
           {overRejected && <p className="text-xs text-destructive">Rejected can&apos;t be more than received.</p>}
+          {badGst && <p className="text-xs text-destructive">GST % must be between 0 and 100.</p>}
           {error && <p className="text-xs text-destructive">{error}</p>}
           <div className="flex justify-end gap-2 pt-1">
             <button type="button" onClick={onClose}
               className="px-4 py-1.5 rounded border border-input text-sm hover:bg-muted">Cancel</button>
-            <button type="submit" disabled={mut.isPending || overRejected}
+            <button type="submit" disabled={mut.isPending || overRejected || badGst}
               className="px-4 py-1.5 rounded bg-primary text-primary-foreground text-sm hover:bg-primary/90 disabled:opacity-60">
               {mut.isPending ? "Saving…" : "Create GRN"}
             </button>

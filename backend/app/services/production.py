@@ -9,21 +9,22 @@ from sqlalchemy.orm import selectinload
 
 from app.domain.business_rules import BusinessRulesError, business_rules
 from app.models.inventory import InventoryLot, InventoryTransaction
-from app.models.master import Product, ProductVariant, Unit
+from app.models.master import Colour, Product, ProductVariant, Size, Unit
 from app.models.production import (
     FabricProcessingEntry, InternalWorker, LotAdditionalCost, LotFabric, LotMaterial, LotPackingMaterial, LotPartColour, LotPartSize,
     LotTrim, LotYarn, MaterialIssue, MaterialIssueItem, ProductionMistakeLog,
-    ProcessMaster, ProductionAuditLog, ProductionLot, ProductionLotSize, ProductionOutput,
+    LotDispatch, LotDispatchLine, ProcessMaster, ProductionAuditLog, ProductionLot, ProductionLotSize, ProductionOutput,
     ProductionStage, ProductionStageChallan, ProductionStageEntry, ProductionStageSize, SizeChart, SizeChartItem, Style, StyleAdditionalCost,
     StyleColour, StyleFabric, StyleFabricSize, StylePackingMaterial, StylePackingMaterialSize, StylePart, StylePartColour, StylePartSize, StyleProcess,
     StyleSize, StyleSubProcess, StyleTrim, StyleTrimSize, StyleYarn,
 )
-from app.models.sales import SalesOrder, SalesOrderItem
+from app.models.sales import Customer, SalesOrder, SalesOrderItem
 from app.schemas.inventory import IssueParams, ReceiveParams
 from app.schemas.production import (
     FabricProcessingComplete, FabricProcessingCreate, FabricProcessingUpdate,
     InternalWorkerCreate,
     LotAdditionalCostCreate, LotAdditionalCostUpdate, LotCostComponentOut, LotCostDetailOut, LotCostSummaryOut,
+    LotDispatchCreate, LotSkuProgressOut,
     LotFabricActualUpdate, LotYarnActualUpdate,
     LotMaterialCreate, LotMaterialUpdate,
     LotPackingActualUpdate, LotTrimActualUpdate,
@@ -81,6 +82,7 @@ _LOT_FULL_LOADS = (
     selectinload(ProductionLot.material_issues).selectinload(MaterialIssue.items).selectinload(MaterialIssueItem.variant),
     selectinload(ProductionLot.material_issues).selectinload(MaterialIssue.items).selectinload(MaterialIssueItem.unit),
     selectinload(ProductionLot.outputs),
+    selectinload(ProductionLot.dispatches).selectinload(LotDispatch.lines),
 )
 
 
@@ -130,6 +132,12 @@ async def _next_seq(db: AsyncSession, prefix: str, company_id: UUID, model_cls) 
     result = await db.execute(select(func.count()).where(model_cls.company_id == company_id))
     seq = (result.scalar() or 0) + 1
     return f"{prefix}{seq:05d}"
+
+
+def _qty_text(q) -> str:
+    """12 for whole pieces, 12.5 otherwise."""
+    d = Decimal(q).normalize()
+    return f"{d:f}" if d != d.to_integral() else str(int(d))
 
 
 def compute_target_price_check(style: Style) -> TargetPriceCheckOut | None:
@@ -383,19 +391,37 @@ def compute_lot_cost_summary(
     actual_profit = None
     gross_margin_pct = None
 
+    # Pieces sent early carry the price they were sold at; the rest of the
+    # lot is priced as below.
+    sent_by_product: dict[UUID, Decimal] = {}
+    dispatched_qty = Decimal("0")
+    dispatched_revenue = Decimal("0")
+    for d in lot.dispatches:
+        for ln in d.lines:
+            dispatched_qty += ln.quantity
+            dispatched_revenue += ln.quantity * ln.selling_price
+            sent_by_product[ln.product_id] = sent_by_product.get(ln.product_id, Decimal("0")) + ln.quantity
+    dispatched_revenue = dispatched_revenue.quantize(_CENTS)
+    early = "Early sends" if dispatched_qty > 0 else None
+
     if first_quality_qty > 0 and lot.actual_selling_price is not None:
-        actual_selling_price_per_piece = lot.actual_selling_price
-        selling_price_source = "Set on lot"
-        actual_revenue = (lot.actual_selling_price * first_quality_qty).quantize(_CENTS)
+        rest = max(first_quality_qty - dispatched_qty, Decimal("0"))
+        actual_revenue = (dispatched_revenue + lot.actual_selling_price * rest).quantize(_CENTS)
+        sold = dispatched_qty + rest
+        actual_selling_price_per_piece = (actual_revenue / sold).quantize(_CENTS) if sold > 0 else None
+        selling_price_source = "Early sends + set on lot" if early and rest > 0 else (early or "Set on lot")
     elif first_quality_qty > 0:
         qty_by_product: dict[UUID, Decimal] = {}
         for o in lot.outputs:
             qty_by_product[o.product_id] = qty_by_product.get(o.product_id, Decimal("0")) + o.quantity
-        revenue_total = Decimal("0")
-        resolved_qty = Decimal("0")
+        revenue_total = dispatched_revenue
+        resolved_qty = dispatched_qty
         sources: set[str] = set()
         unresolved = 0
         for pid, qty in qty_by_product.items():
+            qty = max(qty - sent_by_product.get(pid, Decimal("0")), Decimal("0"))
+            if qty <= 0:
+                continue
             price_info = selling_prices.get(pid)
             if price_info is None:
                 unresolved += 1
@@ -412,9 +438,8 @@ def compute_lot_cost_summary(
         if resolved_qty > 0:
             actual_revenue = revenue_total.quantize(_CENTS)
             actual_selling_price_per_piece = (actual_revenue / resolved_qty).quantize(_CENTS)
-            selling_price_source = sources.pop() if len(sources) == 1 else (
-                f"{len(sources)} sources" if sources else None
-            )
+            rest_source = sources.pop() if len(sources) == 1 else (f"{len(sources)} sources" if sources else None)
+            selling_price_source = f"{early} + {rest_source}" if early and rest_source else (early or rest_source)
 
     if actual_selling_price_per_piece is not None and cost_per_piece is not None:
         profit_per_piece = (actual_selling_price_per_piece - cost_per_piece).quantize(_CENTS)
@@ -436,6 +461,8 @@ def compute_lot_cost_summary(
         total_output_qty=total_output_qty,
         yield_pct=yield_pct,
         cost_per_first_quality_piece=cost_per_piece,
+        dispatched_qty=dispatched_qty,
+        dispatched_revenue=dispatched_revenue,
         target_price=target_price,
         target_revenue=target_revenue,
         expected_margin_pct=expected_margin_pct,
@@ -643,8 +670,29 @@ class ProductionService:
         )
         return result.scalar_one_or_none()
 
+    async def _check_style_unique(self, body: StyleCreate, company_id: UUID, style_id: UUID | None = None) -> None:
+        """Two styles can't share a name (their SKUs start with it) or a code
+        (it becomes the SKU of the style's product)."""
+        def same(col, value):
+            q = select(Style.name).where(Style.company_id == company_id, func.lower(func.trim(col)) == value.strip().lower())
+            return q.where(Style.id != style_id) if style_id else q
+        if (await self.db.execute(same(Style.name, body.name).limit(1))).first():
+            raise BusinessRulesError("DUPLICATE_STYLE", f"A style called “{body.name}” already exists. Give this one another name.")
+        if body.code:
+            other = (await self.db.execute(same(Style.code, body.code).limit(1))).scalar_one_or_none()
+            if other is not None:
+                raise BusinessRulesError("DUPLICATE_STYLE_CODE", f"The code {body.code} is already used by the style “{other}”.")
+
+    async def _product_style_name(self, product_id: UUID, company_id: UUID, style_id: UUID | None) -> str | None:
+        """The name of another style already making this product, if any."""
+        q = select(Style.name).where(Style.company_id == company_id, Style.product_id == product_id)
+        if style_id:
+            q = q.where(Style.id != style_id)
+        return (await self.db.execute(q.limit(1))).scalar_one_or_none()
+
     async def _resolve_style_product(
         self, body: StyleCreate, company_id: UUID, user_id: UUID, existing_product_id: UUID | None = None,
+        style_id: UUID | None = None,
     ) -> UUID:
         """Every Style must have a real sellable Product/SKU master behind it
         (Garments_ERP_Style_Master_Specification.md §4-5) rather than Style
@@ -668,6 +716,14 @@ class ProductionService:
                     "product_not_finished_good",
                     f"{product.name} is not a finished good. A style can only be linked to a finished-goods product.",
                 )
+            # One product per style: a second style on it would mix both
+            # styles' SKUs and stock.
+            if product.id != existing_product_id:
+                taken_by = await self._product_style_name(product.id, company_id, style_id)
+                if taken_by:
+                    raise BusinessRulesError(
+                        "product_in_use", f"{product.name} is already the product of the style “{taken_by}”. Pick another product, or leave it blank to make a new one.",
+                    )
             return product.id
 
         if existing_product_id:
@@ -680,7 +736,8 @@ class ProductionService:
             select(Product).where(Product.company_id == company_id, Product.code == code)
         )).scalar_one_or_none()
         if same_code is not None:
-            if same_code.product_type == "finished_good" and same_code.deleted_at is None:
+            if (same_code.product_type == "finished_good" and same_code.deleted_at is None
+                    and not await self._product_style_name(same_code.id, company_id, style_id)):
                 return same_code.id
             code = f"{code}-{uuid4().hex[:4].upper()}"
 
@@ -848,7 +905,15 @@ class ProductionService:
         )
         return result.scalar_one_or_none()
 
+    async def _check_size_chart_name(self, name: str, company_id: UUID, chart_id: UUID | None = None) -> None:
+        q = select(SizeChart.id).where(SizeChart.company_id == company_id, func.lower(SizeChart.name) == name.lower())
+        if chart_id:
+            q = q.where(SizeChart.id != chart_id)
+        if (await self.db.execute(q.limit(1))).first():
+            raise BusinessRulesError("DUPLICATE_SIZE_CHART", f"A size chart called “{name}” already exists.")
+
     async def create_size_chart(self, body: SizeChartCreate, company_id: UUID) -> SizeChart:
+        await self._check_size_chart_name(body.name, company_id)
         now = datetime.now(timezone.utc)
         chart = SizeChart(company_id=company_id, name=body.name, created_at=now)
         self.db.add(chart)
@@ -862,6 +927,7 @@ class ProductionService:
         chart = await self.get_size_chart(chart_id, company_id)
         if not chart:
             return None
+        await self._check_size_chart_name(body.name, company_id, chart_id)
         chart.name = body.name
         await self.db.execute(delete(SizeChartItem).where(SizeChartItem.size_chart_id == chart_id))
         await self.db.flush()
@@ -891,6 +957,7 @@ class ProductionService:
         Garments_ERP_Style_Master_Specification.md §21.
         """
         now = datetime.now(timezone.utc)
+        await self._check_style_unique(body, company_id)
         product_id = await self._resolve_style_product(body, company_id, user_id)
         s = Style(
             company_id=company_id, created_at=now, created_by=user_id,
@@ -1006,8 +1073,16 @@ class ProductionService:
             return None
 
         _fabric_index_by_id = {fb.id: i for i, fb in enumerate(source.fabrics)}
+        # A copy needs a name of its own: "X (Copy)", then "X (Copy 2)", ...
+        taken = {n.strip().lower() for n in (await self.db.execute(
+            select(Style.name).where(Style.company_id == company_id)
+        )).scalars().all()}
+        copy_name, n = f"{source.name} (Copy)", 1
+        while copy_name.lower() in taken:
+            n += 1
+            copy_name = f"{source.name} (Copy {n})"
         payload = StyleCreate(
-            name=f"{source.name} (Copy)", code=None, description=source.description,
+            name=copy_name, code=None, description=source.description,
             garment_type=source.garment_type, gender=source.gender, season=source.season,
             final_output_unit=source.final_output_unit, target_price=source.target_price,
             pieces_per_box=source.pieces_per_box, fabric_source=source.fabric_source,
@@ -1066,6 +1141,7 @@ class ProductionService:
         if not s:
             return None
 
+        await self._check_style_unique(body, company_id, style_id)
         now = datetime.now(timezone.utc)
         old_name = s.name
         s.name = body.name
@@ -1078,7 +1154,7 @@ class ProductionService:
         s.pieces_per_box = body.pieces_per_box
         s.fabric_source = body.fabric_source
         s.target_price = body.target_price
-        s.product_id = await self._resolve_style_product(body, company_id, user_id, existing_product_id=s.product_id)
+        s.product_id = await self._resolve_style_product(body, company_id, user_id, existing_product_id=s.product_id, style_id=style_id)
         s.brand_id = body.brand_id
         s.updated_at = now
         # A product made for this style follows the style's name, and so do
@@ -1465,8 +1541,9 @@ class ProductionService:
         order's line items); a lot never linked to a sales order has
         nothing to reconcile against, which is reported as 0/0 rather than
         guessed."""
+        early = sum((ln.quantity for d in lot.dispatches for ln in d.lines), Decimal("0"))
         if not lot.sales_order_id:
-            return Decimal("0"), Decimal("0")
+            return early, Decimal("0")
         result = await self.db.execute(
             text("""
                 SELECT
@@ -1481,7 +1558,7 @@ class ProductionService:
             {"so": str(lot.sales_order_id)},
         )
         row = result.first()
-        return Decimal(row.dispatched), Decimal(row.returned)
+        return early + Decimal(row.dispatched), Decimal(row.returned)
 
     async def build_production_dashboard(self, company_id: UUID) -> dict:
         """Production Progress Dashboard (Phase 11) — consolidates, across
@@ -1521,7 +1598,9 @@ class ProductionService:
             dispatched_qty, returned_qty = await self._dispatch_reconciliation(lot)
 
             cost_planned = cost.total_planned or Decimal("0")
-            variance_amount = cost_planned - cost.total_actual
+            # Variance only once some actual cost is in; before that the whole
+            # plan would read as a saving.
+            variance_amount = cost_planned - cost.total_actual if cost.total_actual else None
 
             rows.append({
                 "lot_id": lot.id, "lot_number": lot.lot_number,
@@ -1547,7 +1626,8 @@ class ProductionService:
             totals["material_shortage_lines"] += bom["shortage_lines"]
             totals["cost_planned"] += cost_planned
             totals["cost_actual"] += cost.total_actual
-            totals["cost_variance_amount"] += variance_amount
+            if variance_amount is not None:
+                totals["cost_variance_amount"] += variance_amount
             totals["dispatched_qty"] += dispatched_qty
             totals["returned_qty"] += returned_qty
             lots_by_status[lot.status] = lots_by_status.get(lot.status, 0) + 1
@@ -1605,6 +1685,8 @@ class ProductionService:
                 )
             )
             style = style_result.scalar_one_or_none()
+            if style is not None and not style.is_active:
+                raise BusinessRulesError("STYLE_INACTIVE", f"The style “{style.name}” is inactive. Reactivate it on its page to make a lot from it.")
 
         # Target price falls back to the Style's baseline (§47.18) when the
         # caller doesn't explicitly set one on the LOT.
@@ -1977,6 +2059,16 @@ class ProductionService:
             missing = self._lot_stage_gate(lot)
             if missing:
                 raise BusinessRulesError("STAGE_INCOMPLETE", missing[0])
+        if new_status == "completed" and lot.status != "completed" and lot.dispatches:
+            # Some SKUs went early: the lot stays open until every SKU is in.
+            short = [r for r in await self.sku_progress(lot) if r.short_qty > 0]
+            if short:
+                listed = ", ".join(f"{r.sku or 'SKU'} ({_qty_text(r.received_qty)} of {r.planned_qty})" for r in short[:6])
+                more = f" and {len(short) - 6} more" if len(short) > 6 else ""
+                raise BusinessRulesError(
+                    "SKUS_SHORT",
+                    f"{len(short)} SKU{'s are' if len(short) != 1 else ' is'} still short: {listed}{more}. "
+                    "Record or send them, or use Close early.")
         old_status = lot.status
         lot.status = new_status
         lot.updated_at = datetime.now(timezone.utc)
@@ -2264,6 +2356,15 @@ class ProductionService:
                     "Output quantity cannot exceed input quantity for this stage "
                     f"(would be {new_output} out of {new_input} in)."
                 )
+            # Across this stage's entries, good + rejected + missing can't exceed what came in.
+            sums = (await self.db.execute(select(
+                func.coalesce(func.sum(ProductionStageEntry.pieces_in), 0), func.coalesce(func.sum(ProductionStageEntry.pieces_out), 0),
+                func.coalesce(func.sum(ProductionStageEntry.rejected), 0), func.coalesce(func.sum(ProductionStageEntry.missing), 0),
+            ).where(ProductionStageEntry.stage_id == stage.id))).one()
+            if sums[1] + sums[2] + sums[3] > sums[0]:
+                raise QuantityValidationError(
+                    f"Good + rejected + missing ({sums[1] + sums[2] + sums[3]}) can't be more than the {sums[0]} pieces "
+                    f"recorded in at {stage.stage_name}.")
             if body.missing > 0:
                 accounted = new_output + stage.rejected_qty + body.rejected + stage.missing_qty + body.missing
                 if accounted > new_input:
@@ -2490,6 +2591,9 @@ class ProductionService:
         missing_qty = body.missing_qty or 0
         if missing_qty < 0:
             raise QuantityValidationError("Missing can't be negative.")
+        if challan.out_date and body.in_date < challan.out_date:
+            raise QuantityValidationError(
+                f"Pieces can't come back before they were sent ({body.in_date:%d/%m/%Y} is before {challan.out_date:%d/%m/%Y}).")
         rejected_qty = body.rejected_qty if body.rejected_qty is not None else (challan.out_qty - body.in_qty - missing_qty)
         pending_qty = challan.out_qty - body.in_qty - rejected_qty - missing_qty
         if pending_qty < 0:
@@ -2650,6 +2754,8 @@ class ProductionService:
         # No OUT≤IN guard here, deliberately — §47.5: dyeing/printing can
         # legitimately GAIN weight (absorbed dye/moisture); a decrease is equally
         # valid (shrinkage/wastage). Both are simply recorded, never rejected.
+        if entry.in_date and body.out_date < entry.in_date:
+            raise BusinessRulesError("BAD_DATE", f"The fabric can't come back before it went out ({body.out_date:%d/%m/%Y} is before {entry.in_date:%d/%m/%Y})")
         entry.out_date = body.out_date
         entry.output_kg = body.output_kg
         entry.gain_loss_kg = body.output_kg - entry.input_kg
@@ -2675,7 +2781,11 @@ class ProductionService:
         entry = result.scalar_one_or_none()
         if not entry:
             return None
-        for field, val in body.model_dump(exclude_unset=True).items():
+        fields = body.model_dump(exclude_unset=True)
+        in_d, out_d = fields.get("in_date", entry.in_date), fields.get("out_date", entry.out_date)
+        if in_d and out_d and out_d < in_d:
+            raise BusinessRulesError("BAD_DATE", f"The fabric can't come back before it went out ({out_d:%d/%m/%Y} is before {in_d:%d/%m/%Y})")
+        for field, val in fields.items():
             setattr(entry, field, val)
         if entry.output_kg is not None:
             entry.gain_loss_kg = entry.output_kg - entry.input_kg
@@ -3266,9 +3376,11 @@ class ProductionService:
         if not item:
             return None
 
-        used = body.used_qty if body.used_qty is not None else item.used_qty
-        returned = body.returned_qty if body.returned_qty is not None else item.returned_qty
-        wastage = body.wastage_qty if body.wastage_qty is not None else item.wastage_qty
+        # A field left out keeps its value; a field sent empty (null) clears it.
+        sent = body.model_fields_set
+        used = body.used_qty if "used_qty" in sent else item.used_qty
+        returned = body.returned_qty if "returned_qty" in sent else item.returned_qty
+        wastage = body.wastage_qty if "wastage_qty" in sent else item.wastage_qty
         total = (used or Decimal("0")) + (returned or Decimal("0")) + (wastage or Decimal("0"))
         if total > item.issued_qty:
             raise QuantityValidationError(
@@ -3299,6 +3411,37 @@ class ProductionService:
             )
             await self.db.flush()
             item.return_inv_transaction_id = inv_txn.id
+        elif delta < 0:
+            # The return was lowered: take the difference back out of the
+            # batch it went into, so stock isn't left overstated.
+            mis = item.material_issue
+            try:
+                await self.inv.issue_fifo(
+                    IssueParams(
+                        company_id=company_id,
+                        product_id=item.product_id,
+                        variant_id=item.variant_id,
+                        warehouse_id=mis.warehouse_id,
+                        quantity=-delta,
+                        unit_id=item.unit_id,
+                        unit_cost=item.unit_cost,
+                        material_type="raw_material",
+                        transaction_date=datetime.now(timezone.utc).date(),
+                        reference_type="mis_return",
+                        reference_id=item.id,
+                        notes=f"Return lowered on MIS {mis.issue_number}",
+                    ),
+                    user_id=user_id,
+                    from_lot_id=item.lot_id,
+                )
+            except BusinessRulesError as exc:
+                if exc.code != "INSUFFICIENT_STOCK":
+                    raise
+                raise QuantityValidationError(
+                    f"The returned stock has already been used elsewhere, so the return can't be lowered by "
+                    f"{(-delta).normalize():f}. {exc.message}."
+                ) from exc
+            await self.db.flush()
 
         item.used_qty = used
         item.returned_qty = returned
@@ -3469,12 +3612,18 @@ class ProductionService:
             )).scalars().all()
         } if txn_ids else {}
         batch_ids = [t.lot_id for t in txns.values() if t.lot_id]
-        # A batch is untouched while its own receipt is the only row on it.
-        moved = set((await self.db.execute(
-            select(InventoryTransaction.lot_id)
+        # A batch is untouched while its own receipt is the only row on it —
+        # or the only other row is its "send early" issue, which follows the
+        # lot's cost along with it.
+        others = (await self.db.execute(
+            select(InventoryTransaction)
             .where(InventoryTransaction.lot_id.in_(batch_ids), InventoryTransaction.id.notin_(txn_ids))
-            .distinct()
-        )).scalars().all()) if batch_ids else set()
+        )).scalars().all() if batch_ids else []
+        moved = {t.lot_id for t in others if t.reference_type != "lot_dispatch"}
+        sent_out: dict[UUID, list[InventoryTransaction]] = {}
+        for t in others:
+            if t.reference_type == "lot_dispatch":
+                sent_out.setdefault(t.lot_id, []).append(t)
         batches = {
             b.id: b for b in (await self.db.execute(
                 select(InventoryLot).where(InventoryLot.id.in_(batch_ids))
@@ -3492,7 +3641,201 @@ class ProductionService:
                 txn.total_cost = txn.quantity * unit_cost
                 if txn.lot_id in batches:
                     batches[txn.lot_id].unit_cost = unit_cost
+                for out_txn in sent_out.get(txn.lot_id, []):
+                    out_txn.unit_cost = unit_cost
+                    out_txn.total_cost = out_txn.quantity * unit_cost
         await self.db.flush()
+
+    # ── Send early (lot dispatches) ─────────────────────────────────────────
+
+    def _lot_product_id(self, lot: ProductionLot) -> UUID | None:
+        return lot.style.product_id if lot.style else None
+
+    async def sku_progress(self, lot: ProductionLot) -> list[LotSkuProgressOut]:
+        """Per SKU of the lot: planned pieces (colour x size; a garment's parts
+        are cut to the same count, so the largest part), pieces received
+        (first quality + rejected, sent-early pieces included), pieces sent
+        early, and how many are still short."""
+        planned: dict[tuple[UUID | None, UUID], int] = {}
+        for pc in lot.part_colours:
+            for z in pc.sizes:
+                k = (pc.colour_id, z.size_id)
+                planned[k] = max(planned.get(k, 0), int(z.planned_qty or 0))
+        if not planned:
+            for z in lot.sizes:
+                planned[(lot.colour_id, z.size_id)] = int(z.planned_qty or 0)
+        planned = {k: v for k, v in planned.items() if v > 0}
+
+        # The style's product, plus any product the lot has actually put out.
+        product_id = self._lot_product_id(lot)
+        product_ids = {pid for pid in [product_id, *(o.product_id for o in lot.outputs)] if pid}
+        variants = sorted((await self.db.execute(
+            select(ProductVariant).where(ProductVariant.product_id.in_(product_ids))
+        )).scalars().all(), key=lambda v: v.product_id != product_id) if product_ids else []
+        products = {r[0]: (r[1], r[2]) for r in (await self.db.execute(
+            select(Product.id, Product.code, Product.name).where(Product.id.in_(product_ids)))).all()} \
+            if product_ids else {}
+        product_code = products.get(product_id, (None, None))[0]
+
+        received: dict[UUID | None, Decimal] = {}
+        for o in lot.outputs:
+            received[o.variant_id] = received.get(o.variant_id, Decimal("0")) + o.quantity + (o.rejected_qty or 0)
+        sent: dict[UUID | None, Decimal] = {}
+        for d in lot.dispatches:
+            for ln in d.lines:
+                sent[ln.variant_id] = sent.get(ln.variant_id, Decimal("0")) + ln.quantity
+
+        used = set(received) | set(sent)
+
+        def match(colour_id, size_id):
+            exact = [v for v in variants if v.size_id == size_id and v.colour_id == colour_id]
+            loose = [v for v in variants if v.size_id == size_id and (colour_id is None or v.colour_id is None)]
+            found = exact or loose
+            return next((v for v in found if v.id in used), found[0] if found else None)
+
+        rows: dict[UUID | None, dict] = {}
+        for (colour_id, size_id), qty in planned.items():
+            v = match(colour_id, size_id)
+            key = v.id if v else None
+            row = rows.setdefault(key, {"variant": v, "colour_id": colour_id, "size_id": size_id, "planned": 0})
+            row["planned"] += qty
+        for key in set(received) | set(sent):
+            if key not in rows:
+                v = next((x for x in variants if x.id == key), None)
+                rows[key] = {"variant": v, "colour_id": v.colour_id if v else None,
+                             "size_id": v.size_id if v else None, "planned": 0}
+
+        colour_ids = {r["colour_id"] for r in rows.values() if r["colour_id"]}
+        size_ids = {r["size_id"] for r in rows.values() if r["size_id"]}
+        colours = dict((await self.db.execute(select(Colour.id, Colour.name).where(Colour.id.in_(colour_ids)))).all()) \
+            if colour_ids else {}
+        sizes = {r[0]: (r[1], r[2]) for r in (await self.db.execute(
+            select(Size.id, Size.name, Size.sort_order).where(Size.id.in_(size_ids)))).all()} if size_ids else {}
+
+        ordered: list[tuple[str, int, str, LotSkuProgressOut]] = []
+        for key, r in rows.items():
+            got = received.get(key, Decimal("0"))
+            v = r["variant"]
+            size_name, size_rank = sizes.get(r["size_id"], (None, 0))
+            pid = v.product_id if v else product_id
+            row = LotSkuProgressOut(
+                product_id=pid, product_name=products.get(pid, (None, None))[1],
+                variant_id=key, sku=v.sku if v else product_code,
+                colour_name=colours.get(r["colour_id"]), size_name=size_name,
+                planned_qty=r["planned"], received_qty=got, sent_qty=sent.get(key, Decimal("0")),
+                short_qty=max(Decimal(r["planned"]) - got, Decimal("0")),
+            )
+            ordered.append((row.colour_name or "", size_rank or 0, row.sku or "", row))
+        ordered.sort(key=lambda t: t[:3])
+        return [t[3] for t in ordered]
+
+    async def list_lot_dispatches(self, lot_id: UUID, company_id: UUID) -> list[LotDispatch]:
+        return (await self.db.execute(
+            select(LotDispatch).where(LotDispatch.production_lot_id == lot_id, LotDispatch.company_id == company_id)
+            .options(selectinload(LotDispatch.lines), selectinload(LotDispatch.customer))
+            .order_by(LotDispatch.created_at)
+        )).scalars().all()
+
+    async def _next_dispatch_number(self, company_id: UUID) -> str:
+        """LDS00001…: one more than the highest number used (not a count, so a
+        gap never repeats a number)."""
+        rows = (await self.db.execute(
+            select(LotDispatch.dispatch_number).where(LotDispatch.company_id == company_id)
+        )).scalars().all()
+        top = max((int(n[3:]) for n in rows if n.startswith("LDS") and n[3:].isdigit()), default=0)
+        return f"LDS{max(top, len(rows)) + 1:05d}"
+
+    async def create_lot_dispatch(
+        self, lot_id: UUID, body: LotDispatchCreate, company_id: UUID, user_id: UUID,
+    ) -> LotDispatch:
+        """Send some SKUs of an open lot to a customer now ("send early").
+        Each line is received as the lot's output (costed like any output)
+        and issued straight out of that same batch, so stock is unchanged
+        and the pieces keep following the lot's cost per piece. The selling
+        price per piece is kept for the lot's ROI."""
+        lot = await self.get_lot(lot_id, company_id)
+        if lot is None:
+            raise LookupError("Production lot not found")
+        if lot.status in ("completed", "cancelled"):
+            raise BusinessRulesError("LOT_CLOSED", f"Lot {lot.lot_number} is {lot.status}; reopen it to send pieces.")
+        customer = (await self.db.execute(
+            select(Customer).where(Customer.id == body.customer_id, Customer.company_id == company_id)
+        )).scalar_one_or_none()
+        if customer is None:
+            raise LookupError("Customer not found")
+        product_id = body.product_id or self._lot_product_id(lot)
+        if product_id is None:
+            raise BusinessRulesError(
+                "NO_PRODUCT", "This lot's style has no finished product linked, so there is no SKU to send.")
+        product = (await self.db.execute(
+            select(Product).where(Product.id == product_id, Product.company_id == company_id)
+        )).scalar_one_or_none()
+        if product is None:
+            raise LookupError("Product not found")
+        unit_id = body.unit_id or product.unit_id
+        if unit_id is None:   # the same fallback as Record Output: pieces
+            unit_id = (await self.db.execute(
+                select(Unit.id).where(Unit.company_id == company_id, func.lower(Unit.abbreviation).in_(["pcs", "pc", "nos"]))
+                .order_by(Unit.abbreviation).limit(1)
+            )).scalar()
+        if unit_id is None:
+            raise BusinessRulesError("NO_UNIT", f"{product.name} has no unit; set one on the product first.")
+
+        now = datetime.now(timezone.utc)
+        # Received as output first (validates the SKUs, costs them, books stock in).
+        outputs = await self.create_outputs(
+            ProductionOutputBatchCreate(
+                production_lot_id=lot.id, warehouse_id=body.warehouse_id, output_date=body.dispatch_date,
+                product_id=product.id, unit_id=unit_id,
+                lines=[ProductionOutputLine(variant_id=ln.variant_id, quantity=ln.quantity) for ln in body.lines],
+            ),
+            company_id, user_id,
+        )
+        dispatch = LotDispatch(
+            company_id=company_id, production_lot_id=lot.id,
+            dispatch_number=await self._next_dispatch_number(company_id),
+            dispatch_date=body.dispatch_date, customer_id=customer.id, warehouse_id=body.warehouse_id,
+            notes=body.notes, created_at=now, created_by=user_id,
+        )
+        self.db.add(dispatch)
+        await self.db.flush()
+        receipts = {
+            t.id: t for t in (await self.db.execute(
+                select(InventoryTransaction).where(InventoryTransaction.id.in_([o.inv_transaction_id for o in outputs]))
+            )).scalars().all()
+        }
+        for ln, out in zip(body.lines, outputs):
+            line = LotDispatchLine(
+                company_id=company_id, dispatch_id=dispatch.id, production_output_id=out.id,
+                product_id=product.id, variant_id=ln.variant_id, quantity=ln.quantity, selling_price=ln.selling_price,
+            )
+            self.db.add(line)
+            await self.db.flush()
+            receipt = receipts[out.inv_transaction_id]
+            txs, _ = await self.inv.issue_costed(
+                IssueParams(
+                    company_id=company_id, product_id=product.id, variant_id=ln.variant_id,
+                    warehouse_id=body.warehouse_id, lot_id=receipt.lot_id, quantity=ln.quantity, unit_id=unit_id,
+                    unit_cost=out.unit_cost, material_type="finished_good", transaction_date=body.dispatch_date,
+                    reference_type="lot_dispatch", reference_id=line.id,
+                    notes=f"{dispatch.dispatch_number} to {customer.legal_name}",
+                ),
+                user_id, exact_variant=ln.variant_id is None,
+            )
+            line.inv_transaction_id = txs[0].id if txs else None
+        self._audit(company_id=company_id, production_lot_id=lot.id, entity_type="lot_dispatch",
+                    entity_id=dispatch.id, action="sent_early", field_name=None, old_value=None,
+                    new_value=f"{dispatch.dispatch_number}: {_qty_text(sum((ln.quantity for ln in body.lines), Decimal('0')))} pcs to {customer.legal_name}",
+                    user_id=user_id)
+        await self.db.flush()
+        return (await self.list_lot_dispatches_by_ids([dispatch.id], company_id))[0]
+
+    async def list_lot_dispatches_by_ids(self, ids: list[UUID], company_id: UUID) -> list[LotDispatch]:
+        return (await self.db.execute(
+            select(LotDispatch).where(LotDispatch.id.in_(ids), LotDispatch.company_id == company_id)
+            .options(selectinload(LotDispatch.lines), selectinload(LotDispatch.customer))
+            .execution_options(populate_existing=True)
+        )).scalars().all()
 
     # ── Mistake Log (16-item request #15) ──────────────────────────────────
 
@@ -3528,6 +3871,12 @@ class ProductionService:
         )
         if not lot.scalar_one_or_none():
             return None
+        if body.stage_id and not (await self.db.execute(select(ProductionStage.id).where(
+                ProductionStage.id == body.stage_id, ProductionStage.production_lot_id == lot_id))).scalar_one_or_none():
+            raise BusinessRulesError("BAD_STAGE", "Choose one of this lot's stages")
+        if body.staff_id and not (await self.db.execute(select(InternalWorker.id).where(
+                InternalWorker.id == body.staff_id, InternalWorker.company_id == company_id))).scalar_one_or_none():
+            raise BusinessRulesError("BAD_STAFF", "Choose a worker from the Workers list")
         log = ProductionMistakeLog(
             company_id=company_id, production_lot_id=lot_id,
             stage_id=body.stage_id, process_name=body.process_name,

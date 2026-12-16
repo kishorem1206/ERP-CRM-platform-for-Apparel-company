@@ -57,6 +57,32 @@ def _compute_item_amounts(
 
 
 
+def _line_tax(taxable: Decimal, gst_rate: Decimal, intrastate: bool) -> tuple[Decimal, Decimal, Decimal]:
+    """CGST, SGST, IGST on a line's taxable value, rounded as on a PO line."""
+    rate = gst_rate or Decimal("0")
+    if intrastate:
+        half = (taxable * (rate / 2).quantize(Decimal("0.01")) / 100).quantize(Decimal("0.01"))
+        return half, half, Decimal("0")
+    return Decimal("0"), Decimal("0"), (taxable * rate / 100).quantize(Decimal("0.01"))
+
+
+def _set_grn_totals(entry: PurchaseEntry, lines: list[tuple[Decimal, Decimal]]) -> None:
+    """A GRN's taxable value, GST and total from its lines (taxable, rate):
+    like the vendor's bill, the total is taxable + GST."""
+    taxable = cgst = sgst = igst = Decimal("0")
+    for value, rate in lines:
+        c, s_, i = _line_tax(value or Decimal("0"), rate, entry.intrastate)
+        taxable += value or Decimal("0")
+        cgst += c
+        sgst += s_
+        igst += i
+    entry.taxable_amount = taxable
+    entry.cgst_amount = cgst
+    entry.sgst_amount = sgst
+    entry.igst_amount = igst
+    entry.total_amount = taxable + cgst + sgst + igst
+
+
 # ── Receipt tolerance ────────────────────────────────────────────────────────
 # A PO line may be received anywhere within ± tolerance_pct of its ordered
 # quantity. Outside that range (short or over) the PO can only be closed once
@@ -695,6 +721,31 @@ class PurchaseService:
         )
         return result.scalar_one_or_none()
 
+    async def _grn_intrastate(self, body: PurchaseEntryCreate, company_id: UUID) -> bool:
+        """CGST + SGST or IGST: as on the PO when it carries tax; else the
+        vendor's GSTIN state against the company's; CGST + SGST when unknown."""
+        if body.purchase_order_id:
+            po = (await self.db.execute(select(PurchaseOrder.cgst_amount, PurchaseOrder.igst_amount).where(
+                PurchaseOrder.id == body.purchase_order_id, PurchaseOrder.company_id == company_id))).first()
+            if po is not None and (po.igst_amount or 0) > 0:
+                return False
+            if po is not None and (po.cgst_amount or 0) > 0:
+                return True
+        from app.models.company import Company
+        vendor_gstin = (await self.db.execute(
+            select(Vendor.gstin).where(Vendor.id == body.vendor_id, Vendor.company_id == company_id))).scalar()
+        company = (await self.db.execute(select(Company.gstin, Company.state_code).where(Company.id == company_id))).first()
+        vendor_state = vendor_gstin[:2] if vendor_gstin and vendor_gstin[:2].isdigit() else None
+        company_state = None
+        if company is not None:
+            if company.gstin and company.gstin[:2].isdigit():
+                company_state = company.gstin[:2]
+            elif company.state_code:
+                company_state = f"{company.state_code:02d}"
+        if vendor_state and company_state:
+            return vendor_state == company_state
+        return True
+
     async def create_purchase_entry(
         self,
         body: PurchaseEntryCreate,
@@ -718,12 +769,12 @@ class PurchaseService:
             created_at=now,
             updated_at=now,
             status="confirmed",
+            intrastate=await self._grn_intrastate(body, company_id),
         )
         self.db.add(entry)
         await self.db.flush()
 
-        total_taxable = Decimal("0")
-        total_amount = Decimal("0")
+        lines: list[tuple[Decimal, Decimal]] = []
         # One GRN can receive lines from several POs of the same vendor.
         received_po_ids = {body.purchase_order_id} if body.purchase_order_id else set()
 
@@ -766,6 +817,7 @@ class PurchaseService:
             # ordered_qty - computed as a delta so a second over-delivery
             # against an already-exceeded PO item doesn't double-count.
             excess_qty = None
+            po_item = None
             if item_data.po_item_id:
                 # Only a line of one of this company's own POs.
                 po_item_result = await self.db.execute(
@@ -783,6 +835,9 @@ class PurchaseService:
                     po_item.received_qty = new_cumulative
                     received_po_ids.add(po_item.purchase_order_id)
 
+            # GST as on the vendor's bill: the rate given, else the PO line's.
+            gst_rate = item_data.gst_rate if item_data.gst_rate is not None else (
+                po_item.gst_rate if po_item is not None else Decimal("0"))
             entry_item = PurchaseEntryItem(
                 purchase_entry_id=entry.id,
                 po_item_id=item_data.po_item_id,
@@ -794,6 +849,7 @@ class PurchaseService:
                 rejected_qty=item_data.rejected_qty,
                 unit_price=item_data.unit_price,
                 total_amount=item_total,
+                gst_rate=gst_rate,
                 additional_cost=item_data.additional_cost or Decimal("0"),
                 supplier_batch_no=item_data.supplier_batch_no,
                 lot_id=batch_id,
@@ -803,11 +859,10 @@ class PurchaseService:
                 excess_qty=excess_qty,
             )
             self.db.add(entry_item)
-            total_taxable += item_total
-            total_amount += item_total
+            lines.append((item_total, gst_rate))
 
-        entry.taxable_amount = total_taxable
-        entry.total_amount = total_amount
+        _set_grn_totals(entry, lines)
+        entry.balance_amount = entry.total_amount
         await self.db.flush()
 
         # Update PO status if applicable
@@ -977,6 +1032,8 @@ class PurchaseService:
             item.unit_price = upd.unit_price
             if upd.additional_cost is not None:
                 item.additional_cost = upd.additional_cost
+            if upd.gst_rate is not None:
+                item.gst_rate = upd.gst_rate
             item.total_amount = (new_accepted * upd.unit_price).quantize(Decimal("0.01"))
             item.quality_status = (
                 "accepted" if upd.rejected_qty == 0 else ("rejected" if new_accepted == 0 else "partial")
@@ -992,8 +1049,17 @@ class PurchaseService:
                         .values(transaction_date=entry.entry_date)
                     )
 
-        entry.taxable_amount = sum((it.total_amount for it in entry.items), Decimal("0"))
-        entry.total_amount = entry.taxable_amount
+        if entry.items:   # an imported GRN with no lines keeps its amounts
+            _set_grn_totals(entry, [(it.total_amount, it.gst_rate) for it in entry.items])
+        from app.services.payables import debited_by_entry, settle
+        paid = entry.paid_amount or Decimal("0")
+        debited = (await debited_by_entry(self.db, [entry.id])).get(entry.id, Decimal("0"))
+        if entry.total_amount < paid + debited:
+            settled = f"₹{paid:,.2f} paid" + (f" and ₹{debited:,.2f} in debit notes" if debited else "")
+            raise BusinessRulesError(
+                "GRN_PAID", f"GRN {entry.entry_number} already has {settled} against it, so its value can't "
+                f"go below ₹{paid + debited:,.2f} (this change makes it ₹{entry.total_amount:,.2f}).")
+        settle(entry, debited)
         entry.updated_at = datetime.now(timezone.utc)
         await self.db.flush()
 

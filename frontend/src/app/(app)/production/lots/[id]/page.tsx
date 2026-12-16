@@ -7,15 +7,17 @@ import {
   Flame, Printer, Shirt, CircleDot, Sparkles, Droplets, CheckCircle2, Wind, Package, MoreHorizontal, Scissors, Flag,
 } from "lucide-react";
 import api from "@/lib/api";
+import { parseApiError } from "@/lib/api-error";
 import { LotFabricAllocation } from "@/components/production/lot-fabric-allocation";
 import { ModalShell } from "@/components/shared/modal-shell";
 import { SearchableSelect } from "@/components/shared/searchable-select";
 import { useCreateMaster } from "@/lib/use-create-master";
 import { useVendorTypeLabel } from "@/lib/vendor-types";
 import { CostBasisPicker, basisPreview, basisText, rateLabel, tdsSplit, type CostBasis } from "@/components/production/cost-basis";
-import { DatePicker } from "@/components/shared/date-picker";
+import { DatePicker, todayString } from "@/components/shared/date-picker";
 import { Can } from "@/lib/permissions";
 import { styleLabel } from "@/lib/style-label";
+import { LotDispatchList, SendEarlyModal, SkuProgressTable } from "@/components/production/lot-send-early";
 
 const INDIGO = "#0049A7";
 const inputCls =
@@ -136,6 +138,8 @@ interface LotCostSummary {
   actual_selling_price_per_piece: number | null; selling_price_source: string | null;
   actual_revenue: number | null; profit_per_piece: number | null; actual_profit: number | null;
   gross_margin_pct: number | null; is_final: boolean; missing_rate_warnings: string[];
+  /** Pieces sent early (before the lot closed) and what they were sold for. */
+  dispatched_qty?: number | string; dispatched_revenue?: number | string;
 }
 interface LotDetail {
   id: string; lot_number: string; style_id: string | null; style_name: string | null; style_code?: string | null; style_product_id?: string | null;
@@ -225,6 +229,7 @@ function EditLotModal({ lot, onClose }: { lot: LotDetail; onClose: () => void })
   const [notes, setNotes] = useState(lot.notes ?? "");
   const [piecesPerBox, setPiecesPerBox] = useState(lot.pieces_per_box != null ? String(lot.pieces_per_box) : "");
 
+  const [saveError, setSaveError] = useState("");
   const mut = useMutation({
     mutationFn: () =>
       api.patch(`/production/lots/${lot.id}`, {
@@ -239,13 +244,15 @@ function EditLotModal({ lot, onClose }: { lot: LotDetail; onClose: () => void })
       qc.invalidateQueries({ queryKey: ["production-lots"] });
       onClose();
     },
+    onMutate: () => setSaveError(""),
+    onError: (e: unknown) => setSaveError(parseApiError(e, "Could not save the lot.")),
   });
 
   return (
     <ModalShell maxWidth="max-w-md" onClose={onClose}>
       <div className="flex items-center justify-between p-6 border-b">
         <h2 className="text-lg font-semibold">Edit Lot</h2>
-        <button onClick={onClose} className="p-1 rounded hover:bg-muted transition-colors">
+        <button onClick={onClose} aria-label="Close" className="p-1 rounded hover:bg-muted transition-colors">
           <X className="h-4 w-4" />
         </button>
       </div>
@@ -257,12 +264,12 @@ function EditLotModal({ lot, onClose }: { lot: LotDetail; onClose: () => void })
           </div>
           <div>
             <label className="block text-xs font-medium text-muted-foreground mb-1">Season</label>
-            <input className={inputCls} placeholder="e.g. SS26" value={season} onChange={(e) => setSeason(e.target.value)} />
+            <input className={inputCls} placeholder="e.g. SS26" maxLength={50} value={season} onChange={(e) => setSeason(e.target.value)} />
           </div>
         </div>
         <div>
           <label className="block text-xs font-medium text-muted-foreground mb-1">Target Selling Price (₹)</label>
-          <input type="number" step="0.01" className={inputCls} value={targetSp} onChange={(e) => setTargetSp(e.target.value)} />
+          <input type="number" min="0" step="0.01" className={inputCls} value={targetSp} onChange={(e) => setTargetSp(e.target.value)} />
         </div>
         <div>
           <label className="block text-xs font-medium text-muted-foreground mb-1">Pieces per Box</label>
@@ -272,6 +279,7 @@ function EditLotModal({ lot, onClose }: { lot: LotDetail; onClose: () => void })
           <label className="block text-xs font-medium text-muted-foreground mb-1">Notes</label>
           <textarea className={`${inputCls} resize-none`} rows={3} value={notes} onChange={(e) => setNotes(e.target.value)} />
         </div>
+        {saveError && <p role="alert" className="text-xs text-destructive">{saveError}</p>}
       </div>
       <div className="flex justify-end gap-3 p-6 border-t">
         <button onClick={onClose} className="px-4 py-2 text-sm rounded-xl border border-input hover:bg-muted transition-colors">
@@ -314,24 +322,21 @@ function EditStageModal({ stage, lotId, onClose }: { stage: Stage; lotId: string
       qc.invalidateQueries({ queryKey: ["production-lot", lotId] });
       onClose();
     },
-    onError: (e: unknown) => {
-      const msg = (e as { response?: { data?: { error?: string } } })?.response?.data?.error;
-      setErr(typeof msg === "string" ? msg : "Failed to save");
-    },
+    onError: (e: unknown) => setErr(parseApiError(e, "Failed to save")),
   });
 
   return (
     <ModalShell maxWidth="max-w-sm" onClose={onClose}>
       <div className="flex items-center justify-between p-6 border-b">
         <h2 className="text-lg font-semibold">Edit — {stage.stage_name}</h2>
-        <button onClick={onClose} className="p-1 rounded hover:bg-muted transition-colors">
+        <button onClick={onClose} aria-label="Close" className="p-1 rounded hover:bg-muted transition-colors">
           <X className="h-4 w-4" />
         </button>
       </div>
       <div className="p-6 space-y-4">
         <div>
           <label className="block text-xs font-medium text-muted-foreground mb-1">Rate per Piece (₹)</label>
-          <input type="number" step="0.01" className={inputCls} value={ratePerPc} onChange={(e) => setRatePerPc(e.target.value)} />
+          <input type="number" min="0" step="0.01" className={inputCls} value={ratePerPc} onChange={(e) => setRatePerPc(e.target.value)} />
           {stage.planned_rate != null && (
             <p className="text-[11px] text-muted-foreground mt-1">Style's planned rate: {INR(stage.planned_rate)}</p>
           )}
@@ -340,15 +345,15 @@ function EditStageModal({ stage, lotId, onClose }: { stage: Stage; lotId: string
           <div className="grid grid-cols-3 gap-3">
             <div>
               <label className="block text-xs font-medium text-muted-foreground mb-1">Sent OUT</label>
-              <input type="number" className={inputCls} value={sentQty} onChange={(e) => setSentQty(e.target.value)} />
+              <input type="number" min="0" className={inputCls} value={sentQty} onChange={(e) => setSentQty(e.target.value)} />
             </div>
             <div>
               <label className="block text-xs font-medium text-muted-foreground mb-1">First Quality</label>
-              <input type="number" className={inputCls} value={receivedQty} onChange={(e) => setReceivedQty(e.target.value)} />
+              <input type="number" min="0" className={inputCls} value={receivedQty} onChange={(e) => setReceivedQty(e.target.value)} />
             </div>
             <div>
               <label className="block text-xs font-medium text-muted-foreground mb-1">Rejected</label>
-              <input type="number" className={inputCls} value={rejectedQty} onChange={(e) => setRejectedQty(e.target.value)} />
+              <input type="number" min="0" className={inputCls} value={rejectedQty} onChange={(e) => setRejectedQty(e.target.value)} />
             </div>
           </div>
         )}
@@ -381,6 +386,7 @@ function EditSellingPriceModal({ lot, onClose }: { lot: LotDetail; onClose: () =
   const qc = useQueryClient();
   const [price, setPrice] = useState(lot.actual_selling_price != null ? String(lot.actual_selling_price) : "");
 
+  const [saveError, setSaveError] = useState("");
   const mut = useMutation({
     mutationFn: (value: number | null) =>
       api.patch(`/production/lots/${lot.id}`, { actual_selling_price: value }),
@@ -388,25 +394,28 @@ function EditSellingPriceModal({ lot, onClose }: { lot: LotDetail; onClose: () =
       qc.invalidateQueries({ queryKey: ["production-lot", lot.id] });
       onClose();
     },
+    onMutate: () => setSaveError(""),
+    onError: (e: unknown) => setSaveError(parseApiError(e, "Could not save the selling price.")),
   });
 
   return (
     <ModalShell maxWidth="max-w-sm" onClose={onClose}>
       <div className="flex items-center justify-between p-6 border-b">
         <h2 className="text-lg font-semibold">Selling Price / Piece</h2>
-        <button onClick={onClose} className="p-1 rounded hover:bg-muted transition-colors">
+        <button onClick={onClose} aria-label="Close" className="p-1 rounded hover:bg-muted transition-colors">
           <X className="h-4 w-4" />
         </button>
       </div>
       <div className="p-6 space-y-4">
         <div>
           <label className="block text-xs font-medium text-muted-foreground mb-1">Actual Selling Price (₹ / piece)</label>
-          <input type="number" step="0.01" className={inputCls} value={price} onChange={(e) => setPrice(e.target.value)} autoFocus />
+          <input type="number" min="0" step="0.01" className={inputCls} value={price} onChange={(e) => setPrice(e.target.value)} autoFocus />
           <p className="text-[11px] text-muted-foreground mt-1">
             Once set, this is used as the actual selling price for this lot (ahead of any sales order or product MRP),
             and is applied to the produced product&apos;s MRP in Inventory.
           </p>
         </div>
+        {saveError && <p role="alert" className="text-xs text-destructive">{saveError}</p>}
       </div>
       <div className="flex justify-end gap-3 p-6 border-t">
         {lot.actual_selling_price != null && (
@@ -448,8 +457,9 @@ function AddLotCostModal({ lotId, pieces, sellingPrice, onClose }: {
   const [partyVendorId, setPartyVendorId] = useState("");
   const { data: agentVendors } = useQuery({
     queryKey: ["vendors", "agent"],
-    queryFn: async () => (await api.get("/purchase/vendors", { params: { vendor_type: "agent", page_size: 200 } })).data.data as { id: string; name: string }[],
+    queryFn: async () => (await api.get("/purchase/vendors", { params: { vendor_type: "agent", page_size: 200 } })).data.data as { id: string; name: string; is_active?: boolean }[],
   });
+  const [saveError, setSaveError] = useState("");
   const mut = useMutation({
     mutationFn: () => api.post(`/production/lots/${lotId}/additional-costs`, {
       cost_type: costType, description: description.trim(),
@@ -459,12 +469,14 @@ function AddLotCostModal({ lotId, pieces, sellingPrice, onClose }: {
       party_vendor_id: costType === "agent_commission" && partyVendorId ? partyVendorId : undefined,
     }),
     onSuccess: () => { qc.invalidateQueries({ queryKey: ["production-lot", lotId] }); onClose(); },
+    onMutate: () => setSaveError(""),
+    onError: (e: unknown) => setSaveError(parseApiError(e, "Could not add this cost.")),
   });
   return (
     <ModalShell maxWidth="max-w-sm" onClose={onClose}>
       <div className="flex items-center justify-between p-6 border-b">
         <h2 className="text-lg font-semibold">Add Cost</h2>
-        <button onClick={onClose} className="p-1 rounded hover:bg-muted transition-colors"><X className="h-4 w-4" /></button>
+        <button onClick={onClose} aria-label="Close" className="p-1 rounded hover:bg-muted transition-colors"><X className="h-4 w-4" /></button>
       </div>
       <div className="p-6 space-y-4">
         <div className="flex gap-2">
@@ -478,7 +490,7 @@ function AddLotCostModal({ lotId, pieces, sellingPrice, onClose }: {
         </div>
         <div>
           <label className="block text-xs font-medium text-muted-foreground mb-1">Description</label>
-          <input className={inputCls} value={description} onChange={(e) => setDescription(e.target.value)} placeholder="e.g. Freight" autoFocus />
+          <input className={inputCls} value={description} maxLength={200} onChange={(e) => setDescription(e.target.value)} placeholder="e.g. Freight" autoFocus />
         </div>
         <div>
           <label className="block text-xs font-medium text-muted-foreground mb-1">Charged as</label>
@@ -491,7 +503,7 @@ function AddLotCostModal({ lotId, pieces, sellingPrice, onClose }: {
           </div>
           <div>
             <label className="block text-xs font-medium text-muted-foreground mb-1">Actual (₹)</label>
-            <input type="number" step="0.01" className={inputCls} value={actual} onChange={(e) => setActual(e.target.value)} />
+            <input type="number" min="0" step="0.01" className={inputCls} value={actual} onChange={(e) => setActual(e.target.value)} />
           </div>
         </div>
         {planned && <p className="text-[11px] text-muted-foreground -mt-2">{basisPreview(basis, planned, pieces, sellingPrice)}</p>}
@@ -508,10 +520,11 @@ function AddLotCostModal({ lotId, pieces, sellingPrice, onClose }: {
               onChange={setPartyVendorId}
               placeholder="Select Agent"
               accent={INDIGO}
-              options={(agentVendors ?? []).map((v) => ({ value: v.id, label: v.name }))}
+              options={(agentVendors ?? []).filter((v) => v.is_active !== false).map((v) => ({ value: v.id, label: v.name }))}
             />
           </div>
         )}
+        {saveError && <p role="alert" className="text-xs text-destructive">{saveError}</p>}
       </div>
       <div className="flex justify-end gap-3 p-6 border-t">
         <button onClick={onClose} className="px-4 py-2 text-sm rounded-xl border border-input hover:bg-muted transition-colors">Cancel</button>
@@ -522,6 +535,13 @@ function AddLotCostModal({ lotId, pieces, sellingPrice, onClose }: {
       </div>
     </ModalShell>
   );
+}
+
+/** "2026-12-15" → "15 Dec 2026" (read as a local date, so it never shifts a day). */
+function fmtDate(iso: string): string {
+  const [y, m, d] = iso.slice(0, 10).split("-").map(Number);
+  if (!y || !m || !d) return iso;
+  return new Date(y, m - 1, d).toLocaleDateString("en-IN", { day: "numeric", month: "short", year: "numeric" });
 }
 
 /** 850 g → "850 g", 12500 g → "12.5 kg". */
@@ -537,6 +557,7 @@ function RecordActualCostModal({ cost, lotId, onClose }: { cost: LotAdditionalCo
   const [tdsPct, setTdsPct] = useState(cost.tds_pct != null ? String(Number(cost.tds_pct)) : "");
   const [notes, setNotes] = useState(cost.notes ?? "");
 
+  const [saveError, setSaveError] = useState("");
   const mut = useMutation({
     mutationFn: () =>
       api.patch(`/production/lots/additional-costs/${cost.id}`, {
@@ -548,20 +569,22 @@ function RecordActualCostModal({ cost, lotId, onClose }: { cost: LotAdditionalCo
       qc.invalidateQueries({ queryKey: ["production-lot", lotId] });
       onClose();
     },
+    onMutate: () => setSaveError(""),
+    onError: (e: unknown) => setSaveError(parseApiError(e, "Could not save the actual cost.")),
   });
 
   return (
     <ModalShell maxWidth="max-w-sm" onClose={onClose}>
       <div className="flex items-center justify-between p-6 border-b">
         <h2 className="text-lg font-semibold">Record Actual — {cost.description}</h2>
-        <button onClick={onClose} className="p-1 rounded hover:bg-muted transition-colors">
+        <button onClick={onClose} aria-label="Close" className="p-1 rounded hover:bg-muted transition-colors">
           <X className="h-4 w-4" />
         </button>
       </div>
       <div className="p-6 space-y-4">
         <div>
           <label className="block text-xs font-medium text-muted-foreground mb-1">Actual Amount (₹)</label>
-          <input type="number" step="0.01" className={inputCls} value={actualAmount} onChange={(e) => setActualAmount(e.target.value)} />
+          <input type="number" min="0" step="0.01" className={inputCls} value={actualAmount} onChange={(e) => setActualAmount(e.target.value)} />
           {cost.planned_amount != null && (
             <p className="text-[11px] text-muted-foreground mt-1">Planned amount: {INR(cost.planned_amount)}</p>
           )}
@@ -579,6 +602,7 @@ function RecordActualCostModal({ cost, lotId, onClose }: { cost: LotAdditionalCo
           <label className="block text-xs font-medium text-muted-foreground mb-1">Notes</label>
           <textarea className={`${inputCls} resize-none`} rows={2} value={notes} onChange={(e) => setNotes(e.target.value)} />
         </div>
+        {saveError && <p role="alert" className="text-xs text-destructive">{saveError}</p>}
       </div>
       <div className="flex justify-end gap-3 p-6 border-t">
         <button onClick={onClose} className="px-4 py-2 text-sm rounded-xl border border-input hover:bg-muted transition-colors">
@@ -595,13 +619,6 @@ function RecordActualCostModal({ cost, lotId, onClose }: { cost: LotAdditionalCo
       </div>
     </ModalShell>
   );
-}
-
-function parseApiError(e: unknown, fallback: string): string {
-  const err = (e as { response?: { data?: { error?: unknown } } })?.response?.data?.error;
-  if (typeof err === "string") return err;
-  if (err && typeof (err as { message?: unknown }).message === "string") return (err as { message: string }).message;
-  return fallback;
 }
 
 // ── Record MIS Return Modal (Used / Returned / Wastage) ────────────────────────
@@ -635,7 +652,7 @@ function RecordMISReturnModal({ item, lotId, onClose }: { item: MISItem; lotId: 
     <ModalShell maxWidth="max-w-sm" onClose={onClose}>
       <div className="flex items-center justify-between p-6 border-b">
         <h2 className="text-lg font-semibold">Record Return — {item.product_name ?? "Material"}</h2>
-        <button onClick={onClose} className="p-1 rounded hover:bg-muted transition-colors">
+        <button onClick={onClose} aria-label="Close" className="p-1 rounded hover:bg-muted transition-colors">
           <X className="h-4 w-4" />
         </button>
       </div>
@@ -647,15 +664,15 @@ function RecordMISReturnModal({ item, lotId, onClose }: { item: MISItem; lotId: 
         <div className="grid grid-cols-3 gap-3">
           <div>
             <label className="block text-xs font-medium text-muted-foreground mb-1">Used</label>
-            <input type="number" step="0.0001" className={inputCls} value={usedQty} onChange={(e) => setUsedQty(e.target.value)} />
+            <input type="number" min="0" step="0.0001" className={inputCls} value={usedQty} onChange={(e) => setUsedQty(e.target.value)} />
           </div>
           <div>
             <label className="block text-xs font-medium text-muted-foreground mb-1">Returned</label>
-            <input type="number" step="0.0001" className={inputCls} value={returnedQty} onChange={(e) => setReturnedQty(e.target.value)} />
+            <input type="number" min="0" step="0.0001" className={inputCls} value={returnedQty} onChange={(e) => setReturnedQty(e.target.value)} />
           </div>
           <div>
             <label className="block text-xs font-medium text-muted-foreground mb-1">Wastage</label>
-            <input type="number" step="0.0001" className={inputCls} value={wastageQty} onChange={(e) => setWastageQty(e.target.value)} />
+            <input type="number" min="0" step="0.0001" className={inputCls} value={wastageQty} onChange={(e) => setWastageQty(e.target.value)} />
           </div>
         </div>
         <p className={`text-[11px] ${total > item.issued_qty ? "text-[#1D0DB0]" : "text-muted-foreground"}`}>
@@ -696,6 +713,7 @@ function RecordActualQtyModal({
   const [actualQty, setActualQty] = useState(item.actual_qty != null ? String(item.actual_qty) : "");
   const [notes, setNotes] = useState(item.notes ?? "");
 
+  const [saveError, setSaveError] = useState("");
   const mut = useMutation({
     mutationFn: () =>
       api.patch(endpoint, {
@@ -706,20 +724,22 @@ function RecordActualQtyModal({
       qc.invalidateQueries({ queryKey: ["production-lot", lotId] });
       onClose();
     },
+    onMutate: () => setSaveError(""),
+    onError: (e: unknown) => setSaveError(parseApiError(e, "Could not save the actual quantity.")),
   });
 
   return (
     <ModalShell maxWidth="max-w-sm" onClose={onClose}>
       <div className="flex items-center justify-between p-6 border-b">
         <h2 className="text-lg font-semibold">Record Actual — {title}</h2>
-        <button onClick={onClose} className="p-1 rounded hover:bg-muted transition-colors">
+        <button onClick={onClose} aria-label="Close" className="p-1 rounded hover:bg-muted transition-colors">
           <X className="h-4 w-4" />
         </button>
       </div>
       <div className="p-6 space-y-4">
         <div>
           <label className="block text-xs font-medium text-muted-foreground mb-1">Actual Qty</label>
-          <input type="number" step="0.0001" className={inputCls} value={actualQty} onChange={(e) => setActualQty(e.target.value)} />
+          <input type="number" min="0" step="0.0001" className={inputCls} value={actualQty} onChange={(e) => setActualQty(e.target.value)} />
           {item.planned_qty != null && (
             <p className="text-[11px] text-muted-foreground mt-1">Planned qty: {Number(item.planned_qty).toLocaleString("en-IN")}</p>
           )}
@@ -728,6 +748,7 @@ function RecordActualQtyModal({
           <label className="block text-xs font-medium text-muted-foreground mb-1">Notes</label>
           <textarea className={`${inputCls} resize-none`} rows={2} value={notes} onChange={(e) => setNotes(e.target.value)} />
         </div>
+        {saveError && <p role="alert" className="text-xs text-destructive">{saveError}</p>}
       </div>
       <div className="flex justify-end gap-3 p-6 border-t">
         <button onClick={onClose} className="px-4 py-2 text-sm rounded-xl border border-input hover:bg-muted transition-colors">
@@ -751,7 +772,7 @@ function AddEntryModal({ stage, prevStage, lotId, onClose }: {
   stage: Stage; prevStage: Stage | null; lotId: string; onClose: () => void;
 }) {
   const qc = useQueryClient();
-  const today = new Date().toISOString().slice(0, 10);
+  const today = todayString();
   // Cutting turns fabric (kg) into pieces, so it has no pieces-in of its own.
   const isCutting = stage.stage_type === "cutting";
   // What the previous stage has passed on that this stage hasn't logged yet.
@@ -828,7 +849,7 @@ function AddEntryModal({ stage, prevStage, lotId, onClose }: {
     <ModalShell maxWidth="max-w-md" onClose={onClose}>
       <div className="flex items-center justify-between p-6 border-b">
         <h2 className="text-lg font-semibold">Log Entry — {stage.stage_name}</h2>
-        <button onClick={onClose} className="p-1 rounded hover:bg-muted transition-colors">
+        <button onClick={onClose} aria-label="Close" className="p-1 rounded hover:bg-muted transition-colors">
           <X className="h-4 w-4" />
         </button>
       </div>
@@ -841,22 +862,22 @@ function AddEntryModal({ stage, prevStage, lotId, onClose }: {
           {isCutting ? (
             <div>
               <label className="block text-xs font-medium text-muted-foreground mb-1">Fabric In (kg)</label>
-              <input type="number" step="0.001" className={inputCls} value={inputWeightKg}
+              <input type="number" min="0" step="0.001" className={inputCls} value={inputWeightKg}
                 onChange={(e) => { setInputTouched(true); setInputWeightKg(e.target.value); }} />
             </div>
           ) : (
             <div>
               <label className="block text-xs font-medium text-muted-foreground mb-1">Pieces In</label>
-              <input type="number" className={inputCls} value={piecesIn} onChange={(e) => setPiecesIn(e.target.value)} />
+              <input type="number" min="0" className={inputCls} value={piecesIn} onChange={(e) => setPiecesIn(e.target.value)} />
             </div>
           )}
           <div>
             <label className="block text-xs font-medium text-muted-foreground mb-1">Pieces Out</label>
-            <input type="number" className={inputCls} value={piecesOut} onChange={(e) => setPiecesOut(e.target.value)} />
+            <input type="number" min="0" className={inputCls} value={piecesOut} onChange={(e) => setPiecesOut(e.target.value)} />
           </div>
           <div>
             <label className="block text-xs font-medium text-muted-foreground mb-1">Rejected</label>
-            <input type="number" className={inputCls} value={rejected} onChange={(e) => setRejected(e.target.value)} />
+            <input type="number" min="0" className={inputCls} value={rejected} onChange={(e) => setRejected(e.target.value)} />
           </div>
           <div>
             <label className="block text-xs font-medium text-muted-foreground mb-1" title="Pieces lost or not returned — not rejects">Missing</label>
@@ -906,10 +927,10 @@ function AddEntryModal({ stage, prevStage, lotId, onClose }: {
         <div>
           <p className="text-xs font-medium text-muted-foreground mb-1.5">Weight Tracking (kg, optional)</p>
           <div className="grid grid-cols-2 gap-3">
-            <input type="number" step="0.001" placeholder="Input weight" className={inputCls} value={inputWeightKg} onChange={(e) => setInputWeightKg(e.target.value)} />
-            <input type="number" step="0.001" placeholder="Output weight" className={inputCls} value={outputWeightKg} onChange={(e) => setOutputWeightKg(e.target.value)} />
-            <input type="number" step="0.001" placeholder="Wastage" className={inputCls} value={wastageKg} onChange={(e) => setWastageKg(e.target.value)} />
-            <input type="number" step="0.001" placeholder="Recoverable / Resale" className={inputCls} value={recoverableKg} onChange={(e) => setRecoverableKg(e.target.value)} />
+            <input type="number" min="0" step="0.001" placeholder="Input weight" className={inputCls} value={inputWeightKg} onChange={(e) => setInputWeightKg(e.target.value)} />
+            <input type="number" min="0" step="0.001" placeholder="Output weight" className={inputCls} value={outputWeightKg} onChange={(e) => setOutputWeightKg(e.target.value)} />
+            <input type="number" min="0" step="0.001" placeholder="Wastage" className={inputCls} value={wastageKg} onChange={(e) => setWastageKg(e.target.value)} />
+            <input type="number" min="0" step="0.001" placeholder="Recoverable / Resale" className={inputCls} value={recoverableKg} onChange={(e) => setRecoverableKg(e.target.value)} />
           </div>
           <p className="text-[11px] text-muted-foreground mt-1">Wastage + Recoverable can't exceed Input − Output.</p>
         </div>
@@ -932,7 +953,7 @@ function AddEntryModal({ stage, prevStage, lotId, onClose }: {
           </div>
           <div>
             <label className="block text-xs font-medium text-muted-foreground mb-1">Machine</label>
-            <input className={inputCls} value={machine} onChange={(e) => setMachine(e.target.value)} />
+            <input className={inputCls} maxLength={100} value={machine} onChange={(e) => setMachine(e.target.value)} />
           </div>
         </div>
         {error && <p className="text-xs text-destructive">{error}</p>}
@@ -986,7 +1007,7 @@ function AssignmentTypeToggle({ value, onChange, allowNone }: {
 
 function SendToVendorModal({ stage, lotId, onClose }: { stage: Stage; lotId: string; onClose: () => void }) {
   const qc = useQueryClient();
-  const today = new Date().toISOString().slice(0, 10);
+  const today = todayString();
   const [assignmentType, setAssignmentType] = useState<"vendor" | "internal_worker">(
     stage.assignment_type === "internal_worker" ? "internal_worker" : "vendor"
   );
@@ -1001,7 +1022,7 @@ function SendToVendorModal({ stage, lotId, onClose }: { stage: Stage; lotId: str
   const vendorTypeLabel = useVendorTypeLabel();
   const vendors = useQuery({
     queryKey: ["vendors", "ref"],
-    queryFn: async () => (await api.get("/purchase/vendors", { params: { page_size: 200 } })).data.data as { id: string; name: string; vendor_type: string }[],
+    queryFn: async () => (await api.get("/purchase/vendors", { params: { page_size: 200 } })).data.data as { id: string; name: string; vendor_type: string; is_active?: boolean }[],
     enabled: assignmentType === "vendor",
   });
   const createWorker = useCreateMaster("worker");
@@ -1034,7 +1055,7 @@ function SendToVendorModal({ stage, lotId, onClose }: { stage: Stage; lotId: str
     <ModalShell maxWidth="max-w-sm" onClose={onClose}>
       <div className="flex items-center justify-between p-6 border-b">
         <h2 className="text-lg font-semibold">Assign & Send — {stage.stage_name}</h2>
-        <button onClick={onClose} className="p-1 rounded hover:bg-muted transition-colors">
+        <button onClick={onClose} aria-label="Close" className="p-1 rounded hover:bg-muted transition-colors">
           <X className="h-4 w-4" />
         </button>
       </div>
@@ -1051,7 +1072,7 @@ function SendToVendorModal({ stage, lotId, onClose }: { stage: Stage; lotId: str
               onChange={setVendorId}
               placeholder="Select job-work vendor"
               accent={INDIGO}
-              options={(vendors.data ?? []).map((v) => ({ value: v.id, label: v.name, meta: vendorTypeLabel(v.vendor_type) }))}
+              options={(vendors.data ?? []).filter((v) => v.is_active !== false || v.id === vendorId).map((v) => ({ value: v.id, label: v.name, meta: vendorTypeLabel(v.vendor_type) }))}
             />
           </div>
         ) : (
@@ -1075,12 +1096,12 @@ function SendToVendorModal({ stage, lotId, onClose }: { stage: Stage; lotId: str
           </div>
           <div>
             <label className="block text-xs font-medium text-muted-foreground mb-1">Out Qty</label>
-            <input type="number" className={inputCls} value={outQty} onChange={(e) => setOutQty(e.target.value)} />
+            <input type="number" min="0" className={inputCls} value={outQty} onChange={(e) => setOutQty(e.target.value)} />
           </div>
         </div>
         <div>
           <label className="block text-xs font-medium text-muted-foreground mb-1">Expected Return (days)</label>
-          <input type="number" className={inputCls} value={expectedReturnDays} onChange={(e) => setExpectedReturnDays(e.target.value)} />
+          <input type="number" min="0" className={inputCls} value={expectedReturnDays} onChange={(e) => setExpectedReturnDays(e.target.value)} />
         </div>
         <div>
           <label className="block text-xs font-medium text-muted-foreground mb-1">Notes</label>
@@ -1189,7 +1210,7 @@ function AddStageModal({ lotId, stages, onClose }: { lotId: string; stages: Stag
   const vendorTypeLabel = useVendorTypeLabel();
   const vendors = useQuery({
     queryKey: ["vendors", "ref"],
-    queryFn: async () => (await api.get("/purchase/vendors", { params: { page_size: 200 } })).data.data as { id: string; name: string; vendor_type: string }[],
+    queryFn: async () => (await api.get("/purchase/vendors", { params: { page_size: 200 } })).data.data as { id: string; name: string; vendor_type: string; is_active?: boolean }[],
     enabled: assignmentType === "vendor",
   });
   const createWorker = useCreateMaster("worker");
@@ -1225,7 +1246,7 @@ function AddStageModal({ lotId, stages, onClose }: { lotId: string; stages: Stag
     <ModalShell maxWidth="max-w-lg" onClose={onClose}>
       <div className="flex items-center justify-between p-6 border-b">
         <h2 className="text-lg font-semibold">Add Stage</h2>
-        <button onClick={onClose} className="p-1 rounded hover:bg-muted transition-colors">
+        <button onClick={onClose} aria-label="Close" className="p-1 rounded hover:bg-muted transition-colors">
           <X className="h-4 w-4" />
         </button>
       </div>
@@ -1262,6 +1283,7 @@ function AddStageModal({ lotId, stages, onClose }: { lotId: string; stages: Stag
             <input
               className={`${inputCls} mt-2`}
               placeholder="Custom stage name"
+              maxLength={100}
               value={customName}
               onChange={(e) => setCustomName(e.target.value)}
               autoFocus
@@ -1296,7 +1318,7 @@ function AddStageModal({ lotId, stages, onClose }: { lotId: string; stages: Stag
               onChange={setVendorId}
               placeholder="Start typing a vendor"
               accent={INDIGO}
-              options={(vendors.data ?? []).map((v) => ({ value: v.id, label: v.name, meta: vendorTypeLabel(v.vendor_type) }))}
+              options={(vendors.data ?? []).filter((v) => v.is_active !== false || v.id === vendorId).map((v) => ({ value: v.id, label: v.name, meta: vendorTypeLabel(v.vendor_type) }))}
             />
           )}
           {assignmentType === "internal_worker" && (
@@ -1337,7 +1359,7 @@ function AddStageModal({ lotId, stages, onClose }: { lotId: string; stages: Stag
 // ── Receive Challan Modal ──────────────────────────────────────────────────────
 function ReceiveChallanModal({ challan, lotId, onClose }: { challan: StageChallan; lotId: string; onClose: () => void }) {
   const qc = useQueryClient();
-  const today = new Date().toISOString().slice(0, 10);
+  const today = todayString();
   const [inDate, setInDate] = useState(today);
   const [inQty, setInQty] = useState(String(challan.out_qty));
   const [rejectedQty, setRejectedQty] = useState("0");
@@ -1369,7 +1391,7 @@ function ReceiveChallanModal({ challan, lotId, onClose }: { challan: StageChalla
     <ModalShell maxWidth="max-w-md" onClose={onClose}>
       <div className="flex items-center justify-between p-6 border-b">
         <h2 className="text-lg font-semibold">Receive — {challan.challan_number}</h2>
-        <button onClick={onClose} className="p-1 rounded hover:bg-muted transition-colors">
+        <button onClick={onClose} aria-label="Close" className="p-1 rounded hover:bg-muted transition-colors">
           <X className="h-4 w-4" />
         </button>
       </div>
@@ -1382,11 +1404,11 @@ function ReceiveChallanModal({ challan, lotId, onClose }: { challan: StageChalla
         <div className="grid grid-cols-3 gap-3">
           <div>
             <label className="block text-xs font-medium text-muted-foreground mb-1">First Quality</label>
-            <input type="number" className={inputCls} value={inQty} onChange={(e) => setInQty(e.target.value)} />
+            <input type="number" min="0" className={inputCls} value={inQty} onChange={(e) => setInQty(e.target.value)} />
           </div>
           <div>
             <label className="block text-xs font-medium text-muted-foreground mb-1">Rejected</label>
-            <input type="number" className={inputCls} value={rejectedQty} onChange={(e) => setRejectedQty(e.target.value)} />
+            <input type="number" min="0" className={inputCls} value={rejectedQty} onChange={(e) => setRejectedQty(e.target.value)} />
           </div>
           <div>
             <label className="block text-xs font-medium text-muted-foreground mb-1" title="Sent out but never came back">Missing</label>
@@ -1399,7 +1421,7 @@ function ReceiveChallanModal({ challan, lotId, onClose }: { challan: StageChalla
         </p>
         <div>
           <label className="block text-xs font-medium text-muted-foreground mb-1">Bill Amount / Cost (₹)</label>
-          <input type="number" step="0.01" className={inputCls} value={billAmount} onChange={(e) => setBillAmount(e.target.value)} />
+          <input type="number" min="0" step="0.01" className={inputCls} value={billAmount} onChange={(e) => setBillAmount(e.target.value)} />
         </div>
         <div>
           <label className="block text-xs font-medium text-muted-foreground mb-1">Notes</label>
@@ -1427,7 +1449,7 @@ function ReceiveChallanModal({ challan, lotId, onClose }: { challan: StageChalla
 // ── Start Fabric Processing Modal ─────────────────────────────────────────────
 function StartFabricProcessingModal({ lotId, onClose }: { lotId: string; onClose: () => void }) {
   const qc = useQueryClient();
-  const today = new Date().toISOString().slice(0, 10);
+  const today = todayString();
   const [processType, setProcessType] = useState<"dyeing" | "printing" | "other">("dyeing");
   const [vendorId, setVendorId] = useState("");
   const [inDate, setInDate] = useState(today);
@@ -1438,9 +1460,10 @@ function StartFabricProcessingModal({ lotId, onClose }: { lotId: string; onClose
   const vendorTypeLabel = useVendorTypeLabel();
   const vendors = useQuery({
     queryKey: ["vendors", "ref"],
-    queryFn: async () => (await api.get("/purchase/vendors", { params: { page_size: 200 } })).data.data as { id: string; name: string; vendor_type: string }[],
+    queryFn: async () => (await api.get("/purchase/vendors", { params: { page_size: 200 } })).data.data as { id: string; name: string; vendor_type: string; is_active?: boolean }[],
   });
 
+  const [saveError, setSaveError] = useState("");
   const mut = useMutation({
     mutationFn: () =>
       api.post(`/production/lots/${lotId}/fabric-processing`, {
@@ -1455,13 +1478,15 @@ function StartFabricProcessingModal({ lotId, onClose }: { lotId: string; onClose
       qc.invalidateQueries({ queryKey: ["production-lot", lotId] });
       onClose();
     },
+    onMutate: () => setSaveError(""),
+    onError: (e: unknown) => setSaveError(parseApiError(e, "Could not start fabric processing.")),
   });
 
   return (
     <ModalShell maxWidth="max-w-sm" onClose={onClose}>
       <div className="flex items-center justify-between p-6 border-b">
         <h2 className="text-lg font-semibold">Start Fabric Processing</h2>
-        <button onClick={onClose} className="p-1 rounded hover:bg-muted transition-colors">
+        <button onClick={onClose} aria-label="Close" className="p-1 rounded hover:bg-muted transition-colors">
           <X className="h-4 w-4" />
         </button>
       </div>
@@ -1483,7 +1508,7 @@ function StartFabricProcessingModal({ lotId, onClose }: { lotId: string; onClose
             onChange={setVendorId}
             placeholder="In-house / select vendor"
             accent={INDIGO}
-            options={(vendors.data ?? []).map((v) => ({ value: v.id, label: v.name, meta: vendorTypeLabel(v.vendor_type) }))}
+            options={(vendors.data ?? []).filter((v) => v.is_active !== false || v.id === vendorId).map((v) => ({ value: v.id, label: v.name, meta: vendorTypeLabel(v.vendor_type) }))}
           />
         </div>
         <div className="grid grid-cols-2 gap-3">
@@ -1493,17 +1518,18 @@ function StartFabricProcessingModal({ lotId, onClose }: { lotId: string; onClose
           </div>
           <div>
             <label className="block text-xs font-medium text-muted-foreground mb-1">Input (kg)</label>
-            <input type="number" step="0.001" className={inputCls} value={inputKg} onChange={(e) => setInputKg(e.target.value)} />
+            <input type="number" min="0" step="0.001" className={inputCls} value={inputKg} onChange={(e) => setInputKg(e.target.value)} />
           </div>
         </div>
         <div>
           <label className="block text-xs font-medium text-muted-foreground mb-1">Rate per Kg (₹)</label>
-          <input type="number" step="0.01" className={inputCls} value={ratePerKg} onChange={(e) => setRatePerKg(e.target.value)} />
+          <input type="number" min="0" step="0.01" className={inputCls} value={ratePerKg} onChange={(e) => setRatePerKg(e.target.value)} />
         </div>
         <div>
           <label className="block text-xs font-medium text-muted-foreground mb-1">Notes</label>
           <textarea className={`${inputCls} resize-none`} rows={2} value={notes} onChange={(e) => setNotes(e.target.value)} />
         </div>
+        {saveError && <p role="alert" className="text-xs text-destructive">{saveError}</p>}
       </div>
       <div className="flex justify-end gap-3 p-6 border-t">
         <button onClick={onClose} className="px-4 py-2 text-sm rounded-xl border border-input hover:bg-muted transition-colors">
@@ -1525,12 +1551,13 @@ function StartFabricProcessingModal({ lotId, onClose }: { lotId: string; onClose
 // ── Complete Fabric Processing Modal ──────────────────────────────────────────
 function CompleteFabricProcessingModal({ entry, lotId, onClose }: { entry: FabricProcessing; lotId: string; onClose: () => void }) {
   const qc = useQueryClient();
-  const today = new Date().toISOString().slice(0, 10);
+  const today = todayString();
   const [outDate, setOutDate] = useState(today);
   const [outputKg, setOutputKg] = useState(String(entry.input_kg));
   const [billAmount, setBillAmount] = useState("");
   const [notes, setNotes] = useState("");
 
+  const [saveError, setSaveError] = useState("");
   const mut = useMutation({
     mutationFn: () =>
       api.patch(`/production/fabric-processing/${entry.id}/complete`, {
@@ -1543,13 +1570,15 @@ function CompleteFabricProcessingModal({ entry, lotId, onClose }: { entry: Fabri
       qc.invalidateQueries({ queryKey: ["production-lot", lotId] });
       onClose();
     },
+    onMutate: () => setSaveError(""),
+    onError: (e: unknown) => setSaveError(parseApiError(e, "Could not complete fabric processing.")),
   });
 
   return (
     <ModalShell maxWidth="max-w-sm" onClose={onClose}>
       <div className="flex items-center justify-between p-6 border-b">
         <h2 className="text-lg font-semibold">Complete Processing</h2>
-        <button onClick={onClose} className="p-1 rounded hover:bg-muted transition-colors">
+        <button onClick={onClose} aria-label="Close" className="p-1 rounded hover:bg-muted transition-colors">
           <X className="h-4 w-4" />
         </button>
       </div>
@@ -1562,7 +1591,7 @@ function CompleteFabricProcessingModal({ entry, lotId, onClose }: { entry: Fabri
           </div>
           <div>
             <label className="block text-xs font-medium text-muted-foreground mb-1">Output (kg)</label>
-            <input type="number" step="0.001" className={inputCls} value={outputKg} onChange={(e) => setOutputKg(e.target.value)} />
+            <input type="number" min="0" step="0.001" className={inputCls} value={outputKg} onChange={(e) => setOutputKg(e.target.value)} />
           </div>
         </div>
         <p className="text-[11px] text-muted-foreground">
@@ -1570,12 +1599,13 @@ function CompleteFabricProcessingModal({ entry, lotId, onClose }: { entry: Fabri
         </p>
         <div>
           <label className="block text-xs font-medium text-muted-foreground mb-1">Bill Amount (₹)</label>
-          <input type="number" step="0.01" className={inputCls} value={billAmount} onChange={(e) => setBillAmount(e.target.value)} />
+          <input type="number" min="0" step="0.01" className={inputCls} value={billAmount} onChange={(e) => setBillAmount(e.target.value)} />
         </div>
         <div>
           <label className="block text-xs font-medium text-muted-foreground mb-1">Notes</label>
           <textarea className={`${inputCls} resize-none`} rows={2} value={notes} onChange={(e) => setNotes(e.target.value)} />
         </div>
+        {saveError && <p role="alert" className="text-xs text-destructive">{saveError}</p>}
       </div>
       <div className="flex justify-end gap-3 p-6 border-t">
         <button onClick={onClose} className="px-4 py-2 text-sm rounded-xl border border-input hover:bg-muted transition-colors">
@@ -1609,9 +1639,10 @@ function EditFabricProcessingModal({ entry, lotId, onClose }: { entry: FabricPro
   const vendorTypeLabel = useVendorTypeLabel();
   const vendors = useQuery({
     queryKey: ["vendors", "ref"],
-    queryFn: async () => (await api.get("/purchase/vendors", { params: { page_size: 200 } })).data.data as { id: string; name: string; vendor_type: string }[],
+    queryFn: async () => (await api.get("/purchase/vendors", { params: { page_size: 200 } })).data.data as { id: string; name: string; vendor_type: string; is_active?: boolean }[],
   });
 
+  const [saveError, setSaveError] = useState("");
   const mut = useMutation({
     mutationFn: () =>
       api.patch(`/production/fabric-processing/${entry.id}`, {
@@ -1628,13 +1659,15 @@ function EditFabricProcessingModal({ entry, lotId, onClose }: { entry: FabricPro
       qc.invalidateQueries({ queryKey: ["production-lot", lotId] });
       onClose();
     },
+    onMutate: () => setSaveError(""),
+    onError: (e: unknown) => setSaveError(parseApiError(e, "Could not save fabric processing.")),
   });
 
   return (
     <ModalShell maxWidth="max-w-sm" onClose={onClose}>
       <div className="flex items-center justify-between p-6 border-b">
         <h2 className="text-lg font-semibold">Edit Fabric Processing</h2>
-        <button onClick={onClose} className="p-1 rounded hover:bg-muted transition-colors">
+        <button onClick={onClose} aria-label="Close" className="p-1 rounded hover:bg-muted transition-colors">
           <X className="h-4 w-4" />
         </button>
       </div>
@@ -1646,7 +1679,7 @@ function EditFabricProcessingModal({ entry, lotId, onClose }: { entry: FabricPro
             onChange={setVendorId}
             placeholder="In-house / select vendor"
             accent={INDIGO}
-            options={(vendors.data ?? []).map((v) => ({ value: v.id, label: v.name, meta: vendorTypeLabel(v.vendor_type) }))}
+            options={(vendors.data ?? []).filter((v) => v.is_active !== false || v.id === vendorId).map((v) => ({ value: v.id, label: v.name, meta: vendorTypeLabel(v.vendor_type) }))}
           />
         </div>
         <div className="grid grid-cols-2 gap-3">
@@ -1656,12 +1689,12 @@ function EditFabricProcessingModal({ entry, lotId, onClose }: { entry: FabricPro
           </div>
           <div>
             <label className="block text-xs font-medium text-muted-foreground mb-1">Input (kg)</label>
-            <input type="number" step="0.001" className={inputCls} value={inputKg} onChange={(e) => setInputKg(e.target.value)} />
+            <input type="number" min="0" step="0.001" className={inputCls} value={inputKg} onChange={(e) => setInputKg(e.target.value)} />
           </div>
         </div>
         <div>
           <label className="block text-xs font-medium text-muted-foreground mb-1">Rate per Kg (₹)</label>
-          <input type="number" step="0.01" className={inputCls} value={ratePerKg} onChange={(e) => setRatePerKg(e.target.value)} />
+          <input type="number" min="0" step="0.01" className={inputCls} value={ratePerKg} onChange={(e) => setRatePerKg(e.target.value)} />
         </div>
         {entry.status === "completed" && (
           <>
@@ -1672,12 +1705,12 @@ function EditFabricProcessingModal({ entry, lotId, onClose }: { entry: FabricPro
               </div>
               <div>
                 <label className="block text-xs font-medium text-muted-foreground mb-1">Output (kg)</label>
-                <input type="number" step="0.001" className={inputCls} value={outputKg} onChange={(e) => setOutputKg(e.target.value)} />
+                <input type="number" min="0" step="0.001" className={inputCls} value={outputKg} onChange={(e) => setOutputKg(e.target.value)} />
               </div>
             </div>
             <div>
               <label className="block text-xs font-medium text-muted-foreground mb-1">Bill Amount (₹)</label>
-              <input type="number" step="0.01" className={inputCls} value={billAmount} onChange={(e) => setBillAmount(e.target.value)} />
+              <input type="number" min="0" step="0.01" className={inputCls} value={billAmount} onChange={(e) => setBillAmount(e.target.value)} />
             </div>
           </>
         )}
@@ -1685,6 +1718,7 @@ function EditFabricProcessingModal({ entry, lotId, onClose }: { entry: FabricPro
           <label className="block text-xs font-medium text-muted-foreground mb-1">Notes</label>
           <textarea className={`${inputCls} resize-none`} rows={2} value={notes} onChange={(e) => setNotes(e.target.value)} />
         </div>
+        {saveError && <p role="alert" className="text-xs text-destructive">{saveError}</p>}
       </div>
       <div className="flex justify-end gap-3 p-6 border-t">
         <button onClick={onClose} className="px-4 py-2 text-sm rounded-xl border border-input hover:bg-muted transition-colors">
@@ -1768,7 +1802,7 @@ function LotMaterialModal({ lotId, lotPieces, material, existingProductIds, onCl
     <ModalShell maxWidth="max-w-md" onClose={onClose}>
       <div className="flex items-center justify-between p-6 border-b">
         <h2 className="text-lg font-semibold">{material ? `Edit ${material.product_name}` : "Add Material"}</h2>
-        <button onClick={onClose} className="p-1 rounded hover:bg-muted transition-colors">
+        <button onClick={onClose} aria-label="Close" className="p-1 rounded hover:bg-muted transition-colors">
           <X className="h-4 w-4" />
         </button>
       </div>
@@ -1923,7 +1957,7 @@ function LotMaterialsCard({ lot }: { lot: LotDetail }) {
                               <Pencil className="h-3 w-3" />
                             </button>
                             {Number(m.issued_qty) <= 0 && (
-                              <button onClick={() => remove.mutate(m.id)} disabled={remove.isPending}
+                              <button onClick={() => remove.mutate(m.id)} disabled={remove.isPending} aria-label="Remove material"
                                 className="p-1 rounded hover:bg-muted text-muted-foreground transition-colors" title="Remove">
                                 <Trash2 className="h-3 w-3" />
                               </button>
@@ -1961,7 +1995,7 @@ function newMisRowId() {
 
 function IssueMaterialModal({ lotId, onClose }: { lotId: string; onClose: () => void }) {
   const qc = useQueryClient();
-  const today = new Date().toISOString().slice(0, 10);
+  const today = todayString();
   const [warehouseId, setWarehouseId] = useState("");
   const [issueDate, setIssueDate] = useState(today);
   const [notes, setNotes] = useState("");
@@ -2029,19 +2063,14 @@ function IssueMaterialModal({ lotId, onClose }: { lotId: string; onClose: () => 
       qc.invalidateQueries({ queryKey: ["lot-materials", lotId] });
       onClose();
     },
-    onError: (e: unknown) => {
-      const msg = (e as { response?: { data?: { error?: { message?: string }; detail?: string } } })
-        ?.response?.data?.error?.message
-        ?? (e as { response?: { data?: { detail?: string } } })?.response?.data?.detail;
-      setError(typeof msg === "string" ? msg : "Failed to issue material");
-    },
+    onError: (e: unknown) => setError(parseApiError(e, "Failed to issue material")),
   });
 
   return (
     <ModalShell maxWidth="max-w-2xl" onClose={onClose}>
       <div className="flex items-center justify-between p-6 border-b">
         <h2 className="text-lg font-semibold">Issue Material</h2>
-        <button onClick={onClose} className="p-1 rounded hover:bg-muted transition-colors">
+        <button onClick={onClose} aria-label="Close" className="p-1 rounded hover:bg-muted transition-colors">
           <X className="h-4 w-4" />
         </button>
       </div>
@@ -2105,7 +2134,7 @@ function IssueMaterialModal({ lotId, onClose }: { lotId: string; onClose: () => 
                     />
                   </div>
                   <div className="col-span-2">
-                    <input type="number" step="0.0001" className={inputCls} placeholder="Qty" value={it.quantity} onChange={(e) => updateItem(it.key, { quantity: e.target.value })} />
+                    <input type="number" min="0" step="0.0001" className={inputCls} placeholder="Qty" value={it.quantity} onChange={(e) => updateItem(it.key, { quantity: e.target.value })} />
                   </div>
                   <div className="col-span-2">
                     <SearchableSelect
@@ -2117,7 +2146,7 @@ function IssueMaterialModal({ lotId, onClose }: { lotId: string; onClose: () => 
                     />
                   </div>
                   <div className="col-span-1 flex justify-end">
-                    <button type="button" onClick={() => removeItem(it.key)} className="p-1.5 rounded-md text-muted-foreground hover:text-[#1D0DB0] hover:bg-[#1D0DB0]/10 transition-colors">
+                    <button type="button" onClick={() => removeItem(it.key)} aria-label="Remove line" className="p-1.5 rounded-md text-muted-foreground hover:text-[#1D0DB0] hover:bg-[#1D0DB0]/10 transition-colors">
                       <Trash2 className="h-3.5 w-3.5" />
                     </button>
                   </div>
@@ -2207,7 +2236,7 @@ const PROBLEM_TYPES = ["Wrong Measurement", "Fabric Defect", "Stitching Error", 
 
 function AddMistakeLogModal({ lotId, stages, onClose }: { lotId: string; stages: Stage[]; onClose: () => void }) {
   const qc = useQueryClient();
-  const today = new Date().toISOString().slice(0, 10);
+  const today = todayString();
   const [stageId, setStageId] = useState("");
   const [processName, setProcessName] = useState("");
   const [staffId, setStaffId] = useState("");
@@ -2247,7 +2276,7 @@ function AddMistakeLogModal({ lotId, stages, onClose }: { lotId: string; stages:
     <ModalShell maxWidth="max-w-lg" onClose={onClose}>
       <div className="flex items-center justify-between p-6 border-b">
         <h2 className="text-lg font-semibold">Log Mistake</h2>
-        <button onClick={onClose} className="p-1 rounded hover:bg-muted transition-colors">
+        <button onClick={onClose} aria-label="Close" className="p-1 rounded hover:bg-muted transition-colors">
           <X className="h-4 w-4" />
         </button>
       </div>
@@ -2274,7 +2303,7 @@ function AddMistakeLogModal({ lotId, stages, onClose }: { lotId: string; stages:
         {!stageId && (
           <div>
             <label className="block text-xs font-medium text-muted-foreground mb-1">Process (if not listed above)</label>
-            <input className={inputCls} placeholder="e.g. Cutting" value={processName} onChange={(e) => setProcessName(e.target.value)} />
+            <input className={inputCls} placeholder="e.g. Cutting" maxLength={100} value={processName} onChange={(e) => setProcessName(e.target.value)} />
           </div>
         )}
 
@@ -2308,7 +2337,7 @@ function AddMistakeLogModal({ lotId, stages, onClose }: { lotId: string; stages:
         {!staffId && (
           <div>
             <label className="block text-xs font-medium text-muted-foreground mb-1">Staff / operator name (if not listed above)</label>
-            <input className={inputCls} placeholder="Name" value={staffName} onChange={(e) => setStaffName(e.target.value)} />
+            <input className={inputCls} placeholder="Name" maxLength={200} value={staffName} onChange={(e) => setStaffName(e.target.value)} />
           </div>
         )}
 
@@ -2345,7 +2374,7 @@ interface FGProduct { id: string; name: string; code: string; unit_id: string | 
 
 function RecordOutputModal({ lot, sizeById, onClose }: { lot: LotDetail; sizeById: Map<string, string>; onClose: () => void }) {
   const qc = useQueryClient();
-  const today = new Date().toISOString().slice(0, 10);
+  const today = todayString();
   const [productId, setProductId] = useState(lot.style_product_id ?? "");
   const [warehouseId, setWarehouseId] = useState("");
   const [unitId, setUnitId] = useState("");
@@ -2621,17 +2650,21 @@ async function downloadDeliveryChallanPdf(challanId: string, challanNumber: stri
 function ChallanRow({ challan, lotId, assigneeName, onReceive }: { challan: StageChallan; lotId: string; assigneeName: string; onReceive: () => void }) {
   const qc = useQueryClient();
   const isWorker = !!challan.worker_id;
+  const [billErr, setBillErr] = useState<string | null>(null);
   const billMut = useMutation({
     mutationFn: () =>
       api.patch(`/production/stages/challans/${challan.id}/bill`, {
         bill_received: true,
-        bill_received_date: new Date().toISOString().slice(0, 10),
+        bill_received_date: todayString(),
       }),
+    onMutate: () => setBillErr(null),
     onSuccess: () => qc.invalidateQueries({ queryKey: ["production-lot", lotId] }),
+    onError: (e: unknown) => setBillErr(parseApiError(e, "Could not mark the bill received.")),
   });
 
   return (
     <div className="flex items-center justify-between text-xs px-3 py-2 rounded-lg bg-muted/30 flex-wrap gap-2">
+      {billErr && <p role="alert" className="w-full text-[11px] text-destructive order-last">{billErr}</p>}
       <div className="flex items-center gap-2">
         <span className="font-mono">{challan.challan_number}</span>
         <span className="text-muted-foreground">{assigneeName}</span>
@@ -2998,20 +3031,20 @@ function StageCard({
                       <td className="py-1.5 pr-3 font-medium">{sizeById.get(sz.size_id) ?? "—"}</td>
                       <td className="py-1.5 pr-3 text-right">{sz.input_qty}</td>
                       <td className="py-1.5 pr-3 text-right">
-                        <input type="number" className="w-16 rounded border border-input bg-background px-1.5 py-0.5 text-right" value={draft.accepted_qty}
+                        <input type="number" min="0" className="w-16 rounded border border-input bg-background px-1.5 py-0.5 text-right" value={draft.accepted_qty}
                           onChange={(e) => setSizeDraft((p) => ({ ...p, [sz.size_id]: { ...draft, accepted_qty: e.target.value } }))} />
                       </td>
                       <td className="py-1.5 pr-3 text-right">
-                        <input type="number" className="w-16 rounded border border-input bg-background px-1.5 py-0.5 text-right" value={draft.rejected_qty}
+                        <input type="number" min="0" className="w-16 rounded border border-input bg-background px-1.5 py-0.5 text-right" value={draft.rejected_qty}
                           onChange={(e) => setSizeDraft((p) => ({ ...p, [sz.size_id]: { ...draft, rejected_qty: e.target.value } }))} />
                       </td>
                       <td className="py-1.5 pr-3 text-right">
-                        <input type="number" className="w-16 rounded border border-input bg-background px-1.5 py-0.5 text-right" value={draft.rework_qty}
+                        <input type="number" min="0" className="w-16 rounded border border-input bg-background px-1.5 py-0.5 text-right" value={draft.rework_qty}
                           onChange={(e) => setSizeDraft((p) => ({ ...p, [sz.size_id]: { ...draft, rework_qty: e.target.value } }))} />
                       </td>
                       <td className="py-1.5 pr-3 text-right text-muted-foreground">{sz.pending_qty}</td>
                       <td className="py-1.5 pr-3">
-                        <input className="w-32 rounded border border-input bg-background px-1.5 py-0.5" value={draft.defect_reason}
+                        <input className="w-32 rounded border border-input bg-background px-1.5 py-0.5" maxLength={200} value={draft.defect_reason}
                           onChange={(e) => setSizeDraft((p) => ({ ...p, [sz.size_id]: { ...draft, defect_reason: e.target.value } }))} />
                       </td>
                       <td className="py-1.5">
@@ -3156,6 +3189,7 @@ export default function LotDetailPage() {
   const [completeFabricEntry, setCompleteFabricEntry] = useState<FabricProcessing | null>(null);
   const [editFabricEntry, setEditFabricEntry] = useState<FabricProcessing | null>(null);
   const [showRecordOutput, setShowRecordOutput] = useState(false);
+  const [showSendEarly, setShowSendEarly] = useState(false);
   const [showAddMistake, setShowAddMistake] = useState(false);
   const [confirmDelete, setConfirmDelete] = useState(false);
   const [showEditPrice, setShowEditPrice] = useState(false);
@@ -3163,10 +3197,15 @@ export default function LotDetailPage() {
   const [reportBusy, setReportBusy] = useState<"download" | "preview" | null>(null);
   const [reportErr, setReportErr] = useState<string | null>(null);
 
-  const { data: lot, isLoading } = useQuery({
+  const { data: lot, isLoading, isError, error: lotError, refetch: refetchLot, isFetching: lotFetching } = useQuery({
     queryKey: ["production-lot", id],
     queryFn: async () => (await api.get(`/production/lots/${id}`)).data.data as LotDetail,
     enabled: !!id,
+    // A missing lot, another company's lot or no access won't fix itself on retry.
+    retry: (count, e) => {
+      const st = (e as { response?: { status?: number } })?.response?.status;
+      return !(st === 403 || st === 404 || st === 422) && count < 2;
+    },
   });
 
   const sizes = useQuery({
@@ -3191,13 +3230,13 @@ export default function LotDetailPage() {
 
   const misQuery = useQuery({
     queryKey: ["production-mis", "lot", id],
-    queryFn: async () => (await api.get("/production/mis", { params: { lot_id: id } })).data.data as MISRow[],
+    queryFn: async () => (await api.get("/production/mis", { params: { lot_id: id, page_size: 200 } })).data.data as MISRow[],
     enabled: !!id,
   });
 
   const outputsQuery = useQuery({
     queryKey: ["production-outputs", "lot", id],
-    queryFn: async () => (await api.get("/production/outputs", { params: { lot_id: id } })).data.data as OutputRow[],
+    queryFn: async () => (await api.get("/production/outputs", { params: { lot_id: id, page_size: 200 } })).data.data as OutputRow[],
     enabled: !!id,
   });
 
@@ -3221,9 +3260,19 @@ export default function LotDetailPage() {
     queryFn: async () => (await api.get(`/production/lots/${id}/summary`)).data.data as LotProductionSummary,
     enabled: !!id,
   });
+  const [actionErr, setActionErr] = useState<string | null>(null);
+  const [confirmMistakeId, setConfirmMistakeId] = useState<string | null>(null);
   const deleteMistakeLogMut = useMutation({
     mutationFn: (logId: string) => api.delete(`/production/lots/mistake-logs/${logId}`),
-    onSuccess: () => qc.invalidateQueries({ queryKey: ["production-mistake-logs", id] }),
+    onMutate: () => setActionErr(null),
+    onSuccess: () => {
+      setConfirmMistakeId(null);
+      qc.invalidateQueries({ queryKey: ["production-mistake-logs", id] });
+    },
+    onError: (e: unknown) => {
+      setConfirmMistakeId(null);
+      setActionErr(parseApiError(e, "Could not delete this mistake log."));
+    },
   });
 
   const [stageGateMsg, setStageGateMsg] = useState<string | null>(null);
@@ -3240,6 +3289,8 @@ export default function LotDetailPage() {
 
   const reopenMut = useMutation({
     mutationFn: () => api.post(`/production/lots/${id}/reopen`),
+    onMutate: () => setActionErr(null),
+    onError: (e: unknown) => setActionErr(parseApiError(e, "Could not reopen this lot.")),
     onSuccess: () => {
       qc.invalidateQueries({ queryKey: ["production-lot", id] });
       qc.invalidateQueries({ queryKey: ["production-lots"] });
@@ -3264,10 +3315,7 @@ export default function LotDetailPage() {
       qc.invalidateQueries({ queryKey: ["production-lots"] });
       router.push("/production/lots");
     },
-    onError: (e: unknown) => {
-      const msg = (e as { response?: { data?: { error?: string } } })?.response?.data?.error;
-      setDeleteErr(typeof msg === "string" ? msg : "Failed to delete lot");
-    },
+    onError: (e: unknown) => setDeleteErr(parseApiError(e, "Failed to delete lot")),
   });
 
   async function handleReport(mode: "download" | "preview") {
@@ -3301,6 +3349,34 @@ export default function LotDetailPage() {
     }
   }
 
+  if (isError && !lot) {
+    const st = (lotError as { response?: { status?: number } })?.response?.status;
+    const title = st === 404 || st === 422 ? "Lot not found" : st === 403 ? "No access" : "Could not load this lot";
+    const body = st === 404 || st === 422
+      ? "This lot doesn't exist or has been deleted."
+      : st === 403
+        ? "You don't have permission to view production lots."
+        : parseApiError(lotError, "Something went wrong while loading this lot.");
+    return (
+      <div className="p-8 max-w-xl space-y-3" role="alert">
+        <h1 className="text-lg font-semibold">{title}</h1>
+        <p className="text-sm text-muted-foreground">{body}</p>
+        <div className="flex gap-2">
+          <button onClick={() => router.push("/production/lots")}
+            className="px-4 py-2 text-sm rounded-xl border border-input hover:bg-muted transition-colors">
+            Back to lots
+          </button>
+          {st !== 404 && st !== 422 && st !== 403 && (
+            <button onClick={() => refetchLot()} disabled={lotFetching}
+              className="px-4 py-2 text-sm rounded-xl text-white font-semibold disabled:opacity-50" style={{ background: INDIGO }}>
+              {lotFetching ? "Trying…" : "Try again"}
+            </button>
+          )}
+        </div>
+      </div>
+    );
+  }
+
   if (isLoading || !lot) {
     return <div className="p-8"><p className="text-sm text-muted-foreground">Loading lot…</p></div>;
   }
@@ -3327,7 +3403,7 @@ export default function LotDetailPage() {
   return (
     <div className="p-8 space-y-8 max-w-6xl">
       <div className="flex items-start gap-4">
-        <button onClick={() => router.push("/production/lots")} className="mt-1 p-2 rounded-lg hover:bg-muted text-muted-foreground transition-colors">
+        <button onClick={() => router.push("/production/lots")} aria-label="Back to lots" className="mt-1 p-2 rounded-lg hover:bg-muted text-muted-foreground transition-colors">
           <ArrowLeft className="h-4 w-4" />
         </button>
         <div className="flex-1 flex items-start justify-between gap-4 flex-wrap">
@@ -3345,7 +3421,7 @@ export default function LotDetailPage() {
               )}
               {lot.order_ref && <span className="text-xs px-2.5 py-1 rounded bg-muted">Order: {lot.order_ref}</span>}
               {lot.season && <span className="text-xs px-2.5 py-1 rounded bg-muted">{lot.season}</span>}
-              {lot.delivery_date && <span className="text-xs px-2.5 py-1 rounded bg-muted">Delivery: {lot.delivery_date}</span>}
+              {lot.delivery_date && <span className="text-xs px-2.5 py-1 rounded bg-muted">Delivery: {fmtDate(lot.delivery_date)}</span>}
               {lot.final_output_unit && <span className="text-xs px-2.5 py-1 rounded bg-muted">Unit: {lot.final_output_unit}</span>}
               {lot.colour_id && (
                 <span className="text-xs px-2.5 py-1 rounded bg-muted">
@@ -3427,6 +3503,12 @@ export default function LotDetailPage() {
           {reportErr}
         </p>
       )}
+      {actionErr && (
+        <div role="alert" className="flex items-center justify-between gap-3 text-xs px-3 py-2 rounded-lg -mt-4" style={{ background: "#1D0DB00D", color: "#1D0DB0" }}>
+          <span>{actionErr}</span>
+          <button onClick={() => setActionErr(null)} aria-label="Dismiss" className="p-0.5 rounded hover:bg-muted"><X className="h-3 w-3" /></button>
+        </div>
+      )}
 
       {lot.closed_early_reason && (
         <div className="flex items-start gap-2 rounded-xl px-4 py-3 text-sm -mt-4" style={{ background: "#B4530914", color: "#92400E" }}>
@@ -3478,6 +3560,11 @@ export default function LotDetailPage() {
               <>
                 <p className="text-2xl font-bold mt-1">{INR(Number(cs.actual_selling_price_per_piece))}</p>
                 {cs.selling_price_source && <p className="text-[11px] text-muted-foreground mt-0.5">{cs.selling_price_source}</p>}
+                {Number(cs.dispatched_qty) > 0 && (
+                  <p className="text-[11px] text-muted-foreground mt-0.5" data-testid="roi-sent-early">
+                    Sent early: {Number(cs.dispatched_qty)} pcs · {INR(Number(cs.dispatched_revenue))}
+                  </p>
+                )}
               </>
             ) : (
               <>
@@ -4203,9 +4290,20 @@ export default function LotDetailPage() {
                     )}
                   </div>
                   <Can perm="production.edit">
-                    <button onClick={() => deleteMistakeLogMut.mutate(m.id)} className="p-1 rounded hover:bg-muted text-muted-foreground transition-colors" title="Delete">
-                      <Trash2 className="h-3.5 w-3.5" />
-                    </button>
+                    {confirmMistakeId === m.id ? (
+                      <span className="flex items-center gap-2 text-xs">
+                        <span className="text-muted-foreground">Delete?</span>
+                        <button onClick={() => deleteMistakeLogMut.mutate(m.id)} disabled={deleteMistakeLogMut.isPending}
+                          className="font-semibold text-[#1D0DB0] hover:opacity-80 disabled:opacity-50">
+                          {deleteMistakeLogMut.isPending ? "Deleting…" : "Yes"}
+                        </button>
+                        <button onClick={() => setConfirmMistakeId(null)} className="font-semibold text-muted-foreground hover:opacity-80">No</button>
+                      </span>
+                    ) : (
+                      <button onClick={() => setConfirmMistakeId(m.id)} aria-label="Delete mistake log" className="p-1 rounded hover:bg-muted text-muted-foreground transition-colors" title="Delete">
+                        <Trash2 className="h-3.5 w-3.5" />
+                      </button>
+                    )}
                   </Can>
                 </div>
                 <p>{m.description}</p>
@@ -4245,7 +4343,28 @@ export default function LotDetailPage() {
         )}
       </Card>
 
+      <Card
+        title="Sent early"
+        subtitle="Pieces sent to a customer before the whole lot is finished, with the price each sold at."
+        action={lotOpen && (
+          <Can perm="production.create"><button
+            onClick={() => setShowSendEarly(true)}
+            className="flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-semibold text-white transition-all hover:opacity-90"
+            style={{ background: INDIGO }}
+          >
+            <Truck className="h-3.5 w-3.5" /> Send early
+          </button></Can>
+        )}
+      >
+        <LotDispatchList lotId={lot.id} />
+      </Card>
+
+      <Card title="SKU progress" subtitle="Planned pieces per SKU against what has been received and sent early.">
+        <SkuProgressTable lotId={lot.id} />
+      </Card>
+
       {showEdit && <EditLotModal lot={lot} onClose={() => setShowEdit(false)} />}
+      {showSendEarly && <SendEarlyModal lot={lot} onClose={() => setShowSendEarly(false)} />}
       {showEditPrice && <EditSellingPriceModal lot={lot} onClose={() => setShowEditPrice(false)} />}
       {rateStage && <EditStageModal stage={rateStage} lotId={lot.id} onClose={() => setRateStage(null)} />}
       {entryStage && (

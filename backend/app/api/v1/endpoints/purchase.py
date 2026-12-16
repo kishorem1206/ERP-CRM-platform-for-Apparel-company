@@ -16,6 +16,7 @@ from app.schemas.purchase import (
     VendorCreate, VendorOut, VendorTypeCreate, VendorUpdate,
     GRNItemOut, POItemOut,
 )
+from app.services.payables import debited_by_entry
 from app.services.purchase import PurchaseService
 from app.services.sku import attach_skus
 
@@ -86,6 +87,9 @@ async def _entries_out(db, entries) -> list[PurchaseEntryOut]:
     """GRNs with each line's product name and SKU, so the GRN pages don't
     have to look products up in a partial list of their own."""
     outs = [_entry_out(e) for e in entries]
+    debited = await debited_by_entry(db, [e.id for e in entries])
+    for o in outs:   # what's owed also comes down by debit notes
+        o.balance_amount -= debited.get(o.id, 0)
     await attach_skus(db, [i for o in outs for i in o.items])
     return outs
 
@@ -103,7 +107,15 @@ def _entry_out(e: PurchaseEntry) -> PurchaseEntryOut:
         invoice_date=e.invoice_date,
         status=e.status,
         taxable_amount=e.taxable_amount,
+        cgst_amount=e.cgst_amount or 0,
+        sgst_amount=e.sgst_amount or 0,
+        igst_amount=e.igst_amount or 0,
+        intrastate=e.intrastate,
         total_amount=e.total_amount,
+        paid_amount=e.paid_amount or 0,
+        # Worked out, not read: older GRNs never had their balance stored.
+        balance_amount=(e.total_amount or 0) - (e.paid_amount or 0),
+        payment_status=e.payment_status,
         notes=e.notes,
         items=[GRNItemOut.model_validate(i) for i in e.items],
     )

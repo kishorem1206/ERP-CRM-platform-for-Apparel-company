@@ -4,6 +4,7 @@ import { Send, Bot, User, Loader2, RefreshCw } from "lucide-react";
 import ReactMarkdown from "react-markdown";
 import remarkGfm from "remark-gfm";
 import api from "@/lib/api";
+import { parseApiError } from "@/lib/api-error";
 import { cn } from "@/lib/utils";
 
 const INDIGO   = "#0049A7";
@@ -14,7 +15,10 @@ const TEAL     = "#8174F5";
 interface Message {
   role: "user" | "assistant";
   content: string;
+  failed?: boolean;
 }
+
+const MAX_LENGTH = 2000;
 
 const SUGGESTIONS = [
   "What is the current stock balance?",
@@ -42,14 +46,15 @@ export default function AIAssistantPage() {
   }, [messages, loading]);
 
   async function sendMessage(text: string) {
-    if (!text.trim() || loading) return;
+    const question = text.trim();
+    if (!question || loading) return;
     setInput("");
-    setMessages((prev) => [...prev, { role: "user", content: text }]);
+    setMessages((prev) => [...prev, { role: "user", content: question }]);
     setLoading(true);
 
     try {
       const res = await api.post("/agents/chat", {
-        message: text,
+        message: question,
         conversation_id: conversationId,
       });
       const data = res.data;
@@ -58,11 +63,13 @@ export default function AIAssistantPage() {
         ...prev,
         { role: "assistant", content: data?.response ?? "I couldn't process that request." },
       ]);
-    } catch {
+    } catch (err) {
+      // Say what went wrong, and put the question back so it can be sent again.
       setMessages((prev) => [
         ...prev,
-        { role: "assistant", content: "Sorry, I encountered an error. Please check the backend is running and try again." },
+        { role: "assistant", failed: true, content: parseApiError(err, "The AI assistant couldn't answer. Try again in a minute.") },
       ]);
+      setInput(question);
     } finally {
       setLoading(false);
       inputRef.current?.focus();
@@ -92,6 +99,7 @@ export default function AIAssistantPage() {
         <button
           onClick={reset}
           title="New conversation"
+          aria-label="New conversation"
           className="p-2 rounded-xl hover:bg-muted transition-colors text-muted-foreground flex-shrink-0"
         >
           <RefreshCw className="h-4 w-4" />
@@ -117,11 +125,13 @@ export default function AIAssistantPage() {
             <div
               className={cn(
                 "max-w-[78%] rounded-2xl px-4 py-3 text-sm",
-                msg.role === "assistant" ? "bg-card border border-border" : "text-white whitespace-pre-wrap"
+                msg.role === "assistant"
+                  ? msg.failed ? "bg-red-50 border border-red-200 text-red-700" : "bg-card border border-border"
+                  : "text-white whitespace-pre-wrap"
               )}
               style={msg.role === "user" ? { background: INDIGO } : {}}
             >
-              {msg.role === "assistant" ? (
+              {msg.role === "assistant" && !msg.failed ? (
                 <ReactMarkdown
                   remarkPlugins={[remarkGfm]}
                   components={{
@@ -196,7 +206,9 @@ export default function AIAssistantPage() {
           ref={inputRef}
           value={input}
           onChange={(e) => setInput(e.target.value)}
-          onKeyDown={(e) => e.key === "Enter" && !e.shiftKey && sendMessage(input)}
+          onKeyDown={(e) => e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing && sendMessage(input)}
+          maxLength={MAX_LENGTH}
+          aria-label="Ask the AI assistant"
           placeholder="Ask anything — e.g. 'Show me all in-progress production lots'"
           className="flex-1 border border-border rounded-xl px-4 py-2.5 text-sm bg-background outline-none focus:ring-2 focus:ring-primary/30"
           disabled={loading}
@@ -204,6 +216,7 @@ export default function AIAssistantPage() {
         <button
           onClick={() => sendMessage(input)}
           disabled={loading || !input.trim()}
+          aria-label="Send"
           className="rounded-xl px-4 py-2.5 text-white transition-all hover:opacity-90 active:scale-95 disabled:opacity-50"
           style={{ background: INDIGO }}
         >

@@ -1,6 +1,6 @@
 "use client";
 
-import { useState } from "react";
+import { useMemo, useState, type ReactNode } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { FileDown, Download } from "lucide-react";
 import api from "@/lib/api";
@@ -8,6 +8,10 @@ import { DataTable, Column } from "@/components/shared/data-table";
 import { DateRangeFilter, RangePreset, todayString } from "@/components/shared/date-picker";
 import { SearchableSelect, SelectOption } from "@/components/shared/searchable-select";
 import { exportRowsToCsv, CsvColumn } from "@/lib/csv-export";
+import { parseApiError, retryUnlessClientError } from "@/lib/api-error";
+import { formatDate } from "@/lib/format";
+
+const ISO_DATE = /^\d{4}-\d{2}-\d{2}$/;
 
 const INDIGO = "#0049A7";
 
@@ -43,11 +47,15 @@ interface ReportPageProps<T extends Record<string, unknown>> {
   csvColumns?: CsvColumn[];
   totals?: ReportTotalConfig[];
   accent?: string;
+  /** Shown between the totals and the table (a chart, say), from the rows on screen. */
+  extra?: (rows: T[]) => ReactNode;
+  /** The endpoint pages its results: fetch every page, not just the first. */
+  paged?: boolean;
 }
 
 export function ReportPage<T extends Record<string, unknown>>({
   breadcrumb, title, description, queryKey, endpoint,
-  dateRange = true, filters = [], columns, csvColumns, totals, accent = INDIGO,
+  dateRange = true, filters = [], columns, csvColumns, totals, accent = INDIGO, extra, paged = false,
 }: ReportPageProps<T>) {
   const today = todayString();
   const now = new Date();
@@ -57,7 +65,8 @@ export function ReportPage<T extends Record<string, unknown>>({
   const [filterValues, setFilterValues] = useState<Record<string, string>>({});
   const [pdfBusy, setPdfBusy] = useState(false);
 
-  const { data, isLoading, refetch } = useQuery({
+  const [search, setSearch] = useState("");
+  const { data, isLoading, isError, error, refetch } = useQuery({
     queryKey: [queryKey, dateRange ? from : null, dateRange ? to : null, filterValues],
     queryFn: async () => {
       const params: Record<string, string> = {};
@@ -68,12 +77,37 @@ export function ReportPage<T extends Record<string, unknown>>({
       filters.forEach((f) => {
         if (filterValues[f.key]) params[f.key] = filterValues[f.key];
       });
-      const res = await api.get(endpoint, { params });
-      return (res.data.data ?? []) as T[];
+      if (!paged) {
+        const res = await api.get(endpoint, { params });
+        return (res.data.data ?? []) as T[];
+      }
+      const all: T[] = [];
+      for (let page = 1; page <= 200; page++) {
+        const res = await api.get(endpoint, { params: { ...params, page, page_size: 500 } });
+        const batch = (res.data.data ?? []) as T[];
+        all.push(...batch);
+        if (batch.length === 0 || all.length >= Number(res.data.meta?.total ?? all.length)) break;
+      }
+      return all;
     },
+    retry: retryUnlessClientError,
   });
 
-  const rows = data ?? [];
+  // Search across every text the row carries (numbers, names, statuses…).
+  const term = search.trim().toLowerCase();
+  const rows = useMemo(() => {
+    const all = data ?? [];
+    if (!term) return all;
+    return all.filter((r) => Object.values(r).some((v) => typeof v === "string" && v.toLowerCase().includes(term)));
+  }, [data, term]);
+  // Dates read as dates: a column without its own renderer that holds YYYY-MM-DD.
+  const shownColumns = useMemo(() => columns.map((c) => (c.render ? c : {
+    ...c,
+    render: (r: T) => {
+      const v = r[c.key as keyof T];
+      return typeof v === "string" && ISO_DATE.test(v) ? formatDate(v) : (v as ReactNode) ?? "—";
+    },
+  })), [columns]);
 
   const totalValues = totals?.map((t) => ({
     ...t,
@@ -86,7 +120,8 @@ export function ReportPage<T extends Record<string, unknown>>({
     setPdfBusy(true);
     try {
       const subtitleParts: string[] = [];
-      if (dateRange) subtitleParts.push(`${from} to ${to}`);
+      if (dateRange) subtitleParts.push(`${formatDate(from)} to ${formatDate(to)}`);
+      if (term) subtitleParts.push(`Search: ${search.trim()}`);
       Object.entries(filterValues).forEach(([key, val]) => {
         if (!val) return;
         const f = filters.find((x) => x.key === key);
@@ -182,8 +217,17 @@ export function ReportPage<T extends Record<string, unknown>>({
         </div>
       </div>
 
+      {isError && (
+        <div className="flex items-center gap-3 text-sm text-red-600" role="alert">
+          {parseApiError(error, "This report could not be loaded.")}
+          <button onClick={() => refetch()} className="px-3 py-1 rounded-lg border border-red-300 text-xs font-semibold hover:bg-red-50">
+            Try again
+          </button>
+        </div>
+      )}
+
       {totalValues && totalValues.length > 0 && rows.length > 0 && (
-        <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
+        <div data-testid="report-totals" className={`grid grid-cols-1 sm:grid-cols-2 gap-4 ${totalValues.length >= 4 ? "lg:grid-cols-4" : "lg:grid-cols-3"}`}>
           {totalValues.map((t) => (
             <div key={t.key} className="bg-card border border-border rounded-2xl p-6">
               <p className="text-[11px] font-semibold uppercase tracking-widest text-muted-foreground">
@@ -197,17 +241,34 @@ export function ReportPage<T extends Record<string, unknown>>({
         </div>
       )}
 
+      {extra && rows.length > 0 && extra(rows)}
+
       <div className="bg-card border border-border rounded-2xl overflow-hidden">
-        <div className="flex items-center justify-between px-6 py-4 border-b border-border">
+        <div className="flex items-center justify-between gap-4 px-6 py-4 border-b border-border flex-wrap">
           <div>
             <p className="text-[11px] font-semibold uppercase tracking-widest text-muted-foreground">RESULTS</p>
             <p className="text-sm font-medium mt-0.5">
-              {data ? `${rows.length} record${rows.length !== 1 ? "s" : ""}` : "Loading…"}
+              {data ? `${rows.length}${term ? ` of ${data.length}` : ""} record${rows.length !== 1 ? "s" : ""}` : isError ? "—" : "Loading…"}
             </p>
           </div>
+          <input
+            type="search"
+            className="w-full max-w-xs rounded-xl border border-input bg-background px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-ring"
+            placeholder="Search this report"
+            aria-label="Search this report"
+            value={search}
+            onChange={(e) => setSearch(e.target.value)}
+          />
         </div>
         <div className="p-0">
-          <DataTable columns={columns} data={rows} loading={isLoading} />
+          <DataTable
+            columns={shownColumns}
+            data={rows}
+            loading={isLoading}
+            emptyMessage={term ? `Nothing matches "${search.trim()}".` : "Nothing in this period."}
+            error={isError ? parseApiError(error, "This report could not be loaded.") : null}
+            onRetry={() => refetch()}
+          />
         </div>
       </div>
     </div>

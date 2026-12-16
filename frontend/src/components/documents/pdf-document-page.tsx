@@ -40,7 +40,7 @@ function readHidden(docTitle: string): string[] {
 }
 
 export function PdfDocumentPage({
-  title, number, status, backHref, pdfPath: basePdfPath, downloadName, facts, loading, error, extra, actions, pdfFields,
+  title, number, status, backHref, backLabel, pdfPath: basePdfPath, downloadName, facts, loading, error, errorStatus, onRetry, errorText, extra, actions, pdfFields,
 }: {
   title: string;
   number?: string;
@@ -51,6 +51,14 @@ export function PdfDocumentPage({
   facts: Fact[];
   loading: boolean;
   error: boolean;
+  /** HTTP status of the failed load: 404/422 read as "not found", 403 as "no access". */
+  errorStatus?: number;
+  /** Shown as Try again when the failure may be temporary. */
+  onRetry?: () => void;
+  /** The server's reason for a failure that isn't not-found or no-access. */
+  errorText?: string;
+  /** Accessible name of the back link, e.g. "Back to quotations". */
+  backLabel?: string;
   /** Optional content rendered after the facts grid and before the PDF preview. */
   extra?: React.ReactNode;
   /** Optional buttons shown beside Download PDF, e.g. Approve. */
@@ -58,6 +66,7 @@ export function PdfDocumentPage({
   /** Rows that can be ticked off the PDF; the choice is remembered per document type. */
   pdfFields?: PdfField[];
 }) {
+  const notFound = error && (errorStatus === 404 || errorStatus === 422);
   const [hidden, setHidden] = useState<string[]>([]);
   useEffect(() => { setHidden(readHidden(title)); }, [title]);
   function toggleField(key: string) {
@@ -79,6 +88,7 @@ export function PdfDocumentPage({
     let objectUrl: string | null = null;
     let cancelled = false;
     setSrc(null);
+    if (error) return;
     setPdfFailed(false);
     api
       .get(pdfPath, { responseType: "blob" })
@@ -94,18 +104,18 @@ export function PdfDocumentPage({
       cancelled = true;
       if (objectUrl) URL.revokeObjectURL(objectUrl);
     };
-  }, [pdfPath]);
+  }, [pdfPath, error]);
 
   return (
     <div className="p-8 space-y-6">
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div className="flex items-center gap-3 min-w-0">
-          <Link href={backHref} className="rounded-lg p-2 hover:bg-muted" aria-label="Back">
+          <Link href={backHref} className="rounded-lg p-2 hover:bg-muted" aria-label={backLabel ?? "Back"}>
             <ArrowLeft className="h-4 w-4" />
           </Link>
           <div className="min-w-0">
             <p className="text-[11px] font-semibold uppercase tracking-widest text-muted-foreground">{title}</p>
-            <h1 className="text-2xl font-bold tracking-tight truncate">{number ?? (loading ? "Loading…" : "—")}</h1>
+            <h1 className="text-2xl font-bold tracking-tight truncate">{number ?? (loading ? "Loading…" : notFound ? `${title} not found` : "—")}</h1>
           </div>
           {status && (
             <span className="rounded-full bg-indigo-50 px-2.5 py-0.5 text-[11px] font-bold uppercase text-indigo-700">{status}</span>
@@ -126,8 +136,17 @@ export function PdfDocumentPage({
       </div>
 
       {error ? (
-        <div className="rounded-2xl border border-border bg-card p-6 text-sm text-muted-foreground">
-          This record could not be loaded. It may have been deleted, or you may not have access to it.
+        <div role="alert" className="rounded-2xl border border-border bg-card p-6 text-sm text-muted-foreground space-y-3">
+          <p>
+            {notFound
+              ? `This ${title.toLowerCase()} was not found. It may have been deleted, or it belongs to another company.`
+              : errorStatus === 403
+                ? `You don't have permission to view this ${title.toLowerCase()}.`
+                : errorText || `This ${title.toLowerCase()} could not be loaded.`}
+          </p>
+          {!notFound && errorStatus !== 403 && onRetry && (
+            <button onClick={onRetry} className="px-4 py-2 text-sm rounded-xl border border-input hover:bg-muted">Try again</button>
+          )}
         </div>
       ) : (
         <>

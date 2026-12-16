@@ -8,7 +8,7 @@ import { useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { ArrowLeft, Trash2 } from "lucide-react";
+import { ArrowLeft } from "lucide-react";
 import api from "@/lib/api";
 import { SearchableSelect } from "@/components/shared/searchable-select";
 import { DatePicker } from "@/components/shared/date-picker";
@@ -17,7 +17,7 @@ import { useCreateMaster } from "@/lib/use-create-master";
 import {
   FP_ACCENT, FabricProduction, StagedDyeingLine, StatusPill, fpInr, fpQty, vendorAddressQuery, vendorLine,
 } from "@/components/production/fabric-production";
-import { Attachments, Card, Confirm, Done, Fail, YarnSection, inputCls, num, s } from "./_parts";
+import { Attachments, Card, Confirm, Done, Fail, Notice, RemoveButton, YarnSection, inputCls, num, s } from "./_parts";
 
 const today = () => new Date().toLocaleDateString("en-CA");
 const dia = (v: string | null) => (v == null ? "" : `${Number(v)}" dia`);
@@ -25,21 +25,22 @@ const LINE_STATUS: Record<StagedDyeingLine["status"], [string, string]> = {
   at_dyeing: ["At dyeing", "#8174F5"], at_compacting: ["At compacting", "#D97706"], ready: ["Ready for GRN", "#0F78FF"], received: ["Received", "#059669"],
 };
 
-function useVendorPicker() {
+function useVendorPicker(current: string) {
   const q = useQuery(vendorAddressQuery);
   const rows = q.data ?? [];
   return {
-    options: rows.map((v) => ({ value: v.id, label: v.name, meta: vendorLine(v) || undefined })),
+    // Inactive vendors aren't offered for new entries (the one already chosen stays).
+    options: rows.filter((v) => v.is_active !== false || v.id === current).map((v) => ({ value: v.id, label: v.name, meta: vendorLine(v) || undefined })),
     address: (id: string) => { const v = rows.find((x) => x.id === id); return v ? vendorLine(v) : ""; },
   };
 }
 
 /** Vendor picker that shows the chosen vendor's address underneath. */
 function VendorField({ label, value, onChange }: { label: string; value: string; onChange: (v: string) => void }) {
-  const v = useVendorPicker();
+  const v = useVendorPicker(value);
   return (
     <div className="text-xs font-medium">{label}
-      <div className="mt-1"><SearchableSelect value={value} onChange={onChange} accent={FP_ACCENT} placeholder="Vendor" options={v.options} /></div>
+      <div className="mt-1"><SearchableSelect value={value} onChange={onChange} accent={FP_ACCENT} placeholder="Vendor" clearable options={v.options} /></div>
       {value && v.address(value) && <p className="mt-1 text-[11px] font-normal text-muted-foreground">{v.address(value)}</p>}
     </div>
   );
@@ -56,11 +57,11 @@ function Field({ label, value, onChange, placeholder, step = "0.001" }: { label:
 
 function Del({ url, onDone, onFail, title }: { url: string; onDone: Done; onFail: Fail; title: string }) {
   const del = useMutation({ mutationFn: () => api.delete(url), onSuccess: onDone, onError: onFail });
-  return <button onClick={() => del.mutate()} disabled={del.isPending} title={title} className="p-1 rounded hover:bg-muted text-muted-foreground"><Trash2 className="h-3.5 w-3.5" /></button>;
+  return <RemoveButton label={title} busy={del.isPending} onYes={() => del.mutate()} />;
 }
 
-export function StagedProduction({ p, editable, msg, error, onDone, onFail }: {
-  p: FabricProduction; editable: boolean; msg: string; error: string; onDone: Done; onFail: Fail;
+export function StagedProduction({ p, editable, msg, error, onClear, onDone, onFail }: {
+  p: FabricProduction; editable: boolean; msg: string; error: string; onClear: () => void; onDone: Done; onFail: Fail;
 }) {
   const router = useRouter();
   const open = editable && p.status !== "completed" && p.status !== "cancelled";
@@ -73,7 +74,7 @@ export function StagedProduction({ p, editable, msg, error, onDone, onFail }: {
   return (
     <div className="p-8 space-y-6 max-w-6xl">
       <div className="flex items-start gap-4">
-        <button onClick={() => router.push("/production/fabric-production")} className="mt-1 p-2 rounded-lg hover:bg-muted text-muted-foreground"><ArrowLeft className="h-4 w-4" /></button>
+        <button onClick={() => router.push("/production/fabric-production")} aria-label="Back to fabric productions" title="Back to fabric productions" className="mt-1 p-2 rounded-lg hover:bg-muted text-muted-foreground"><ArrowLeft className="h-4 w-4" /></button>
         <div className="flex-1 flex items-start justify-between gap-4 flex-wrap">
           <div>
             <p className="text-[11px] font-semibold uppercase tracking-widest text-muted-foreground mb-1">PRODUCTION / YARN TO FABRIC</p>
@@ -81,7 +82,7 @@ export function StagedProduction({ p, editable, msg, error, onDone, onFail }: {
               <h1 className="text-2xl font-bold tracking-tight">{p.production_number}</h1>
               <StatusPill status={p.status} />
             </div>
-            {p.style_code && <p className="text-sm mt-1">Style <span className="font-mono font-medium">{p.style_code}</span>{p.style_name && <span className="text-muted-foreground"> · {p.style_name}</span>}</p>}
+            {(p.style_code || p.style_name) && <p className="text-sm mt-1">Style {p.style_code ? <><span className="font-mono font-medium">{p.style_code}</span>{p.style_name && <span className="text-muted-foreground"> · {p.style_name}</span>}</> : <span className="font-medium">{p.style_name}</span>}</p>}
             <p className="text-xs text-muted-foreground mt-1">Yarn → Knitting → Dyeing (per colour &amp; dia) → Compacting → Fabric GRN. Quality is checked only when fabric reaches our store.</p>
             {p.production_lot_id && (
               <p className="text-xs mt-1">For garment lot <Link href={`/production/lots/${p.production_lot_id}`} className="underline font-medium">{p.production_lot_number}</Link></p>
@@ -102,8 +103,7 @@ export function StagedProduction({ p, editable, msg, error, onDone, onFail }: {
         </div>
       </div>
       {open && lines.length > 0 && pending > 0 && <p className="text-xs text-muted-foreground">{pending} colour line{pending > 1 ? "s" : ""} still to be received before it can be closed.</p>}
-      {msg && <p className="text-sm rounded-xl px-3 py-2 bg-muted">{msg}</p>}
-      {error && <p className="text-sm text-destructive">{error}</p>}
+      <Notice msg={msg} error={error} onClose={onClear} />
 
       <FabricsSection p={p} open={open} onDone={onDone} onFail={onFail} />
       <YarnSection p={p} open={open} onDone={onDone} onFail={onFail} n={2} title="Yarn from our warehouse" />
@@ -165,7 +165,7 @@ function FabricsSection({ p, open, onDone, onFail }: SectionProps) {
                 <td className="px-3 py-2 text-right tabular-nums">{fpQty(f.greige_kg)}</td>
                 <td className="px-3 py-2 text-right tabular-nums">{fpQty(f.sent_to_dyeing_kg)}</td>
                 <td className={`px-3 py-2 text-right tabular-nums ${Number(f.greige_balance_kg) < 0 ? "text-destructive" : ""}`}>{fpQty(f.greige_balance_kg)}</td>
-                <td className="px-3 py-2 text-right">{open && <Del url={`/production/fabric-productions/fabrics/${f.id}`} title="Remove this fabric" onDone={onDone} onFail={onFail} />}</td>
+                <td className="px-3 py-2 text-right">{open && <Del url={`/production/fabric-productions/fabrics/${f.id}`} title={`Remove ${f.product_name ?? "this fabric"}`} onDone={onDone} onFail={onFail} />}</td>
               </tr>
             ))}
           </tbody>
@@ -195,7 +195,7 @@ function PoYarnSection({ p, open, onDone, onFail }: SectionProps) {
     queryKey: ["fabric-stages", "yarn-po-items"],
     queryFn: async () => (await api.get("/production/fabric-stages/yarn-po-items")).data.data as {
       po_item_id: string; purchase_order_id: string; po_number: string; vendor_name: string | null; product_name: string; product_code: string | null;
-      ordered_qty: string; received_qty: string | null; unit_price: string; used_in_fabric_qty: string;
+      ordered_qty: string; received_qty: string | null; unit_price: string; used_in_fabric_qty: string; left_qty: string;
     }[],
     enabled: open,
   });
@@ -226,7 +226,7 @@ function PoYarnSection({ p, open, onDone, onFail }: SectionProps) {
                   <td className="px-3 py-2 text-right tabular-nums">{fpQty(y.quantity)}</td>
                   <td className="px-3 py-2 text-right tabular-nums">{fpInr(y.unit_cost)}</td>
                   <td className="px-3 py-2 text-right tabular-nums">{fpInr(y.total_cost)}</td>
-                  <td className="px-3 py-2 text-right">{open && <Del url={`/production/fabric-productions/po-yarns/${y.id}`} title="Remove" onDone={onDone} onFail={onFail} />}</td>
+                  <td className="px-3 py-2 text-right">{open && <Del url={`/production/fabric-productions/po-yarns/${y.id}`} title={`Remove ${y.po_number} yarn`} onDone={onDone} onFail={onFail} />}</td>
                 </tr>
               ))}
             </tbody>
@@ -238,12 +238,13 @@ function PoYarnSection({ p, open, onDone, onFail }: SectionProps) {
           <div className="text-xs font-medium">PO yarn line<div className="mt-1"><SearchableSelect value={itemId} onChange={setItemId} accent={FP_ACCENT} placeholder="Choose PO and yarn"
             options={(items.data ?? []).map((x) => ({
               value: x.po_item_id, label: `${x.po_number} · ${x.product_name}`,
-              meta: `${x.product_code ? `SKU ${x.product_code} · ` : ""}${x.vendor_name ?? ""} · ordered ${fpQty(x.ordered_qty)} · used ${fpQty(x.used_in_fabric_qty)} · ${fpInr(x.unit_price)}/kg`,
+              meta: `${x.product_code ? `SKU ${x.product_code} · ` : ""}${x.vendor_name ?? ""} · ordered ${fpQty(x.ordered_qty)} · left ${fpQty(x.left_qty)} · ${fpInr(x.unit_price)}/kg`,
             }))} /></div></div>
-          <Field label="Kg" value={qty} onChange={setQty} />
+          <div><Field label="Kg" value={qty} onChange={setQty} />
+            {picked && Number(qty) > Number(picked.left_qty) && <p className="mt-1 text-[11px] text-destructive">Only {fpQty(picked.left_qty)} left on this PO line</p>}</div>
           <VendorField label="Delivered to (knitter)" value={vendorId} onChange={setVendorId} />
           <div className="text-xs font-medium">Date<div className="mt-1"><DatePicker value={date} onChange={setDate} /></div></div>
-          <button disabled={!picked || !(Number(qty) > 0) || add.isPending} onClick={() => add.mutate()} className="mt-5 rounded-xl px-4 py-2 text-sm font-semibold text-white disabled:opacity-50" style={{ background: FP_ACCENT }}>Add</button>
+          <button disabled={!picked || !(Number(qty) > 0) || Number(qty) > Number(picked.left_qty) || add.isPending} onClick={() => add.mutate()} className="mt-5 rounded-xl px-4 py-2 text-sm font-semibold text-white disabled:opacity-50" style={{ background: FP_ACCENT }}>Add</button>
         </div>
       )}
     </Card>
@@ -287,7 +288,7 @@ function KnittingSection({ p, open, onDone, onFail }: SectionProps) {
                   <td className="px-3 py-2 text-right tabular-nums">{fpQty(k.greige_kg)}</td>
                   <td className="px-3 py-2 text-right tabular-nums">{fpQty(k.knitting_loss_kg)}</td>
                   <td className="px-3 py-2 text-right tabular-nums">{fpInr(k.cost)}</td>
-                  <td className="px-3 py-2 text-right">{open && <Del url={`/production/fabric-productions/knitting/${k.id}`} title="Remove" onDone={onDone} onFail={onFail} />}</td>
+                  <td className="px-3 py-2 text-right">{open && <Del url={`/production/fabric-productions/knitting/${k.id}`} title="Remove this knitting entry" onDone={onDone} onFail={onFail} />}</td>
                 </tr>
               ))}
             </tbody>
@@ -383,7 +384,7 @@ function DyeingLine({ p, line, open, onDone, onFail }: { p: FabricProduction; li
         <span className="font-semibold text-sm">{line.colour}{line.dia && <span className="font-normal text-muted-foreground"> · {dia(line.dia)}</span>}</span>
         <span className="text-xs text-muted-foreground flex-1">{line.fabric_name}</span>
         <span className="text-[11px] font-semibold px-2 py-0.5 rounded" style={{ background: `${colour}18`, color: colour }}>{label}{line.grn_number ? ` · ${line.grn_number}` : ""}</span>
-        {editable && <Del url={`/production/fabric-productions/dyeing/${line.id}`} title="Remove this colour line" onDone={onDone} onFail={onFail} />}
+        {editable && <Del url={`/production/fabric-productions/dyeing/${line.id}`} title={`Remove the ${line.colour} line`} onDone={onDone} onFail={onFail} />}
       </div>
       <div className="p-4 grid gap-3 grid-cols-2 md:grid-cols-6 text-xs">
         <div className="col-span-2"><p className="text-muted-foreground">Dyer</p><Who name={line.vendor_name} address={line.vendor_address} /></div>
@@ -410,7 +411,9 @@ function DyeingLine({ p, line, open, onDone, onFail }: { p: FabricProduction; li
         <div className="px-4 pb-3 flex flex-wrap gap-3 text-xs font-semibold" style={{ color: FP_ACCENT }}>
           <button onClick={() => setPanel(panel === "return" ? "" : "return")}>{line.output_kg ? "Edit dyed return" : "Record dyed fabric back"}</button>
           <button onClick={() => setPanel(panel === "roll" ? "" : "roll")}>Give extra rolls</button>
-          <button onClick={() => setPanel(panel === "compact" ? "" : "compact")}>Send to compacting</button>
+          {line.output_kg != null && Number(line.cost_breakup.compacting_sent_kg ?? 0) < Number(line.output_kg) && (
+            <button onClick={() => setPanel(panel === "compact" ? "" : "compact")}>Send to compacting</button>
+          )}
         </div>
       )}
       {editable && panel === "return" && <DyeReturn line={line} onDone={(r) => { setPanel(""); onDone(r); }} onFail={onFail} />}
@@ -425,6 +428,7 @@ function DyeReturn({ line, onDone, onFail }: { line: StagedDyeingLine; onDone: D
   const [date, setDate] = useState(line.received_date ?? today());
   const [rate, setRate] = useState(s(line.rate));
   const [cost, setCost] = useState("");
+  const sentWithRolls = Number(line.input_kg) + line.extra_rolls.reduce((t, x) => t + Number(x.quantity), 0);
   const save = useMutation({
     mutationFn: () => api.patch(`/production/fabric-productions/dyeing/${line.id}`, {
       output_kg: num(out), received_date: date || null, rate: num(rate), ...(cost !== "" ? { cost: num(cost) } : {}),
@@ -433,11 +437,12 @@ function DyeReturn({ line, onDone, onFail }: { line: StagedDyeingLine; onDone: D
   });
   return (
     <div className="mx-4 mb-4 rounded-lg border border-dashed border-border p-3 grid gap-3 grid-cols-2 md:grid-cols-5 items-end">
-      <Field label="Dyed kg back" value={out} onChange={setOut} />
+      <div><Field label="Dyed kg back" value={out} onChange={setOut} />
+        {Number(out) > sentWithRolls && <p className="mt-1 text-[11px] text-destructive">More than the {fpQty(sentWithRolls)} sent</p>}</div>
       <div className="text-xs font-medium">Back on<div className="mt-1"><DatePicker value={date} onChange={setDate} /></div></div>
       <Field label="Rate / kg" value={rate} onChange={setRate} step="0.01" />
       <Field label="Charge (₹)" value={cost} onChange={setCost} step="0.01" placeholder="rate × kg" />
-      <button disabled={save.isPending} onClick={() => save.mutate()} className="rounded-lg px-3 py-2 text-xs font-semibold text-white disabled:opacity-50" style={{ background: FP_ACCENT }}>Save</button>
+      <button disabled={save.isPending || Number(out) > sentWithRolls} onClick={() => save.mutate()} className="rounded-lg px-3 py-2 text-xs font-semibold text-white disabled:opacity-50" style={{ background: FP_ACCENT }}>Save</button>
     </div>
   );
 }
@@ -482,7 +487,8 @@ function ExtraRoll({ line, onDone, onFail }: { line: StagedDyeingLine; onDone: D
 
 function CompactAdd({ p, line, onDone, onFail }: { p: FabricProduction; line: StagedDyeingLine; onDone: Done; onFail: Fail }) {
   const [vendor, setVendor] = useState("");
-  const [kg, setKg] = useState(s(line.output_kg));
+  const left = Number(line.output_kg ?? 0) - Number(line.cost_breakup.compacting_sent_kg ?? 0);
+  const [kg, setKg] = useState(s(+left.toFixed(3)));
   const [date, setDate] = useState(today());
   const [rate, setRate] = useState("");
   const add = useMutation({
@@ -494,10 +500,11 @@ function CompactAdd({ p, line, onDone, onFail }: { p: FabricProduction; line: St
   return (
     <div className="mx-4 mb-4 rounded-lg border border-dashed border-border p-3 grid gap-3 md:grid-cols-[2fr_8rem_10rem_8rem_auto] items-start">
       <VendorField label="Compacting vendor" value={vendor} onChange={setVendor} />
-      <Field label="Sent (kg)" value={kg} onChange={setKg} />
+      <div><Field label="Sent (kg)" value={kg} onChange={setKg} />
+        {Number(kg) > left && <p className="mt-1 text-[11px] text-destructive">Only {fpQty(left)} left to send</p>}</div>
       <div className="text-xs font-medium">Sent on<div className="mt-1"><DatePicker value={date} onChange={setDate} /></div></div>
       <Field label="Rate / kg" value={rate} onChange={setRate} step="0.01" placeholder="Process master" />
-      <button disabled={!(Number(kg) > 0) || add.isPending} onClick={() => add.mutate()} className="mt-5 rounded-lg px-3 py-2 text-xs font-semibold text-white disabled:opacity-50" style={{ background: FP_ACCENT }}>Send</button>
+      <button disabled={!(Number(kg) > 0) || Number(kg) > left || add.isPending} onClick={() => add.mutate()} className="mt-5 rounded-lg px-3 py-2 text-xs font-semibold text-white disabled:opacity-50" style={{ background: FP_ACCENT }}>Send</button>
     </div>
   );
 }
@@ -519,7 +526,7 @@ function CompactRow({ c, open, onDone, onFail }: { c: StagedDyeingLine["compacti
       <span>Charge {fpInr(c.cost)}</span>
       {c.status === "at_compacting" && <span className="text-[11px] font-semibold" style={{ color: "#D97706" }}>at compacting</span>}
       {open && !editing && <button onClick={() => setEditing(true)} className="font-semibold" style={{ color: FP_ACCENT }}>{c.received_kg ? "Edit" : "Record what came back"}</button>}
-      {open && <Del url={`/production/fabric-productions/compacting/${c.id}`} title="Remove" onDone={onDone} onFail={onFail} />}
+      {open && <Del url={`/production/fabric-productions/compacting/${c.id}`} title="Remove this compacting entry" onDone={onDone} onFail={onFail} />}
       {editing && (
         <span className="inline-flex flex-wrap items-center gap-2">
           <input type="number" min="0" step="0.001" value={kg} onChange={(e) => setKg(e.target.value)} placeholder="kg back" className="w-24 border rounded px-1.5 py-1" />
@@ -572,13 +579,14 @@ function GrnSection({ p, open, onDone, onFail }: SectionProps) {
               <span className="font-medium min-w-[12rem]">{l.colour} {dia(l.dia)} <span className="text-xs text-muted-foreground">{l.fabric_name}</span></span>
               <span className="text-xs text-muted-foreground">ready {fpQty(l.cost_breakup.ready_kg)} · cost {fpInr(l.cost_breakup.total_cost)}</span>
               <input type="number" min="0" step="0.001" value={kgOf(l)} onChange={(e) => setKg((x) => ({ ...x, [l.id]: e.target.value }))} className="w-28 border rounded-lg px-2 py-1 text-sm" />
-              <span className="text-xs">kg received{Number(kgOf(l)) > 0 && ` → ${fpInr(Number(l.cost_breakup.total_cost) / Number(kgOf(l)))}/kg`}</span>
+              <span className="text-xs">kg received{Number(kgOf(l)) > 0 && Number(kgOf(l)) <= Number(l.cost_breakup.ready_kg) && ` → ${fpInr(Number(l.cost_breakup.total_cost) / Number(kgOf(l)))}/kg`}</span>
+              {Number(kgOf(l)) > Number(l.cost_breakup.ready_kg) && <span className="text-xs text-destructive">More than the {fpQty(l.cost_breakup.ready_kg)} ready</span>}
             </label>
           ))}
           <div className="grid gap-3 md:grid-cols-[1fr_12rem_auto] items-end">
             <div className="text-xs font-medium">Into warehouse *<div className="mt-1"><SearchableSelect value={wh} onChange={setWh} accent={FP_ACCENT} placeholder="Choose" options={warehouses} /></div></div>
             <div className="text-xs font-medium">GRN date<div className="mt-1"><DatePicker value={date} onChange={setDate} /></div></div>
-            <Confirm label="Save GRN" busy={receive.isPending} disabled={!wh || picked.length === 0 || picked.some((l) => !(Number(kgOf(l)) > 0))}
+            <Confirm label="Save GRN" busy={receive.isPending} disabled={!wh || picked.length === 0 || picked.some((l) => !(Number(kgOf(l)) > 0) || Number(kgOf(l)) > Number(l.cost_breakup.ready_kg))}
               question={`Receive ${picked.length} colour line${picked.length > 1 ? "s" : ""} into stock as new fabric batches?`} onYes={() => receive.mutate()} />
           </div>
         </div>

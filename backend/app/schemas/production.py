@@ -16,13 +16,14 @@ from pydantic import BaseModel, Field, field_validator, model_validator
 class StyleSizeIn(BaseModel):
     size_id: UUID
     sort_order: int = 0
-    quantity: Decimal | None = None
+    quantity: Decimal | None = Field(default=None, ge=0)
     size_chart_id: UUID | None = None
 
 
 class StyleSizeOut(BaseModel):
     id: UUID
     size_id: UUID
+    size_name: str | None = None
     sort_order: int
     quantity: Decimal | None = None
     size_chart_id: UUID | None = None
@@ -33,21 +34,30 @@ class StyleSizeOut(BaseModel):
 
 class SizeChartItemIn(BaseModel):
     size_id: UUID
-    quantity: Decimal | None = None
+    quantity: Decimal | None = Field(default=None, ge=0)
     sort_order: int = 0
 
 
 class SizeChartItemOut(BaseModel):
     id: UUID
     size_id: UUID
+    size_name: str | None = None
     quantity: Decimal | None
     sort_order: int
     model_config = {"from_attributes": True}
 
 
 class SizeChartCreate(BaseModel):
-    name: str
+    name: str = Field(min_length=1, max_length=100)
     items: list[SizeChartItemIn] = []
+    model_config = {"str_strip_whitespace": True}
+
+    @model_validator(mode="after")
+    def _drop_repeats(self) -> "SizeChartCreate":
+        """A size listed twice is one size (the first one kept)."""
+        seen: set = set()
+        self.items = [x for x in self.items if not (x.size_id in seen or seen.add(x.size_id))]
+        return self
 
 
 class SizeChartOut(BaseModel):
@@ -65,6 +75,7 @@ class StyleColourIn(BaseModel):
 class StyleColourOut(BaseModel):
     id: UUID
     colour_id: UUID
+    colour_name: str | None = None
     sort_order: int
     model_config = {"from_attributes": True}
 
@@ -82,7 +93,7 @@ class StylePartCreate(BaseModel):
 
 class StylePartSizeIn(BaseModel):
     size_id: UUID
-    quantity: Decimal | None = None
+    quantity: Decimal | None = Field(default=None, ge=0)
     sort_order: int = 0
 
 
@@ -106,20 +117,21 @@ class StylePartColourOut(BaseModel):
     style_part_id: UUID
     style_part_name: str | None = None
     colour_id: UUID | None
+    colour_name: str | None = None
     sort_order: int
     sizes: list[StylePartSizeOut] = []
     model_config = {"from_attributes": True}
 
 
 class StyleYarnIn(BaseModel):
-    yarn_name: str
+    yarn_name: str = Field(min_length=1, max_length=200)
     lot_id: UUID | None = None
     fabric_index: int | None = None   # index into this request's `fabrics` list — which fabric this yarn composes
     colour_id: UUID | None = None
-    counts: str | None = None
-    consumption_pct: Decimal | None = None   # blend % within the parent fabric
-    quantity: Decimal | None = None
-    unit: str | None = None
+    counts: str | None = Field(default=None, max_length=20)
+    consumption_pct: Decimal | None = Field(default=None, gt=0, le=100)   # blend % within the parent fabric
+    quantity: Decimal | None = Field(default=None, ge=0)
+    unit: str | None = Field(default=None, max_length=30)
     notes: str | None = None
 
 
@@ -141,7 +153,7 @@ class StyleYarnOut(BaseModel):
 
 class StyleFabricSizeIn(BaseModel):
     size_id: UUID
-    quantity: Decimal
+    quantity: Decimal = Field(ge=0)
 
 
 class StyleFabricSizeOut(BaseModel):
@@ -151,20 +163,20 @@ class StyleFabricSizeOut(BaseModel):
 
 
 class StyleFabricIn(BaseModel):
-    fabric_name: str
+    fabric_name: str = Field(min_length=1, max_length=200)
     product_id: UUID | None = None   # the fabric from the Fabric master, picked by its code
     lot_id: UUID | None = None
     style_part_id: UUID | None = None
     colour_id: UUID | None = None
     source_type: str | None = None   # yarn / purchased — omit to inherit the Style's own fabric_source
-    knit_dia: Decimal | None = None
-    finish_dia: Decimal | None = None
-    consumption: Decimal | None = None
-    unit: str | None = None
-    excess_pct: Decimal | None = None
-    gsm: Decimal | None = None
-    dyeing_rate: Decimal | None = None
-    printing_rate: Decimal | None = None
+    knit_dia: Decimal | None = Field(default=None, ge=0)
+    finish_dia: Decimal | None = Field(default=None, ge=0)
+    consumption: Decimal | None = Field(default=None, ge=0)
+    unit: str | None = Field(default=None, max_length=30)
+    excess_pct: Decimal | None = Field(default=None, ge=0)
+    gsm: Decimal | None = Field(default=None, ge=0)
+    dyeing_rate: Decimal | None = Field(default=None, ge=0)
+    printing_rate: Decimal | None = Field(default=None, ge=0)
     notes: str | None = None
     size_breakdown: list[StyleFabricSizeIn] = []
 
@@ -184,6 +196,7 @@ class StyleFabricOut(BaseModel):
     style_part_id: UUID | None = None
     style_part_name: str | None = None
     colour_id: UUID | None = None
+    colour_name: str | None = None
     source_type: str | None = None
     knit_dia: Decimal | None = None
     finish_dia: Decimal | None = None
@@ -201,10 +214,10 @@ class StyleFabricOut(BaseModel):
 
 class StyleSubProcessIn(BaseModel):
     seq: int = 0
-    name: str
-    min_rate: Decimal | None = None
-    max_rate: Decimal | None = None
-    planned_rate: Decimal | None = None
+    name: str = Field(min_length=1, max_length=100)
+    min_rate: Decimal | None = Field(default=None, ge=0)
+    max_rate: Decimal | None = Field(default=None, ge=0)
+    planned_rate: Decimal | None = Field(default=None, ge=0)
     notes: str | None = None
 
 
@@ -221,17 +234,17 @@ class StyleSubProcessOut(BaseModel):
 
 class StyleProcessIn(BaseModel):
     seq: int = 0
-    process_name: str
+    process_name: str = Field(min_length=1, max_length=100)
     process_master_id: UUID | None = None
     style_part_id: UUID | None = None
     is_enabled: bool = True
-    tolerance_pct: Decimal | None = None
-    input_unit: str | None = None
-    output_unit: str | None = None
-    conversion_rule: str | None = None
-    min_rate: Decimal | None = None
-    max_rate: Decimal | None = None
-    planned_rate: Decimal | None = None
+    tolerance_pct: Decimal | None = Field(default=None, ge=0, le=100)
+    input_unit: str | None = Field(default=None, max_length=30)
+    output_unit: str | None = Field(default=None, max_length=30)
+    conversion_rule: str | None = Field(default=None, max_length=200)
+    min_rate: Decimal | None = Field(default=None, ge=0)
+    max_rate: Decimal | None = Field(default=None, ge=0)
+    planned_rate: Decimal | None = Field(default=None, ge=0)
     notes: str | None = None
     sub_processes: list[StyleSubProcessIn] = []
 
@@ -275,8 +288,8 @@ def normalize_cost_basis(basis: str | None) -> str:
 
 class StyleAdditionalCostIn(BaseModel):
     cost_type: str = "additional"   # additional / agent_commission
-    description: str
-    amount: Decimal | None = None   # ₹ for lumpsum / per_piece, % for percent
+    description: str = Field(min_length=1, max_length=200)
+    amount: Decimal | None = Field(default=None, ge=0)   # ₹ for lumpsum / per_piece, % for percent
     basis: str | None = None        # lumpsum / per_piece / percent
     tds_pct: Decimal | None = Field(default=None, ge=0, le=100)
     party_vendor_id: UUID | None = None
@@ -304,13 +317,14 @@ class StyleAdditionalCostOut(BaseModel):
     basis: str | None
     tds_pct: Decimal | None = None
     party_vendor_id: UUID | None
+    party_vendor_name: str | None = None
     notes: str | None
     model_config = {"from_attributes": True}
 
 
 class StyleTrimSizeIn(BaseModel):
     size_id: UUID
-    quantity: Decimal
+    quantity: Decimal = Field(ge=0)
 
 
 class StyleTrimSizeOut(BaseModel):
@@ -320,16 +334,16 @@ class StyleTrimSizeOut(BaseModel):
 
 
 class StyleTrimIn(BaseModel):
-    trim_name: str
+    trim_name: str = Field(min_length=1, max_length=200)
     lot_id: UUID | None = None
     style_part_id: UUID | None = None
     colour_id: UUID | None = None
-    quantity: Decimal | None = None
-    unit: str | None = None
+    quantity: Decimal | None = Field(default=None, ge=0)
+    unit: str | None = Field(default=None, max_length=30)
     category: str | None = None   # Sizable / Non-Sizable
-    trim_type: str | None = None   # Elastic, Thread / Cone, Label, ...
+    trim_type: str | None = Field(default=None, max_length=50)   # Elastic, Thread / Cone, Label, ...
     process_seq: int | None = None
-    excess_pct: Decimal | None = None
+    excess_pct: Decimal | None = Field(default=None, ge=0)
     notes: str | None = None
     size_breakdown: list[StyleTrimSizeIn] = []   # §21 — only meaningful when category == "Sizable"
 
@@ -374,12 +388,12 @@ class StylePackingMaterialSizeOut(BaseModel):
 
 
 class StylePackingMaterialIn(BaseModel):
-    material_name: str
+    material_name: str = Field(min_length=1, max_length=200)
     product_id: UUID | None = None
-    quantity: Decimal | None = None   # per piece (the same for every size)
-    unit: str | None = None
-    excess_pct: Decimal | None = None
-    consumption_stage: str | None = None
+    quantity: Decimal | None = Field(default=None, ge=0)   # per piece (the same for every size)
+    unit: str | None = Field(default=None, max_length=30)
+    excess_pct: Decimal | None = Field(default=None, ge=0)
+    consumption_stage: str | None = Field(default=None, max_length=50)
     category: str | None = None       # Sizable (a different material per size) / Non-Sizable
     size_materials: list[StylePackingMaterialSizeIn] = []   # only for Sizable
     notes: str | None = None
@@ -406,17 +420,20 @@ class StylePackingMaterialOut(BaseModel):
     model_config = {"from_attributes": True}
 
 
+FINAL_OUTPUT_UNITS = ("Pieces", "Dozen", "Sets", "Boxes")
+
+
 class StyleCreate(BaseModel):
-    name: str
-    code: str | None = None
+    name: str = Field(min_length=1, max_length=300)
+    code: str | None = Field(default=None, max_length=50)
     description: str | None = None
-    garment_type: str | None = None
-    gender: str | None = None
-    season: str | None = None
+    garment_type: str | None = Field(default=None, max_length=50)
+    gender: str | None = Field(default=None, max_length=20)
+    season: str | None = Field(default=None, max_length=50)
     final_output_unit: str | None = None   # Pieces / Dozen / Sets / Boxes
-    pieces_per_box: int | None = None
+    pieces_per_box: int | None = Field(default=None, ge=1)
     fabric_source: str = "yarn"            # yarn / purchased
-    target_price: Decimal | None = None
+    target_price: Decimal | None = Field(default=None, ge=0)
     product_id: UUID | None = None   # link an existing Product; omit to auto-create one
     brand_id: UUID | None = None
     sizes: list[StyleSizeIn] = []
@@ -428,6 +445,39 @@ class StyleCreate(BaseModel):
     trims: list[StyleTrimIn] = []
     packing_materials: list[StylePackingMaterialIn] = []
     additional_costs: list[StyleAdditionalCostIn] = []
+
+    model_config = {"str_strip_whitespace": True}
+
+    @field_validator("code", "description", "garment_type", "gender", "season", "final_output_unit")
+    @classmethod
+    def _blank_is_none(cls, v: str | None) -> str | None:
+        return v or None
+
+    @field_validator("fabric_source")
+    @classmethod
+    def _validate_fabric_source(cls, v: str) -> str:
+        if v not in ("yarn", "purchased"):
+            raise ValueError("Fabric source must be 'yarn' or 'purchased'")
+        return v
+
+    @field_validator("final_output_unit")
+    @classmethod
+    def _validate_output_unit(cls, v: str | None) -> str | None:
+        if v is None:
+            return None
+        for unit in FINAL_OUTPUT_UNITS:
+            if v.lower() == unit.lower():
+                return unit
+        raise ValueError(f"Final output unit must be one of {', '.join(FINAL_OUTPUT_UNITS)}")
+
+    @model_validator(mode="after")
+    def _drop_repeats(self) -> "StyleCreate":
+        """A size or colour listed twice is one size or colour."""
+        seen: set = set()
+        self.sizes = [x for x in self.sizes if not (x.size_id in seen or seen.add(x.size_id))]
+        seen = set()
+        self.colours = [x for x in self.colours if not (x.colour_id in seen or seen.add(x.colour_id))]
+        return self
 
     @model_validator(mode="after")
     def _validate_yarn_blend(self) -> "StyleCreate":
@@ -480,9 +530,16 @@ class StyleOut(BaseModel):
     version: int
     is_active: bool
     product_id: UUID | None = None
+    product_name: str | None = None     # the finished item this style makes (list only)
+    product_code: str | None = None
     brand_id: UUID | None = None
     brand_name: str | None = None
     model_config = {"from_attributes": True}
+
+
+class StyleSkuOut(BaseModel):
+    sku: str
+    is_active: bool = True
 
 
 class StyleDetailOut(BaseModel):
@@ -516,6 +573,8 @@ class StyleDetailOut(BaseModel):
     additional_costs: list[StyleAdditionalCostOut] = []
     target_price_check: TargetPriceCheckOut | None = None
     total_tolerance_pct: Decimal | None = None
+    # Names and SKUs, so the style page needs no master-data or purchase access.
+    skus: list[StyleSkuOut] = []
     model_config = {"from_attributes": True}
 
 
@@ -523,7 +582,7 @@ class StyleDetailOut(BaseModel):
 
 class LotSizeCreate(BaseModel):
     size_id: UUID
-    planned_qty: int
+    planned_qty: int = Field(ge=0)
 
 
 class LotSizeOut(BaseModel):
@@ -538,8 +597,8 @@ class LotSizeOut(BaseModel):
 
 class LotPartSizeCreate(BaseModel):
     size_id: UUID
-    planned_qty: int = 0                  # pieces; 0 = take the lot's plan for this size
-    weight_g: Decimal | None = None       # grams per piece of this part
+    planned_qty: int = Field(0, ge=0)     # pieces; 0 = take the lot's plan for this size
+    weight_g: Decimal | None = Field(None, ge=0)   # grams per piece of this part
 
 
 class LotPartSizeOut(BaseModel):
@@ -568,12 +627,13 @@ class LotPartColourOut(BaseModel):
 
 
 class LotAdditionalCostCreate(BaseModel):
+    model_config = {"str_strip_whitespace": True}
     cost_type: str = "additional"   # additional / agent_commission
-    description: str
-    planned_amount: Decimal | None = None   # used as-is when no rate is given
-    actual_amount: Decimal | None = None
+    description: str = Field(min_length=1, max_length=200)
+    planned_amount: Decimal | None = Field(None, ge=0)   # used as-is when no rate is given
+    actual_amount: Decimal | None = Field(None, ge=0)
     basis: str | None = None                # lumpsum / per_piece / percent
-    rate: Decimal | None = None             # ₹ (per piece) or % — planned is worked out from it
+    rate: Decimal | None = Field(None, ge=0)   # ₹ (per piece) or % — planned is worked out from it
     tds_pct: Decimal | None = Field(default=None, ge=0, le=100)
     party_vendor_id: UUID | None = None
     notes: str | None = None
@@ -592,22 +652,28 @@ class LotAdditionalCostCreate(BaseModel):
 
 
 class ProductionLotCreate(BaseModel):
-    lot_number: str | None = None
+    model_config = {"str_strip_whitespace": True}
+    lot_number: str | None = Field(None, max_length=50)
     style_id: UUID | None = None
     customer_id: UUID | None = None
     sales_order_id: UUID | None = None
-    order_ref: str | None = None
-    planned_qty: int
+    order_ref: str | None = Field(None, max_length=100)
+    planned_qty: int = Field(ge=0)
     colour_id: UUID | None = None
-    planned_weight_kg: Decimal | None = None
+    planned_weight_kg: Decimal | None = Field(None, ge=0)
     delivery_date: date | None = None
-    season: str | None = None
-    target_sp: Decimal | None = None
-    pieces_per_box: int | None = None   # defaults to the Style's
+    season: str | None = Field(None, max_length=50)
+    target_sp: Decimal | None = Field(None, ge=0)
+    pieces_per_box: int | None = Field(None, ge=1)   # defaults to the Style's
     notes: str | None = None
     sizes: list[LotSizeCreate] = []
     part_colours: list[LotPartColourCreate] = []
     additional_costs: list[LotAdditionalCostCreate] = []   # optional, per lot
+
+    @field_validator("lot_number", "order_ref", "season", "notes")
+    @classmethod
+    def _blank_is_none(cls, v: str | None) -> str | None:
+        return v or None
 
 
 class LotCloseEarly(BaseModel):
@@ -615,21 +681,23 @@ class LotCloseEarly(BaseModel):
 
 
 class ProductionLotUpdate(BaseModel):
-    pieces_per_box: int | None = None
+    model_config = {"str_strip_whitespace": True}
+    pieces_per_box: int | None = Field(None, ge=1)
     delivery_date: date | None = None
-    season: str | None = None
-    target_sp: Decimal | None = None
-    actual_selling_price: Decimal | None = None
+    season: str | None = Field(None, max_length=50)
+    target_sp: Decimal | None = Field(None, ge=0)
+    actual_selling_price: Decimal | None = Field(None, ge=0)
     notes: str | None = None
 
 
 # ── Internal Worker ───────────────────────────────────────────────────────────
 
 class InternalWorkerCreate(BaseModel):
-    name: str
-    phone: str | None = None
-    role_title: str | None = None
-    daily_rate: Decimal | None = None
+    model_config = {"str_strip_whitespace": True}
+    name: str = Field(max_length=200)
+    phone: str | None = Field(None, max_length=20)
+    role_title: str | None = Field(None, max_length=100)
+    daily_rate: Decimal | None = Field(None, ge=0)
 
 
 class InternalWorkerOut(BaseModel):
@@ -645,13 +713,14 @@ class InternalWorkerOut(BaseModel):
 # ── Production Stage ──────────────────────────────────────────────────────────
 
 class StageCreate(BaseModel):
+    model_config = {"str_strip_whitespace": True}
     stage_type: str
-    stage_name: str
-    planned_qty: int | None = None
+    stage_name: str = Field(min_length=1, max_length=100)
+    planned_qty: int | None = Field(None, ge=0)
     assignment_type: str | None = None   # "vendor" | "internal_worker" | None
     vendor_id: UUID | None = None
     worker_id: UUID | None = None
-    rate_per_pc: Decimal | None = None
+    rate_per_pc: Decimal | None = Field(None, ge=0)
     notes: str | None = None
     # Insert straight after this stage (e.g. an urgent extra process mid-lot);
     # without it the stage is added at the end.
@@ -674,17 +743,18 @@ class StageCreate(BaseModel):
 
 
 class StageUpdate(BaseModel):
-    stage_name: str | None = None
-    planned_qty: int | None = None
+    model_config = {"str_strip_whitespace": True}
+    stage_name: str | None = Field(None, min_length=1, max_length=100)
+    planned_qty: int | None = Field(None, ge=0)
     assignment_type: str | None = None
     vendor_id: UUID | None = None
     worker_id: UUID | None = None
-    rate_per_pc: Decimal | None = None
+    rate_per_pc: Decimal | None = Field(None, ge=0)
     # Corrections to recorded quantities (§7 — editing a stage). Validated in
     # ProductionService.update_stage(): received_qty + rejected_qty <= sent_qty.
-    sent_qty: int | None = None
-    received_qty: int | None = None
-    rejected_qty: int | None = None
+    sent_qty: int | None = Field(None, ge=0)
+    received_qty: int | None = Field(None, ge=0)
+    rejected_qty: int | None = Field(None, ge=0)
     # Phase 11 — before this field existed, nothing could ever set a stage to
     # "completed", so advance_lot_status's gate (every stage of the current
     # bucket must be "completed") could never actually be cleared. The floor
@@ -706,11 +776,12 @@ class StageUpdate(BaseModel):
 # ── Stage Entry ───────────────────────────────────────────────────────────────
 
 class StageEntryCreate(BaseModel):
+    model_config = {"str_strip_whitespace": True}
     entry_date: date
-    pieces_in: int = 0
-    pieces_out: int = 0
-    rejected: int = 0
-    missing: int = 0   # pieces lost at this stage, apart from rejects
+    pieces_in: int = Field(0, ge=0)
+    pieces_out: int = Field(0, ge=0)
+    rejected: int = Field(0, ge=0)
+    missing: int = Field(0, ge=0)   # pieces lost at this stage, apart from rejects
     # Cutting: fabric left over and what happened to it — "return" puts it
     # back in the warehouse (against the lot's fabric issues), "waste" writes it off.
     balance_kg: Decimal | None = None
@@ -722,12 +793,12 @@ class StageEntryCreate(BaseModel):
         if v is not None and v not in ("return", "waste"):
             raise ValueError("balance_action must be 'return' or 'waste'")
         return v
-    input_weight_kg: Decimal | None = None
-    output_weight_kg: Decimal | None = None
-    wastage_kg: Decimal | None = None
-    recoverable_kg: Decimal | None = None
-    operator: str | None = None
-    machine: str | None = None
+    input_weight_kg: Decimal | None = Field(None, ge=0)
+    output_weight_kg: Decimal | None = Field(None, ge=0)
+    wastage_kg: Decimal | None = Field(None, ge=0)
+    recoverable_kg: Decimal | None = Field(None, ge=0)
+    operator: str | None = Field(None, max_length=200)
+    machine: str | None = Field(None, max_length=100)
     notes: str | None = None
 
 
@@ -756,8 +827,8 @@ class StageChallanCreate(BaseModel):
     vendor_id: UUID | None = None
     worker_id: UUID | None = None
     out_date: date
-    out_qty: int
-    expected_return_days: int | None = None
+    out_qty: int = Field(ge=1)
+    expected_return_days: int | None = Field(None, ge=0)
     notes: str | None = None
 
     @model_validator(mode="after")
@@ -774,10 +845,10 @@ class StageChallanCreate(BaseModel):
 
 class StageChallanReceive(BaseModel):
     in_date: date
-    in_qty: int
-    rejected_qty: int | None = None   # defaults to out_qty - in_qty - missing when omitted
-    missing_qty: int | None = None    # pieces sent out that never came back
-    bill_amount: Decimal | None = None
+    in_qty: int = Field(ge=0)
+    rejected_qty: int | None = Field(None, ge=0)   # defaults to out_qty - in_qty - missing when omitted
+    missing_qty: int | None = Field(None, ge=0)    # pieces sent out that never came back
+    bill_amount: Decimal | None = Field(None, ge=0)
     notes: str | None = None
 
 
@@ -809,10 +880,10 @@ class StageChallanOut(BaseModel):
 
 
 class StageSizeUpdate(BaseModel):
-    accepted_qty: int | None = None
-    rejected_qty: int | None = None
-    rework_qty: int | None = None
-    defect_reason: str | None = None
+    accepted_qty: int | None = Field(None, ge=0)
+    rejected_qty: int | None = Field(None, ge=0)
+    rework_qty: int | None = Field(None, ge=0)
+    defect_reason: str | None = Field(None, max_length=200)
 
 
 class StageSizeOut(BaseModel):
@@ -902,19 +973,20 @@ class LotAdditionalCostOut(BaseModel):
 
 
 class LotAdditionalCostUpdate(BaseModel):
-    actual_amount: Decimal | None = None
+    actual_amount: Decimal | None = Field(None, ge=0)
     tds_pct: Decimal | None = Field(default=None, ge=0, le=100)
     notes: str | None = None
 
 
 class MistakeLogCreate(BaseModel):
+    model_config = {"str_strip_whitespace": True}
     stage_id: UUID | None = None
-    process_name: str | None = None
+    process_name: str | None = Field(None, max_length=100)
     staff_id: UUID | None = None
-    staff_name: str | None = None
+    staff_name: str | None = Field(None, max_length=200)
     mistake_date: date
-    description: str
-    problem_type: str | None = None
+    description: str = Field(min_length=1)
+    problem_type: str | None = Field(None, max_length=100)
     action_taken: str | None = None
 
 
@@ -950,7 +1022,7 @@ class LotTrimOut(BaseModel):
 
 
 class LotTrimActualUpdate(BaseModel):
-    actual_qty: Decimal | None = None
+    actual_qty: Decimal | None = Field(None, ge=0)
     notes: str | None = None
 
 
@@ -966,7 +1038,7 @@ class LotFabricOut(BaseModel):
 
 
 class LotFabricActualUpdate(BaseModel):
-    actual_qty: Decimal | None = None
+    actual_qty: Decimal | None = Field(None, ge=0)
     notes: str | None = None
 
 
@@ -982,7 +1054,7 @@ class LotYarnOut(BaseModel):
 
 
 class LotYarnActualUpdate(BaseModel):
-    actual_qty: Decimal | None = None
+    actual_qty: Decimal | None = Field(None, ge=0)
     notes: str | None = None
 
 
@@ -1003,7 +1075,7 @@ class LotPackingMaterialOut(BaseModel):
 
 
 class LotPackingActualUpdate(BaseModel):
-    actual_qty: Decimal | None = None
+    actual_qty: Decimal | None = Field(None, ge=0)
     notes: str | None = None
 
 
@@ -1012,15 +1084,15 @@ class LotPackingActualUpdate(BaseModel):
 class LotMaterialCreate(BaseModel):
     product_id: UUID
     unit_id: UUID | None = None   # defaults to the product's own unit
-    planned_qty: Decimal | None = None
-    per_piece_qty: Decimal | None = None   # planned = per piece x lot pieces when planned is left out
+    planned_qty: Decimal | None = Field(None, ge=0)
+    per_piece_qty: Decimal | None = Field(None, ge=0)   # planned = per piece x lot pieces when planned is left out
     notes: str | None = None
 
 
 class LotMaterialUpdate(BaseModel):
     unit_id: UUID | None = None
-    planned_qty: Decimal | None = None
-    per_piece_qty: Decimal | None = None
+    planned_qty: Decimal | None = Field(None, ge=0)
+    per_piece_qty: Decimal | None = Field(None, ge=0)
     notes: str | None = None
 
 
@@ -1045,8 +1117,8 @@ class FabricProcessingCreate(BaseModel):
     process_type: str
     vendor_id: UUID | None = None
     in_date: date
-    input_kg: Decimal
-    rate_per_kg: Decimal | None = None
+    input_kg: Decimal = Field(gt=0)
+    rate_per_kg: Decimal | None = Field(None, ge=0)
     notes: str | None = None
 
     @field_validator("process_type")
@@ -1060,8 +1132,8 @@ class FabricProcessingCreate(BaseModel):
 
 class FabricProcessingComplete(BaseModel):
     out_date: date
-    output_kg: Decimal
-    bill_amount: Decimal | None = None
+    output_kg: Decimal = Field(ge=0)
+    bill_amount: Decimal | None = Field(None, ge=0)
     notes: str | None = None
 
 
@@ -1071,11 +1143,11 @@ class FabricProcessingUpdate(BaseModel):
     """
     vendor_id: UUID | None = None
     in_date: date | None = None
-    input_kg: Decimal | None = None
+    input_kg: Decimal | None = Field(None, gt=0)
     out_date: date | None = None
-    output_kg: Decimal | None = None
-    rate_per_kg: Decimal | None = None
-    bill_amount: Decimal | None = None
+    output_kg: Decimal | None = Field(None, ge=0)
+    rate_per_kg: Decimal | None = Field(None, ge=0)
+    bill_amount: Decimal | None = Field(None, ge=0)
     notes: str | None = None
 
 
@@ -1187,6 +1259,9 @@ class LotCostSummaryOut(BaseModel):
     profit_per_piece: Decimal | None = None
     actual_profit: Decimal | None = None
     gross_margin_pct: Decimal | None = None
+    # Pieces sent early from the lot and what they were sold for.
+    dispatched_qty: Decimal = Decimal("0")
+    dispatched_revenue: Decimal = Decimal("0")
     is_final: bool = False
     missing_rate_warnings: list[str] = []
 
@@ -1235,10 +1310,10 @@ class ProductionLotOut(BaseModel):
 class MISItemCreate(BaseModel):
     product_id: UUID
     variant_id: UUID | None = None
-    planned_qty: Decimal | None = None
-    issued_qty: Decimal
+    planned_qty: Decimal | None = Field(None, ge=0)
+    issued_qty: Decimal = Field(gt=0)
     unit_id: UUID
-    unit_cost: Decimal = Decimal("0")
+    unit_cost: Decimal = Field(Decimal("0"), ge=0)
     lot_id: UUID | None = None          # issue from this batch only (else the lot's reservations, then FIFO)
     allocation_id: UUID | None = None   # the reservation this issue fulfils
 
@@ -1269,9 +1344,9 @@ class MISItemOut(BaseModel):
 
 
 class MISItemReturnUpdate(BaseModel):
-    used_qty: Decimal | None = None
-    returned_qty: Decimal | None = None
-    wastage_qty: Decimal | None = None
+    used_qty: Decimal | None = Field(None, ge=0)
+    returned_qty: Decimal | None = Field(None, ge=0)
+    wastage_qty: Decimal | None = Field(None, ge=0)
     notes: str | None = None
 
 
@@ -1376,7 +1451,8 @@ class ProductionDashboardRow(BaseModel):
     material_shortage_lines: int
     cost_planned: Decimal
     cost_actual: Decimal
-    cost_variance_amount: Decimal
+    # None until some actual cost is recorded: a lot that hasn't started isn't "under budget".
+    cost_variance_amount: Decimal | None
     dispatched_qty: Decimal
     returned_qty: Decimal
     undispatched_qty: Decimal
@@ -1416,3 +1492,64 @@ class ProductionAuditLogOut(BaseModel):
     changed_by_name: str | None = None
     changed_at: datetime
     model_config = {"from_attributes": True}
+
+
+# ── Send early (lot dispatches) ───────────────────────────────────────────────
+
+class LotDispatchLineCreate(BaseModel):
+    variant_id: UUID | None = None   # None only for a product with no SKUs
+    quantity: Decimal = Field(gt=0, max_digits=15, decimal_places=4)
+    selling_price: Decimal = Field(ge=0, max_digits=15, decimal_places=2)   # per piece
+
+
+class LotDispatchCreate(BaseModel):
+    """Send some SKUs of an open lot to a customer now. Each line is received
+    as the lot's output and taken straight out of stock."""
+    model_config = {"str_strip_whitespace": True}
+    customer_id: UUID
+    warehouse_id: UUID
+    dispatch_date: date
+    product_id: UUID | None = None   # defaults to the lot's style product
+    unit_id: UUID | None = None      # defaults to the product's unit
+    notes: str | None = Field(None, max_length=2000)
+    lines: list[LotDispatchLineCreate] = Field(min_length=1, max_length=500)
+
+
+class LotDispatchLineOut(BaseModel):
+    id: UUID
+    production_output_id: UUID
+    product_id: UUID
+    product_name: str | None = None
+    variant_id: UUID | None = None
+    sku: str | None = None
+    quantity: Decimal
+    selling_price: Decimal
+    amount: Decimal
+
+
+class LotDispatchOut(BaseModel):
+    id: UUID
+    dispatch_number: str
+    production_lot_id: UUID
+    dispatch_date: date
+    customer_id: UUID
+    customer_name: str | None = None
+    warehouse_id: UUID
+    notes: str | None = None
+    total_qty: Decimal
+    total_amount: Decimal
+    lines: list[LotDispatchLineOut] = []
+
+
+class LotSkuProgressOut(BaseModel):
+    """Per SKU: planned, received into stock, sent early, and still short."""
+    product_id: UUID | None = None
+    product_name: str | None = None
+    variant_id: UUID | None = None
+    sku: str | None = None
+    colour_name: str | None = None
+    size_name: str | None = None
+    planned_qty: int = 0
+    received_qty: Decimal = Decimal("0")   # first quality + rejected, every output (sent early included)
+    sent_qty: Decimal = Decimal("0")
+    short_qty: Decimal = Decimal("0")

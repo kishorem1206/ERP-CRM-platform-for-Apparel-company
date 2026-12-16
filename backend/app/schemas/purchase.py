@@ -229,6 +229,8 @@ class GRNItemCreate(BaseModel):
     accepted_qty: Decimal
     rejected_qty: Decimal = Decimal("0")
     unit_price: Decimal
+    # GST % on this line, as on the vendor's bill. Left out: the PO line's rate, else none.
+    gst_rate: Decimal | None = Field(None, ge=0, le=100, max_digits=5, decimal_places=2)
     additional_cost: Decimal = Decimal("0")   # freight / loading etc. for this line, into the batch cost (not GST)
     supplier_batch_no: str | None = None
     quality_status: str = "accepted"
@@ -256,7 +258,8 @@ class GRNItemOut(BaseModel):
     accepted_qty: Decimal
     rejected_qty: Decimal
     unit_price: Decimal
-    total_amount: Decimal
+    total_amount: Decimal          # taxable value of the line
+    gst_rate: Decimal = Decimal("0")
     additional_cost: Decimal = Decimal("0")
     supplier_batch_no: str | None = None
     lot_id: UUID | None = None
@@ -285,6 +288,7 @@ class GRNItemUpdate(BaseModel):
     rejected_qty: Decimal = Decimal("0")
     unit_price: Decimal
     additional_cost: Decimal | None = None
+    gst_rate: Decimal | None = Field(None, ge=0, le=100, max_digits=5, decimal_places=2)   # left out: unchanged
 
 
 class PurchaseEntryUpdate(BaseModel):
@@ -309,7 +313,14 @@ class PurchaseEntryOut(BaseModel):
     invoice_date: date | None
     status: str
     taxable_amount: Decimal
+    cgst_amount: Decimal = Decimal("0")
+    sgst_amount: Decimal = Decimal("0")
+    igst_amount: Decimal = Decimal("0")
+    intrastate: bool = True
     total_amount: Decimal
+    paid_amount: Decimal = Decimal("0")
+    balance_amount: Decimal = Decimal("0")
+    payment_status: str = "unpaid"
     notes: str | None
     items: list[GRNItemOut] = []
 

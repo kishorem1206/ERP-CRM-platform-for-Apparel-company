@@ -1,9 +1,10 @@
 "use client";
-import { useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { useRouter } from "next/navigation";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
-import { Plus, X } from "lucide-react";
+import { Plus, Search, X } from "lucide-react";
 import api from "@/lib/api";
+import { parseApiError } from "@/lib/api-error";
 import { DataTable, Column } from "@/components/shared/data-table";
 import { ModalPortal } from "@/components/shared/modal-portal";
 import { SearchableSelect } from "@/components/shared/searchable-select";
@@ -58,19 +59,33 @@ function StatusDot({ status }: { status: string }) {
 }
 
 const columns: Column<Lot>[] = [
-  { key: "lot_number", header: "Lot No." },
-  { key: "style_name", header: "Style", render: (r) => styleLabel(r.style_name as string | null, r.style_code as string | null) },
-  { key: "order_ref", header: "Order Ref" },
-  { key: "planned_qty", header: "Planned" },
-  { key: "actual_qty", header: "Actual" },
-  { key: "delivery_date", header: "Delivery Date" },
-  { key: "season", header: "Season" },
+  { key: "lot_number", header: "Lot No.", sortable: true },
+  { key: "style_name", header: "Style", sortable: true, render: (r) => styleLabel(r.style_name as string | null, r.style_code as string | null) },
+  { key: "order_ref", header: "Order Ref", sortable: true },
+  { key: "planned_qty", header: "Planned", sortable: true },
+  { key: "actual_qty", header: "Actual", sortable: true },
+  { key: "delivery_date", header: "Delivery Date", sortable: true,
+    render: (r) => (r.delivery_date ? new Date(`${r.delivery_date}T00:00:00`).toLocaleDateString("en-IN", { day: "2-digit", month: "short", year: "numeric" }) : "—") },
+  { key: "season", header: "Season", sortable: true },
   {
     key: "status",
     header: "Status",
+    sortable: true,
     render: (row) => <StatusDot status={row.status} />,
   },
 ];
+
+/** Every lot of the status: the API pages its list, so keep asking until all are in. */
+async function fetchAllLots(status: string): Promise<Lot[]> {
+  const rows: Lot[] = [];
+  for (let page = 1; page <= 100; page++) {
+    const res = await api.get("/production/lots", { params: { page, page_size: 200, ...(status !== "all" ? { status } : {}) } });
+    rows.push(...((res.data.data ?? []) as Lot[]));
+    const total = res.data.meta?.total ?? rows.length;
+    if (rows.length >= total || (res.data.data ?? []).length === 0) break;
+  }
+  return rows;
+}
 
 function AddLotModal({ onClose }: { onClose: () => void }) {
   const qc = useQueryClient();
@@ -135,11 +150,14 @@ function AddLotModal({ onClose }: { onClose: () => void }) {
       qc.invalidateQueries({ queryKey: ["production-lots"] });
       onClose();
     },
-    onError: (e: unknown) => {
-      const msg = (e as { response?: { data?: { detail?: string } } })?.response?.data?.detail;
-      setError(typeof msg === "string" ? msg : "Failed to create production lot");
-    },
+    onError: (e: unknown) => setError(parseApiError(e, "Couldn't create the production lot")),
   });
+  useEffect(() => {
+    // Escape closes the form, unless a dropdown is open (Escape closes that first).
+    const onKey = (e: KeyboardEvent) => { if (e.key === "Escape" && !document.querySelector("div.fixed.z-\\[10000\\]")) onClose(); };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [onClose]);
 
   return (
     <ModalPortal>
@@ -147,7 +165,7 @@ function AddLotModal({ onClose }: { onClose: () => void }) {
       <div className="bg-card border rounded-2xl shadow-2xl w-full max-w-lg max-h-[90vh] overflow-y-auto">
         <div className="flex items-center justify-between px-5 py-4 border-b">
           <h2 className="font-semibold text-base">New Production Lot</h2>
-          <button onClick={onClose} className="text-muted-foreground hover:text-foreground"><X className="h-4 w-4" /></button>
+          <button type="button" onClick={onClose} aria-label="Close" className="text-muted-foreground hover:text-foreground"><X className="h-4 w-4" /></button>
         </div>
         <form
           className="p-5 space-y-3"
@@ -168,7 +186,8 @@ function AddLotModal({ onClose }: { onClose: () => void }) {
                   accent={INDIGO}
                   options={[
                     { value: "", label: "None" },
-                    ...(styles ?? []).map((s: { id: string; name: string; code?: string }) => ({
+                    // Inactive styles aren't offered for new lots.
+                    ...(styles ?? []).filter((s: { id: string; is_active?: boolean }) => s.is_active !== false || s.id === styleId).map((s: { id: string; name: string; code?: string }) => ({
                       value: s.id,
                       label: s.name,
                       meta: s.code,
@@ -199,7 +218,7 @@ function AddLotModal({ onClose }: { onClose: () => void }) {
           <PastMistakesNotice styleId={styleId} />
           <div>
             <label className="text-xs font-medium text-muted-foreground">Order Reference</label>
-            <input value={orderRef} onChange={(e) => setOrderRef(e.target.value)}
+            <input value={orderRef} maxLength={100} onChange={(e) => setOrderRef(e.target.value)}
               className="mt-1 w-full rounded border border-input bg-background px-3 py-1.5 text-sm focus:outline-none focus:ring-2 focus:ring-ring"
               placeholder="PO number or order ref" />
           </div>
@@ -223,7 +242,7 @@ function AddLotModal({ onClose }: { onClose: () => void }) {
             </div>
             <div>
               <label className="text-xs font-medium text-muted-foreground">Planned Weight (kg, optional)</label>
-              <input type="number" step="0.001" value={plannedWeightKg} onChange={(e) => setPlannedWeightKg(e.target.value)}
+              <input type="number" step="0.001" min="0" value={plannedWeightKg} onChange={(e) => setPlannedWeightKg(e.target.value)}
                 className="mt-1 w-full rounded border border-input bg-background px-3 py-1.5 text-sm focus:outline-none focus:ring-2 focus:ring-ring"
                 placeholder="e.g. 500" />
             </div>
@@ -264,13 +283,13 @@ function AddLotModal({ onClose }: { onClose: () => void }) {
                     options={[{ value: "additional", label: "Additional" }, { value: "agent_commission", label: "Agent Commission" }]}
                   />
                 </div>
-                <input value={c.description} onChange={(e) => setCosts((r) => r.map((x) => x.key === c.key ? { ...x, description: e.target.value } : x))}
+                <input value={c.description} maxLength={200} onChange={(e) => setCosts((r) => r.map((x) => x.key === c.key ? { ...x, description: e.target.value } : x))}
                   placeholder="Description" className="flex-1 rounded border border-input bg-background px-2 py-1.5 text-xs" />
                 <input type="number" step="0.01" min="0" value={c.rate} onChange={(e) => setCosts((r) => r.map((x) => x.key === c.key ? { ...x, rate: e.target.value } : x))}
                   placeholder={c.basis === "percent" ? "%" : "₹"} className="w-24 rounded border border-input bg-background px-2 py-1.5 text-xs" />
                 <input type="number" step="0.01" min="0" max="100" value={c.tds_pct} onChange={(e) => setCosts((r) => r.map((x) => x.key === c.key ? { ...x, tds_pct: e.target.value } : x))}
                   placeholder="TDS %" title="TDS % held back when paying" className="w-20 rounded border border-input bg-background px-2 py-1.5 text-xs" />
-                <button type="button" onClick={() => setCosts((r) => r.filter((x) => x.key !== c.key))} className="text-muted-foreground px-1">×</button>
+                <button type="button" onClick={() => setCosts((r) => r.filter((x) => x.key !== c.key))} aria-label="Remove this cost" className="text-muted-foreground px-1">×</button>
                 <div className="w-full flex flex-wrap items-center gap-2">
                   <CostBasisPicker value={c.basis} accent={INDIGO}
                     onChange={(b) => setCosts((r) => r.map((x) => x.key === c.key ? { ...x, basis: b } : x))} />
@@ -294,7 +313,7 @@ function AddLotModal({ onClose }: { onClose: () => void }) {
           </div>
           <div>
             <label className="text-xs font-medium text-muted-foreground">Season</label>
-            <input value={season} onChange={(e) => setSeason(e.target.value)}
+            <input value={season} maxLength={50} onChange={(e) => setSeason(e.target.value)}
               className="mt-1 w-full rounded border border-input bg-background px-3 py-1.5 text-sm focus:outline-none focus:ring-2 focus:ring-ring"
               placeholder="e.g. SS25, AW26" />
           </div>
@@ -323,16 +342,20 @@ export default function ProductionLotsPage() {
   const router = useRouter();
   const [activeTab, setActiveTab] = useState("all");
   const [showAdd, setShowAdd] = useState(false);
+  const [search, setSearch] = useState("");
 
-  const { data, isLoading } = useQuery({
+  const { data, isLoading, isError, error, refetch } = useQuery({
     queryKey: ["production-lots", activeTab],
-    queryFn: async () => {
-      const params: Record<string, string> = {};
-      if (activeTab !== "all") params.status = activeTab;
-      const res = await api.get("/production/lots", { params });
-      return (res.data.data ?? []) as Lot[];
-    },
+    queryFn: () => fetchAllLots(activeTab),
   });
+  const rows = useMemo(() => {
+    const q = search.trim().toLowerCase();
+    if (!q) return data ?? [];
+    return (data ?? []).filter((l) => [l.lot_number, l.style_name, l.style_code, l.order_ref, l.season]
+      .some((v) => (v ?? "").toString().toLowerCase().includes(q)));
+  }, [data, search]);
+  const tabLabel = STATUS_TABS.find((t) => t.value === activeTab)?.label.toLowerCase();
+  const emptyMessage = search.trim() ? `No lots match "${search.trim()}".` : activeTab === "all" ? "No production lots yet." : `No ${tabLabel} lots.`;
 
   return (
     <div className="p-8 space-y-8">
@@ -378,13 +401,22 @@ export default function ProductionLotsPage() {
             <p className="text-[11px] font-semibold uppercase tracking-widest text-muted-foreground">ALL LOTS</p>
             <p className="text-sm font-medium mt-0.5">
               {activeTab === "all" ? "All statuses" : STATUS_TABS.find((t) => t.value === activeTab)?.label}
+              {data && <span className="text-muted-foreground font-normal"> · {rows.length}{rows.length !== data.length ? ` of ${data.length}` : ""} lots</span>}
             </p>
+          </div>
+          <div className="relative w-64 max-w-full">
+            <Search className="absolute left-2.5 top-1/2 -translate-y-1/2 h-3.5 w-3.5 text-muted-foreground" />
+            <input value={search} onChange={(e) => setSearch(e.target.value)} placeholder="Search lot, style, order ref, season"
+              aria-label="Search lots" className="w-full rounded-lg border border-input bg-background pl-8 pr-3 py-1.5 text-sm focus:outline-none focus:ring-2 focus:ring-ring" />
           </div>
         </div>
         <DataTable
           columns={columns}
-          data={data ?? []}
+          data={rows}
           loading={isLoading}
+          emptyMessage={emptyMessage}
+          error={isError ? parseApiError(error, "Couldn't load the production lots") : null}
+          onRetry={() => refetch()}
           onRowClick={(row) => router.push(`/production/lots/${row.id}`)}
         />
       </div>

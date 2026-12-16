@@ -1,12 +1,21 @@
 import Link from "next/link";
-import { FileText, ShoppingCart, Truck, Receipt, ChevronRight } from "lucide-react";
+import { Fragment } from "react";
+import { FileText, ShoppingCart, Truck, Receipt, ChevronRight, Users, FileMinus, Tag } from "lucide-react";
 
 const INDIGO   = "#0049A7";
 const LAVENDER = "#0F78FF";
 const BLUE     = "#0049A7";
 const TEAL     = "#8174F5";
 
+// Every B2B page in the Sales menu. Retail has its own pages under Sales → Retail.
 const CARDS = [
+  {
+    href: "/sales/customers",
+    icon: Users,
+    title: "Customers",
+    description: "B2B customers with their GST details, credit terms and price list",
+    accent: TEAL,
+  },
   {
     href: "/sales/quotations",
     icon: FileText,
@@ -35,6 +44,20 @@ const CARDS = [
     description: "Generate GST invoices and track outstanding payments",
     accent: INDIGO,
   },
+  {
+    href: "/sales/returns",
+    icon: FileMinus,
+    title: "Returns",
+    description: "Goods customers send back against a challan — put back into stock or written off",
+    accent: LAVENDER,
+  },
+  {
+    href: "/sales/price-lists",
+    icon: Tag,
+    title: "Price Lists",
+    description: "Catalogue and customer-specific prices used on quotations and orders",
+    accent: BLUE,
+  },
 ];
 
 const WORKFLOW = [
@@ -42,6 +65,7 @@ const WORKFLOW = [
   { label: "Sales Order", color: BLUE },
   { label: "Delivery", color: TEAL },
   { label: "Invoice", color: INDIGO },
+  { label: "Return (if any)", color: LAVENDER },
 ];
 
 export default function SalesPage() {
@@ -62,18 +86,17 @@ export default function SalesPage() {
       <div className="bg-card border border-border rounded-2xl px-6 py-4">
         <div className="flex items-center gap-2 flex-wrap text-xs font-medium text-muted-foreground">
           {WORKFLOW.map((step, i) => (
-            <>
+            <Fragment key={step.label}>
               <span
-                key={step.label}
                 className="px-2.5 py-1 rounded-full font-semibold text-[11px]"
                 style={{ background: `${step.color}14`, color: step.color }}
               >
                 {step.label}
               </span>
               {i < WORKFLOW.length - 1 && (
-                <ChevronRight key={`arrow-${i}`} className="h-3 w-3" />
+                <ChevronRight className="h-3 w-3" />
               )}
-            </>
+            </Fragment>
           ))}
         </div>
       </div>

@@ -1,16 +1,19 @@
 "use client";
 import { basisText } from "@/components/production/cost-basis";
+import { useState } from "react";
+import Link from "next/link";
 import { useParams, useRouter } from "next/navigation";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { ArrowLeft, Copy, Pencil } from "lucide-react";
+import { ArrowLeft, Copy, Pencil, Power } from "lucide-react";
 import api from "@/lib/api";
+import { parseApiError } from "@/lib/api-error";
 import { Can } from "@/lib/permissions";
 import { StyleImages } from "@/components/production/style-images";
 
 const INDIGO = "#0049A7";
 
-interface SizeOut { id: string; size_id: string; sort_order: number; quantity: string | null }
-interface ColourOut { id: string; colour_id: string; sort_order: number }
+interface SizeOut { id: string; size_id: string; size_name: string | null; sort_order: number; quantity: string | null }
+interface ColourOut { id: string; colour_id: string; colour_name: string | null; sort_order: number }
 interface YarnOut {
   id: string; yarn_name: string; lot_id: string | null; quantity: string | null; unit: string | null; notes: string | null;
   fabric_name: string | null; colour_name: string | null; counts: string | null; consumption_pct: string | null;
@@ -19,10 +22,10 @@ interface SizeQty { size_id: string; quantity: string | null }
 interface FabricOut {
   id: string; fabric_name: string; lot_id: string | null; consumption: string | null; unit: string | null; excess_pct: string | null;
   gsm: string | null; dyeing_rate: string | null; printing_rate: string | null; notes: string | null;
-  style_part_name: string | null; colour_id: string | null; source_type: string | null; knit_dia: string | null; finish_dia: string | null;
+  style_part_name: string | null; colour_id: string | null; colour_name: string | null; source_type: string | null; knit_dia: string | null; finish_dia: string | null;
   size_breakdown: SizeQty[];
 }
-interface PartColourOut { id: string; style_part_name: string | null; colour_id: string | null; sort_order: number; sizes: SizeQty[] }
+interface PartColourOut { id: string; style_part_name: string | null; colour_id: string | null; colour_name: string | null; sort_order: number; sizes: SizeQty[] }
 interface SubProcessOut { id: string; seq: number; name: string; notes: string | null }
 interface ProcessOut {
   id: string; seq: number; process_name: string; process_master_id: string | null; is_enabled: boolean; style_part_name: string | null;
@@ -38,7 +41,7 @@ interface TrimOut {
 interface PackingOut { id: string; material_name: string; quantity: string | null; unit: string | null; excess_pct: string | null; consumption_stage: string | null; notes: string | null; category?: string | null; size_materials?: { size_id: string; material_name: string }[] }
 interface AdditionalCostOut {
   id: string; cost_type: string; description: string; amount: string | null;
-  basis: string | null; tds_pct: string | number | null; party_vendor_id: string | null; notes: string | null;
+  basis: string | null; tds_pct: string | number | null; party_vendor_id: string | null; party_vendor_name: string | null; notes: string | null;
 }
 interface TargetPriceSuggestion {
   process_name: string; current_rate: string; suggested_rate: string; delta: string;
@@ -58,6 +61,7 @@ interface StyleDetail {
   processes: ProcessOut[]; trims: TrimOut[]; packing_materials: PackingOut[];
   additional_costs: AdditionalCostOut[];
   target_price_check: TargetPriceCheck | null;
+  skus: { sku: string; is_active: boolean }[];
 }
 
 /** "a · b · c" from whatever parts are filled in. */
@@ -96,45 +100,68 @@ export default function StyleDetailPage() {
   const qc = useQueryClient();
   const id = params.id as string;
 
-  const { data: style, isLoading } = useQuery({
+  const [actionErr, setActionErr] = useState<string | null>(null);
+  const statusOf = (e: unknown) => (e as { response?: { status?: number } })?.response?.status;
+  const { data: style, isLoading, isError, error, refetch } = useQuery({
     queryKey: ["style-detail", id],
     queryFn: async () => (await api.get(`/production/styles/${id}`)).data.data as StyleDetail,
     enabled: !!id,
+    // A missing style or no access won't change by asking again.
+    retry: (n, e) => ![403, 404, 422].includes(statusOf(e) ?? 0) && n < 2,
   });
 
-  const sizes = useQuery({
-    queryKey: ["master-sizes"],
-    queryFn: async () => (await api.get("/master/sizes")).data.data as { id: string; name: string }[],
-  });
+  // Only for the colour dots; names come with the style.
   const colours = useQuery({
     queryKey: ["master-colours"],
     queryFn: async () => (await api.get("/master/colours")).data.data as { id: string; name: string; hex_code: string | null }[],
-  });
-  const product = useQuery({
-    queryKey: ["product", style?.product_id],
-    queryFn: async () => (await api.get(`/products/${style!.product_id}`)).data.data as { variants: { id: string; sku: string; is_active: boolean }[] },
-    enabled: !!style?.product_id,
-  });
-  const vendors = useQuery({
-    queryKey: ["vendors", "ref"],
-    queryFn: async () => (await api.get("/purchase/vendors", { params: { page_size: 200 } })).data.data as { id: string; name: string }[],
+    retry: false,
   });
 
   const cloneMut = useMutation({
     mutationFn: async () => (await api.post(`/production/styles/${id}/clone`)).data.data as StyleDetail,
+    onMutate: () => setActionErr(null),
     onSuccess: (cloned) => {
       qc.invalidateQueries({ queryKey: ["styles-list"] });
       router.push(`/production/styles/${cloned.id}/edit`);
     },
+    onError: (e) => setActionErr(parseApiError(e, "Couldn't clone this style. Please try again.")),
+  });
+  const activeMut = useMutation({
+    mutationFn: async (is_active: boolean) => (await api.patch(`/production/styles/${id}/active`, { is_active })).data.data as StyleDetail,
+    onMutate: () => setActionErr(null),
+    onSuccess: (saved) => {
+      qc.setQueryData(["style-detail", id], saved);
+      qc.invalidateQueries({ queryKey: ["styles-list"] });
+    },
+    onError: (e) => setActionErr(parseApiError(e, "Couldn't change the style's status. Please try again.")),
   });
 
+  if (isError) {
+    const code = statusOf(error);
+    const missing = code === 404 || code === 422;
+    return (
+      <div className="p-8 space-y-3 max-w-xl">
+        <Link href="/production/styles" className="inline-flex items-center gap-1.5 text-sm text-muted-foreground hover:text-foreground">
+          <ArrowLeft className="h-4 w-4" /> Back to styles
+        </Link>
+        <h1 className="text-xl font-bold">{missing ? "Style not found" : code === 403 ? "No access" : "Couldn't load this style"}</h1>
+        <p className="text-sm text-muted-foreground">
+          {missing ? "It may have been removed, or the link is wrong."
+            : code === 403 ? "You don't have permission to view styles."
+            : parseApiError(error, "Something went wrong.")}
+        </p>
+        {!missing && code !== 403 && (
+          <button onClick={() => refetch()} className="px-4 py-2 rounded-lg border border-border text-sm font-medium hover:bg-muted">Try again</button>
+        )}
+      </div>
+    );
+  }
   if (isLoading || !style) {
     return <div className="p-8"><p className="text-sm text-muted-foreground">Loading style…</p></div>;
   }
 
-  const sizeById = new Map((sizes.data ?? []).map((s) => [s.id, s.name]));
-  const colourById = new Map((colours.data ?? []).map((c) => [c.id, c]));
-  const vendorById = new Map((vendors.data ?? []).map((v) => [v.id, v.name]));
+  const sizeById = new Map(style.sizes.map((s) => [s.size_id, s.size_name ?? "—"]));
+  const hexById = new Map((colours.data ?? []).map((c) => [c.id, c.hex_code]));
 
   const sortedSizes = [...style.sizes].sort((a, b) => a.sort_order - b.sort_order);
   const sortedColours = [...style.colours].sort((a, b) => a.sort_order - b.sort_order);
@@ -143,9 +170,9 @@ export default function StyleDetailPage() {
   return (
     <div className="p-8 space-y-8 max-w-5xl">
       <div className="flex items-start gap-4">
-        <button onClick={() => router.push("/production/styles")} className="mt-1 p-2 rounded-lg hover:bg-muted text-muted-foreground transition-colors">
+        <Link href="/production/styles" aria-label="Back to styles" title="Back to styles" className="mt-1 p-2 rounded-lg hover:bg-muted text-muted-foreground transition-colors">
           <ArrowLeft className="h-4 w-4" />
-        </button>
+        </Link>
         <div className="flex-1 flex items-start justify-between gap-4">
           <div>
             <p className="text-[11px] font-semibold uppercase tracking-widest text-muted-foreground mb-1">PRODUCTION / STYLES</p>
@@ -186,7 +213,17 @@ export default function StyleDetailPage() {
               </span>
             </div>
           </div>
-          <div className="flex items-center gap-2 flex-shrink-0">
+          <div className="flex items-center gap-2 flex-shrink-0 flex-wrap justify-end">
+            <Can perm="production.edit"><button
+              onClick={() => {
+                if (!style.is_active) { activeMut.mutate(true); return; }
+                if (confirm(`Deactivate ${style.name}? It won't be offered for new lots. Lots already made from it are not changed, and you can reactivate it any time.`)) activeMut.mutate(false);
+              }}
+              disabled={activeMut.isPending}
+              className="flex items-center gap-2 px-4 py-2 rounded-xl text-sm font-semibold border border-input hover:bg-muted transition-colors disabled:opacity-50"
+            >
+              <Power className="h-4 w-4" /> {activeMut.isPending ? "Saving…" : style.is_active ? "Deactivate" : "Reactivate"}
+            </button></Can>
             <Can perm="production.create"><button
               onClick={() => cloneMut.mutate()}
               disabled={cloneMut.isPending}
@@ -204,6 +241,14 @@ export default function StyleDetailPage() {
           </div>
         </div>
       </div>
+      {actionErr && (
+        <p role="alert" className="text-sm text-[#1D0DB0] bg-[#1D0DB0]/10 border border-[#1D0DB0]/20 rounded-xl px-4 py-3">{actionErr}</p>
+      )}
+      {!style.is_active && (
+        <p className="text-sm rounded-xl border border-border bg-muted/50 px-4 py-3 text-muted-foreground">
+          This style is inactive: it isn&apos;t offered for new lots. Lots already made from it are unchanged.
+        </p>
+      )}
 
       <Card title="Pictures" subtitle="Product photos and size chart">
         <StyleImages styleId={id} readOnly />
@@ -229,11 +274,11 @@ export default function StyleDetailPage() {
               <p className="text-xs font-medium text-muted-foreground mb-2">Colours</p>
               <div className="flex gap-1.5 flex-wrap">
                 {sortedColours.map((c) => {
-                  const colour = colourById.get(c.colour_id);
+                  const hex = hexById.get(c.colour_id);
                   return (
                     <span key={c.id} className="flex items-center gap-1.5 px-2.5 py-1 rounded-lg text-xs font-medium bg-muted">
-                      {colour?.hex_code && <span className="w-2 h-2 rounded-full border border-black/10" style={{ background: colour.hex_code }} />}
-                      {colour?.name ?? "—"}
+                      {hex && <span className="w-2 h-2 rounded-full border border-black/10" style={{ background: hex }} />}
+                      {c.colour_name ?? "—"}
                     </span>
                   );
                 })}
@@ -249,7 +294,7 @@ export default function StyleDetailPage() {
               {[...style.part_colours].sort((a, b) => a.sort_order - b.sort_order).map((pc) => (
                 <div key={pc.id} className="flex flex-wrap items-center gap-2 text-xs">
                   <span className="font-medium">{pc.style_part_name ?? "Part"}</span>
-                  <span className="text-muted-foreground">{pc.colour_id ? colourById.get(pc.colour_id)?.name ?? "—" : "—"}</span>
+                  <span className="text-muted-foreground">{pc.colour_name ?? "—"}</span>
                   {pc.sizes.filter((x) => num(x.quantity)).map((x) => (
                     <span key={x.size_id} className="px-2 py-0.5 rounded bg-muted">{sizeById.get(x.size_id) ?? "—"}: {num(x.quantity)}</span>
                   ))}
@@ -258,12 +303,12 @@ export default function StyleDetailPage() {
             </div>
           </div>
         )}
-        {(product.data?.variants.length ?? 0) > 0 && (
+        {style.skus.length > 0 && (
           <div className="mt-5">
-            <p className="text-xs font-medium text-muted-foreground mb-2">SKUs ({product.data!.variants.length})</p>
+            <p className="text-xs font-medium text-muted-foreground mb-2">SKUs ({style.skus.length})</p>
             <div className="flex gap-1.5 flex-wrap">
-              {product.data!.variants.map((v) => (
-                <span key={v.id} className={`font-mono text-[11px] px-2 py-0.5 rounded border border-border ${v.is_active ? "" : "opacity-50"}`}>{v.sku}</span>
+              {style.skus.map((v) => (
+                <span key={v.sku} className={`font-mono text-[11px] px-2 py-0.5 rounded border border-border ${v.is_active ? "" : "opacity-50"}`}>{v.sku}</span>
               ))}
             </div>
           </div>
@@ -306,9 +351,9 @@ export default function StyleDetailPage() {
                   {f.printing_rate ? ` · Printing ₹${Number(f.printing_rate)}/kg` : ""}
                 </span>
                 </div>
-                {(f.style_part_name || f.colour_id || f.source_type || f.knit_dia || f.finish_dia || f.notes) && (
+                {(f.style_part_name || f.colour_name || f.source_type || f.knit_dia || f.finish_dia || f.notes) && (
                   <p className="text-xs text-muted-foreground mt-1">
-                    {dot(f.style_part_name, f.colour_id && (colourById.get(f.colour_id)?.name ?? null), f.source_type,
+                    {dot(f.style_part_name, f.colour_name, f.source_type === "purchased" ? "Purchased" : f.source_type === "yarn" ? "From yarn" : null,
                       num(f.knit_dia) != null && `Knit dia ${num(f.knit_dia)}"`, num(f.finish_dia) != null && `Finish dia ${num(f.finish_dia)}"`, f.notes)}
                   </p>
                 )}
@@ -499,7 +544,7 @@ export default function StyleDetailPage() {
                 </div>
                 {p.category === "Sizable" && (p.size_materials ?? []).length > 0 && (
                   <p className="basis-full text-xs mt-1">
-                    {(p.size_materials ?? []).map((m) => `${(sizes.data ?? []).find((z) => z.id === m.size_id)?.name ?? "Size"}: ${m.material_name}`).join(" · ")}
+                    {(p.size_materials ?? []).map((m) => `${sizeById.get(m.size_id) ?? "Size"}: ${m.material_name}`).join(" · ")}
                   </p>
                 )}
                 {p.notes && <p className="basis-full text-xs text-muted-foreground mt-1">{p.notes}</p>}
@@ -519,8 +564,8 @@ export default function StyleDetailPage() {
                     {a.cost_type === "agent_commission" ? "Agent Commission" : "Additional"}
                   </span>
                   <span className="font-medium">{a.description}</span>
-                  {a.party_vendor_id && vendorById.get(a.party_vendor_id) && (
-                    <span className="text-xs text-muted-foreground">({vendorById.get(a.party_vendor_id)})</span>
+                  {a.party_vendor_name && (
+                    <span className="text-xs text-muted-foreground">({a.party_vendor_name})</span>
                   )}
                 </div>
                 <span className="text-muted-foreground">

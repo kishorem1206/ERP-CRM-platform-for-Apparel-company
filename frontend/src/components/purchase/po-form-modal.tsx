@@ -5,7 +5,7 @@ import { Trash2, X } from "lucide-react";
 import api from "@/lib/api";
 import { ModalPortal } from "@/components/shared/modal-portal";
 import { SearchableSelect } from "@/components/shared/searchable-select";
-import { DatePicker } from "@/components/shared/date-picker";
+import { DatePicker, todayString } from "@/components/shared/date-picker";
 import { usePermissions } from "@/lib/permissions";
 import { parseApiError } from "@/lib/api-error";
 import { fetchLastRate, lastRateNote } from "@/lib/last-rate";
@@ -69,7 +69,7 @@ const num = (v: string | number | null | undefined) => (v == null || v === "" ? 
 export function POFormModal({ onClose, editId, onSaved }: { onClose: () => void; editId?: string; onSaved?: () => void }) {
   const qc = useQueryClient();
   const isEdit = !!editId;
-  const today = new Date().toISOString().slice(0, 10);
+  const today = todayString();
   const [vendorId, setVendorId] = useState("");
   const [orderDate, setOrderDate] = useState(today);
   const [expectedDate, setExpectedDate] = useState("");

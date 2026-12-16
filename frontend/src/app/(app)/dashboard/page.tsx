@@ -14,7 +14,10 @@ import {
   Receipt, CreditCard,
 } from "lucide-react";
 import api from "@/lib/api";
+import { parseApiError, retryUnlessClientError } from "@/lib/api-error";
+import { usePermissions } from "@/lib/permissions";
 import { ModalPortal } from "@/components/shared/modal-portal";
+import { todayString } from "@/components/shared/date-picker";
 
 /* ── Brand palette ──────────────────────────────────────── */
 const INDIGO   = "#0049A7";
@@ -26,10 +29,24 @@ const TEAL     = "#8174F5";
 const INR = (v: number) =>
   `₹${v.toLocaleString("en-IN", { maximumFractionDigits: 0 })}`;
 
-const today    = new Date().toISOString().slice(0, 10);
-const ytdStart = `${new Date().getFullYear()}-01-01`;
-const mtdStart = new Date(new Date().getFullYear(), new Date().getMonth(), 1)
-  .toISOString().slice(0, 10);
+/** "2026-12" → "Dec". */
+const monthShort = (m: string) => {
+  const [y, mo] = m.split("-").map(Number);
+  return new Date(y, mo - 1, 1).toLocaleDateString("en-IN", { month: "short" });
+};
+
+type DashboardData = {
+  money: {
+    revenue_mtd: string; receivable: string; payable: string;
+    monthly: { month: string; revenue: string; purchase: string }[];
+  } | null;
+  production: {
+    open_lots: number; cutting: number; in_qc_or_packing: number; open_fabric_runs: number;
+    recent_lots: { id: string; lot_number: string; status: string; planned_qty: number; style_name: string | null }[];
+  } | null;
+  materials: { yarn_lots: number; fabric_lots: number } | null;
+  orders_to_ship: number | null;
+};
 
 /* ── Status meta ─────────────────────────────────────────── */
 const STATUS_COLOR: Record<string, string> = {
@@ -91,14 +108,14 @@ function StatusBadge({ status }: { status: string }) {
 
 /* ── KPI metric card ──────────────────────────────────────── */
 function KpiCard({
-  label, value, sublabel, icon: Icon, accent, loading,
+  label, value, sublabel, icon: Icon, accent, loading, href,
 }: {
   label: string; value: string; sublabel?: string;
   icon: React.ComponentType<{ className?: string; style?: React.CSSProperties }>;
-  accent: string; loading: boolean;
+  accent: string; loading: boolean; href?: string;
 }) {
-  return (
-    <div className="bg-card border border-border rounded-2xl p-5 flex-1 min-w-[200px]">
+  const body = (
+    <div className="bg-card border border-border rounded-2xl p-5 flex-1 min-w-[200px] h-full hover:border-primary/40 transition-colors">
       <div className="flex items-start justify-between gap-3">
         <p className="text-[11px] font-semibold uppercase tracking-widest text-muted-foreground">{label}</p>
         <div
@@ -116,6 +133,7 @@ function KpiCard({
       {sublabel && <p className="text-xs text-muted-foreground mt-1">{sublabel}</p>}
     </div>
   );
+  return href ? <Link href={href} className="flex-1 min-w-[200px]">{body}</Link> : body;
 }
 
 /* ── Manufacturing pipeline node ─────────────────────────── */
@@ -218,7 +236,7 @@ const TODAY_ACTIVITY_COLORS: Record<string, string> = {
 };
 
 function dismissedKey() {
-  return `today-activities-dismissed-${new Date().toISOString().slice(0, 10)}`;
+  return `today-activities-dismissed-${todayString()}`;
 }
 
 function TodayActivitiesPopup() {
@@ -325,122 +343,43 @@ function TodayActivitiesPopup() {
 export default function DashboardPage() {
 
   /* ── Data ──────────────────────────────────────────────── */
-  const gstQ = useQuery({
-    queryKey: ["dash-gst-ytd"],
-    queryFn: async () => {
-      const res = await api.get("/reports/gst-summary", {
-        params: { from_date: ytdStart, to_date: today },
-      });
-      return res.data.data as {
-        output: { month: string; total_amount: string }[];
-        input:  { month: string; total_amount: string }[];
-      };
-    },
+  const { ready, can } = usePermissions();
+  const dashQ = useQuery({
+    queryKey: ["dash-summary"],
+    queryFn: async () => (await api.get("/reports/dashboard")).data.data as DashboardData,
+    retry: retryUnlessClientError,
   });
 
+  const canReports = can("reports.view");
   const salesQ = useQuery({
     queryKey: ["dash-sales-ytd"],
+    enabled: canReports,
     queryFn: async () => {
       const res = await api.get("/reports/sales-summary", {
-        params: { from_date: ytdStart, to_date: today },
+        params: { from_date: `${todayString().slice(0, 4)}-01-01`, to_date: todayString() },
       });
       return (res.data.data ?? []) as {
-        customer_name: string; customer_type: string;
+        customer_name: string; customer_type: string | null;
         total_amount: string; outstanding: string;
       }[];
     },
-  });
-
-  const prodQ = useQuery({
-    queryKey: ["dash-production"],
-    queryFn: async () => {
-      const res = await api.get("/reports/production-efficiency");
-      return (res.data.data ?? []) as {
-        status: string; planned_qty: number; actual_qty: number;
-        lot_number: string; style_name?: string; delivery_date?: string;
-      }[];
-    },
-  });
-
-  const purchaseQ = useQuery({
-    queryKey: ["dash-purchase-ytd"],
-    queryFn: async () => {
-      const res = await api.get("/reports/purchase-summary", {
-        params: { from_date: ytdStart, to_date: today },
-      });
-      return (res.data.data ?? []) as {
-        vendor_name: string; total_amount: string; outstanding: string;
-      }[];
-    },
-  });
-
-  // Pipeline: lightweight counts from materials
-  const yarnQ = useQuery({
-    queryKey: ["dash-yarn-count"],
-    queryFn: async () => {
-      const res = await api.get("/materials/lots", { params: { material_type: "yarn", page_size: 1 } });
-      return (res.data.meta?.total ?? 0) as number;
-    },
-    staleTime: 60_000,
-  });
-  const fabricStockQ = useQuery({
-    queryKey: ["dash-fabric-count"],
-    queryFn: async () => {
-      const res = await api.get("/materials/lots", { params: { material_type: "fabric", page_size: 1 } });
-      return (res.data.meta?.total ?? 0) as number;
-    },
-    staleTime: 60_000,
-  });
-  const runsQ = useQuery({
-    queryKey: ["dash-fabric-productions-open"],
-    // Yarn to Fabric productions still running (planned or in process).
-    queryFn: async () => {
-      const rows = (await api.get("/production/fabric-productions")).data.data as { status: string }[];
-      return rows.filter((r) => r.status === "draft" || r.status === "in_process").length;
-    },
-    staleTime: 60_000,
+    retry: retryUnlessClientError,
   });
 
   /* ── Derived ───────────────────────────────────────────── */
-  const outputData = gstQ.data?.output ?? [];
-  const inputData  = gstQ.data?.input  ?? [];
+  const money = dashQ.data?.money ?? null;
+  const prod = dashQ.data?.production ?? null;
+  const mats = dashQ.data?.materials ?? null;
+  const toShip = dashQ.data?.orders_to_ship ?? null;
 
-  const monthMap: Record<string, { month: string; revenue: number; purchase: number }> = {};
-  outputData.forEach((r) => {
-    if (!monthMap[r.month]) monthMap[r.month] = { month: r.month, revenue: 0, purchase: 0 };
-    monthMap[r.month].revenue = Number(r.total_amount);
-  });
-  inputData.forEach((r) => {
-    if (!monthMap[r.month]) monthMap[r.month] = { month: r.month, revenue: 0, purchase: 0 };
-    monthMap[r.month].purchase = Number(r.total_amount);
-  });
+  // One point per month this year, from the server (business calendar, zero-filled).
+  const trendData = (money?.monthly ?? []).map((r) => ({
+    month: monthShort(r.month),
+    revenue: Number(r.revenue),
+    purchase: Number(r.purchase),
+  }));
 
-  // Zero-fill every month from Jan through the current month so a month with
-  // no invoices renders as a flat 0 instead of being skipped entirely —
-  // skipping it left a visual gap where the line jumped straight past it.
-  const trendData: { month: string; revenue: number; purchase: number }[] = [];
-  const ytdCursor = new Date(new Date().getFullYear(), 0, 1);
-  const ytdEnd = new Date();
-  while (ytdCursor <= ytdEnd) {
-    const key = ytdCursor.toISOString().slice(0, 7); // "YYYY-MM"
-    const found = Object.values(monthMap).find((r) => r.month.startsWith(key));
-    trendData.push({
-      month: ytdCursor.toLocaleDateString("en-IN", { month: "short" }),
-      revenue: found?.revenue ?? 0,
-      purchase: found?.purchase ?? 0,
-    });
-    ytdCursor.setMonth(ytdCursor.getMonth() + 1);
-  }
-
-  const mtdOutput  = outputData.filter((r) => r.month >= mtdStart);
-  const revenueMTD = mtdOutput.reduce((s, r) => s + Number(r.total_amount), 0);
-  const outstanding = (salesQ.data ?? []).reduce((s, r) => s + Number(r.outstanding), 0);
-  const totalPayable = (purchaseQ.data ?? []).reduce((s, r) => s + Number(r.outstanding), 0);
-
-  const lots = prodQ.data ?? [];
-  const activeLots = lots.filter((r) => r.status === "cutting").length;
-  const qcLots = lots.filter((r) => ["checking", "packing"].includes(r.status)).length;
-  const recentLots = lots.slice(0, 8);
+  const recentLots = prod?.recent_lots ?? [];
 
   const topCustomers = [...(salesQ.data ?? [])]
     .sort((a, b) => Number(b.total_amount) - Number(a.total_amount))
@@ -453,86 +392,52 @@ export default function DashboardPage() {
 
   const custTypeMap: Record<string, number> = {};
   (salesQ.data ?? []).forEach((r) => {
-    custTypeMap[r.customer_type] = (custTypeMap[r.customer_type] ?? 0) + Number(r.total_amount);
+    const t = r.customer_type || "other";
+    custTypeMap[t] = (custTypeMap[t] ?? 0) + Number(r.total_amount);
   });
   const custDistData = Object.entries(custTypeMap).map(([type, amount], i) => ({
-    name: type.charAt(0).toUpperCase() + type.slice(1),
+    name: type.charAt(0).toUpperCase() + type.slice(1).replace(/_/g, " "),
     value: amount,
     color: [INDIGO, TEAL, BLUE, LAVENDER][i % 4],
   }));
   const totalRevenue = (salesQ.data ?? []).reduce((s, r) => s + Number(r.total_amount), 0);
 
-  // Pipeline stages
+  const loading = dashQ.isLoading;
+  const count = (v: number | null | undefined) => (v === null || v === undefined ? null : String(v));
+  // Pipeline stages (a stage the user can't see reads "—").
   const pipeline: PipelineStage[] = [
     {
-      key: "yarn",
-      label: "Yarn",
-      icon: Wind,
-      href: "/inventory/lots",
-      accent: "#A096F7",
-      metric: yarnQ.isSuccess ? String(yarnQ.data) : null,
-      metricLabel: "in stock",
-      loading: yarnQ.isLoading,
-      active: (yarnQ.data ?? 0) > 0,
+      key: "yarn", label: "Yarn", icon: Wind, href: "/inventory/lots", accent: "#A096F7",
+      metric: count(mats?.yarn_lots), metricLabel: "lots in stock", loading,
+      active: (mats?.yarn_lots ?? 0) > 0,
     },
     {
-      key: "runs",
-      label: "Knitting",
-      icon: Scissors,
-      href: "/production/fabric-production",
-      accent: TEAL,
-      metric: runsQ.isSuccess ? String(runsQ.data) : null,
-      metricLabel: "yarn to fabric",
-      loading: runsQ.isLoading,
-      active: (runsQ.data ?? 0) > 0,
+      key: "runs", label: "Knitting", icon: Scissors, href: "/production/fabric-production", accent: TEAL,
+      metric: count(prod?.open_fabric_runs), metricLabel: "yarn to fabric", loading,
+      active: (prod?.open_fabric_runs ?? 0) > 0,
     },
     {
-      key: "fabric",
-      label: "Fabric",
-      icon: Package2,
-      href: "/inventory/lots",
-      accent: BLUE,
-      metric: fabricStockQ.isSuccess ? String(fabricStockQ.data) : null,
-      metricLabel: "in stock",
-      loading: fabricStockQ.isLoading,
-      active: (fabricStockQ.data ?? 0) > 0,
+      key: "fabric", label: "Fabric", icon: Package2, href: "/inventory/lots", accent: BLUE,
+      metric: count(mats?.fabric_lots), metricLabel: "lots in stock", loading,
+      active: (mats?.fabric_lots ?? 0) > 0,
     },
     {
-      key: "production",
-      label: "Production",
-      icon: Factory,
-      href: "/production",
-      accent: INDIGO,
-      metric: prodQ.isSuccess ? String(activeLots) : null,
-      metricLabel: "active lots",
-      loading: prodQ.isLoading,
-      active: activeLots > 0,
+      key: "production", label: "Production", icon: Factory, href: "/production/lots", accent: INDIGO,
+      metric: count(prod?.cutting), metricLabel: "lots in cutting", loading,
+      active: (prod?.cutting ?? 0) > 0,
     },
     {
-      key: "qc",
-      label: "QC & Pack",
-      icon: ShieldCheck,
-      href: "/production",
-      accent: "#A096F7",
-      metric: prodQ.isSuccess ? String(qcLots) : null,
-      metricLabel: "in QC / packing",
-      loading: prodQ.isLoading,
-      active: qcLots > 0,
+      key: "qc", label: "QC & Pack", icon: ShieldCheck, href: "/production/lots", accent: "#A096F7",
+      metric: count(prod?.in_qc_or_packing), metricLabel: "checking / packing", loading,
+      active: (prod?.in_qc_or_packing ?? 0) > 0,
     },
     {
-      key: "dispatch",
-      label: "Dispatch",
-      icon: Truck,
-      href: "/sales",
-      accent: "#0F78FF",
-      metric: null,
-      metricLabel: "ready to ship",
-      loading: false,
-      active: false,
+      key: "dispatch", label: "Dispatch", icon: Truck, href: "/sales/orders", accent: "#0F78FF",
+      metric: count(toShip), metricLabel: "orders to ship", loading,
+      active: (toShip ?? 0) > 0,
     },
   ];
 
-  const financialLoading = gstQ.isLoading || salesQ.isLoading;
 
   // This page is statically prerendered at build time, so `new Date()` must
   // not be evaluated during the initial render (server and client would
@@ -563,41 +468,50 @@ export default function DashboardPage() {
         </p>
       </div>
 
-      {/* ── KPI Cards ─────────────────────────────────────────── */}
-      <div className="flex flex-wrap gap-4">
-        <KpiCard
-          label="Revenue this month"
-          value={financialLoading ? "…" : INR(revenueMTD)}
-          sublabel="Month to date"
-          icon={TrendingUp}
-          accent={INDIGO}
-          loading={financialLoading}
-        />
-        <KpiCard
-          label="Receivable"
-          value={financialLoading ? "…" : INR(outstanding)}
-          sublabel="Outstanding from customers"
-          icon={Receipt}
-          accent={TEAL}
-          loading={financialLoading}
-        />
-        <KpiCard
-          label="Payable"
-          value={purchaseQ.isLoading ? "…" : INR(totalPayable)}
-          sublabel="Outstanding to vendors"
-          icon={CreditCard}
-          accent="#A096F7"
-          loading={purchaseQ.isLoading}
-        />
-        <KpiCard
-          label="Active Lots"
-          value={prodQ.isLoading ? "…" : String(activeLots)}
-          sublabel="In planning or production"
-          icon={Factory}
-          accent="#0F78FF"
-          loading={prodQ.isLoading}
-        />
-      </div>
+      {dashQ.isError && (
+        <div className="flex items-center gap-3 text-sm text-red-600" role="alert">
+          {parseApiError(dashQ.error, "The dashboard figures could not be loaded.")}
+          <button onClick={() => dashQ.refetch()} className="px-3 py-1 rounded-lg border border-red-300 text-xs font-semibold hover:bg-red-50">
+            Try again
+          </button>
+        </div>
+      )}
+
+      {/* ── KPI Cards (each only for those who may see it) ───── */}
+      {(loading || money || prod) && (
+        <div className="flex flex-wrap gap-4" data-testid="dash-kpis">
+          {(loading || money) && (
+            <>
+              <KpiCard
+                label="Revenue this month"
+                value={money ? INR(Number(money.revenue_mtd)) : "…"}
+                sublabel="Invoiced before GST, less credit notes"
+                icon={TrendingUp} accent={INDIGO} loading={loading} href="/reports/sales"
+              />
+              <KpiCard
+                label="Receivable"
+                value={money ? INR(Number(money.receivable)) : "…"}
+                sublabel="Owed by customers, all open invoices"
+                icon={Receipt} accent={TEAL} loading={loading} href="/reports/sales/invoice-register"
+              />
+              <KpiCard
+                label="Payable"
+                value={money ? INR(Number(money.payable)) : "…"}
+                sublabel="Owed to vendors, all open GRNs"
+                icon={CreditCard} accent="#A096F7" loading={loading} href="/reports/purchasing/vendor-payable-ageing"
+              />
+            </>
+          )}
+          {(loading || prod) && (
+            <KpiCard
+              label="Open lots"
+              value={prod ? String(prod.open_lots) : "…"}
+              sublabel="In cutting, checking or packing"
+              icon={Factory} accent="#0F78FF" loading={loading} href="/production/lots"
+            />
+          )}
+        </div>
+      )}
 
       {/* ── Manufacturing Pipeline ───────────────────────────── */}
       <div className="bg-card border border-border rounded-2xl overflow-hidden">
@@ -609,7 +523,7 @@ export default function DashboardPage() {
             <p className="text-sm font-medium mt-0.5">Live production journey</p>
           </div>
           <Link
-            href="/production"
+            href="/production/lots"
             className="flex items-center gap-1 text-xs text-primary hover:underline font-medium"
           >
             All lots <ChevronRight className="h-3 w-3" />
@@ -630,7 +544,7 @@ export default function DashboardPage() {
           <div className="flex items-start justify-between mb-5">
             <div>
               <p className="text-[11px] font-semibold uppercase tracking-widest text-muted-foreground">Revenue vs Purchase</p>
-              <p className="text-sm font-medium mt-0.5">Year-to-date, monthly</p>
+              <p className="text-sm font-medium mt-0.5">This year by month, before GST (revenue less credit notes)</p>
             </div>
             <div className="flex items-center gap-5 text-[11px] text-muted-foreground">
               <span className="flex items-center gap-1.5">
@@ -643,7 +557,14 @@ export default function DashboardPage() {
               </span>
             </div>
           </div>
-          {trendData.length === 0 ? (
+          {!money ? (
+            <div className="flex flex-col items-center justify-center h-52 gap-3">
+              <TrendingUp className="h-9 w-9 text-muted-foreground/20" />
+              <p className="text-sm text-muted-foreground">
+                {loading ? "Loading…" : dashQ.isError ? "Couldn't load revenue and purchases." : "You don't have access to reports."}
+              </p>
+            </div>
+          ) : trendData.every((r) => r.revenue === 0 && r.purchase === 0) ? (
             <div className="flex flex-col items-center justify-center h-52 gap-3">
               <TrendingUp className="h-9 w-9 text-muted-foreground/20" />
               <div className="text-center">
@@ -693,12 +614,12 @@ export default function DashboardPage() {
               <p className="text-[11px] font-semibold uppercase tracking-widest text-muted-foreground">Production</p>
               <p className="text-sm font-medium mt-0.5">Recent lots</p>
             </div>
-            <Link href="/production" className="text-xs text-primary hover:underline font-medium">
+            <Link href="/production/lots" className="text-xs text-primary hover:underline font-medium">
               View all
             </Link>
           </div>
 
-          {prodQ.isLoading ? (
+          {loading ? (
             <div className="space-y-3">
               {Array.from({ length: 6 }).map((_, i) => (
                 <div key={i} className="flex items-center gap-3">
@@ -711,6 +632,10 @@ export default function DashboardPage() {
                 </div>
               ))}
             </div>
+          ) : !prod ? (
+            <p className="text-sm text-muted-foreground py-10 text-center">
+              {dashQ.isError ? "Couldn't load the lots." : "You don't have access to production."}
+            </p>
           ) : recentLots.length === 0 ? (
             <div className="flex flex-col items-center justify-center h-52 gap-3 text-center">
               <Factory className="h-10 w-10 text-muted-foreground/20" />
@@ -725,8 +650,8 @@ export default function DashboardPage() {
             <div className="space-y-0.5">
               {recentLots.map((lot) => (
                 <Link
-                  key={lot.lot_number}
-                  href="/production"
+                  key={lot.id}
+                  href={`/production/lots/${lot.id}`}
                   className="flex items-center gap-3 p-2.5 rounded-xl hover:bg-muted/50 transition-colors group"
                 >
                   <div
@@ -741,10 +666,8 @@ export default function DashboardPage() {
                   <div className="min-w-0 flex-1">
                     <p className="text-xs font-semibold truncate">{lot.lot_number}</p>
                     <p className="text-[11px] text-muted-foreground tabular-nums truncate">
-                      {lot.planned_qty.toLocaleString("en-IN")} pcs
-                      {lot.style_name && lot.style_name !== "—"
-                        ? ` · ${lot.style_name}`
-                        : ""}
+                      {Number(lot.planned_qty ?? 0).toLocaleString("en-IN")} pcs
+                      {lot.style_name ? ` · ${lot.style_name}` : ""}
                     </p>
                   </div>
                   <StatusBadge status={lot.status} />
@@ -776,7 +699,11 @@ export default function DashboardPage() {
               </span>
             </div>
           </div>
-          {topCustomers.length === 0 ? (
+          {(ready && !canReports) || salesQ.isError ? (
+            <p className="text-sm text-muted-foreground h-52 flex items-center justify-center gap-2">
+              {salesQ.isError ? <>Couldn&apos;t load sales. <button className="underline" onClick={() => salesQ.refetch()}>Try again</button></> : "You don't have access to reports."}
+            </p>
+          ) : topCustomers.length === 0 ? (
             <div className="flex flex-col items-center justify-center h-52 gap-3">
               <Wallet className="h-9 w-9 text-muted-foreground/20" />
               <div className="text-center">
@@ -813,7 +740,11 @@ export default function DashboardPage() {
             <p className="text-[11px] font-semibold uppercase tracking-widest text-muted-foreground">Sales Mix</p>
             <p className="text-sm font-medium mt-0.5">By customer type — year to date</p>
           </div>
-          {custDistData.length === 0 ? (
+          {(ready && !canReports) || salesQ.isError ? (
+            <p className="text-sm text-muted-foreground h-52 flex items-center justify-center">
+              {salesQ.isError ? "Couldn't load sales." : "You don't have access to reports."}
+            </p>
+          ) : custDistData.length === 0 ? (
             <div className="flex flex-col items-center justify-center h-52 gap-3">
               <TrendingUp className="h-9 w-9 text-muted-foreground/20" />
               <p className="text-sm text-muted-foreground">No data yet</p>

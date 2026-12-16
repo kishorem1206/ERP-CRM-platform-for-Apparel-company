@@ -1,8 +1,7 @@
 """Inventory specialist — real-time stock queries via OpenAI-compatible tool calling."""
-import json
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.agents.tools.db_tools import query_stock_balance, query_recent_transactions, to_json
+from app.agents.tools.db_tools import ACCESS_NOTE, limit_of, query_recent_transactions, query_stock_balance, run_tool
 from app.core.llm import run_agent_loop
 
 SYSTEM = """You are the Inventory Specialist for an Apparel Manufacturing ERP.
@@ -60,16 +59,15 @@ async def run_inventory_agent(
 ) -> str:
     async def exec_tool(name: str, args: dict) -> str:
         if name == "get_stock_balance":
-            data = await query_stock_balance(db, company_id, args.get("product_name"))
-            return to_json(data) if data else "No stock found."
+            return await run_tool(db, permissions, name,
+                                  lambda: query_stock_balance(db, company_id, args.get("product_name")), "No stock found.")
         if name == "get_recent_transactions":
-            data = await query_recent_transactions(
-                db, company_id, args.get("product_name"), min(args.get("limit", 10), 20)
-            )
-            return to_json(data) if data else "No transactions found."
-        return json.dumps({"error": f"Unknown tool: {name}"})
+            return await run_tool(db, permissions, name,
+                                  lambda: query_recent_transactions(db, company_id, args.get("product_name"), limit_of(args)),
+                                  "No stock movements found.")
+        return await run_tool(db, permissions, name, None, "")
 
     return await run_agent_loop(
-        system=SYSTEM, tools=TOOLS, history=history,
+        system=SYSTEM + "\n" + ACCESS_NOTE, tools=TOOLS, history=history,
         message=message, exec_tool=exec_tool,
     )

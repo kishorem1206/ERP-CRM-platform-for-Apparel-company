@@ -4,6 +4,8 @@ import { useRouter } from "next/navigation";
 import { useQuery } from "@tanstack/react-query";
 import { Plus, Pencil, Search } from "lucide-react";
 import api from "@/lib/api";
+import { parseApiError } from "@/lib/api-error";
+import { Can, usePermissions } from "@/lib/permissions";
 import { DataTable, Column } from "@/components/shared/data-table";
 
 const INDIGO = "#0049A7";
@@ -18,22 +20,36 @@ type Style = Record<string, unknown> & {
   final_output_unit: string | null;
   version: number;
   is_active: boolean;
+  product_id: string | null;
+  product_name: string | null;
+  product_code: string | null;
 };
+
+const STATUS = [
+  { value: "active", label: "Active" },
+  { value: "inactive", label: "Inactive" },
+  { value: "", label: "All" },
+];
 
 export default function StylesPage() {
   const router = useRouter();
+  const { can } = usePermissions();
+  const canEdit = can("production.edit");
 
-  const { data: all, isLoading } = useQuery({
+  const { data: all, isLoading, isError, error, refetch } = useQuery({
     queryKey: ["styles-list"],
     queryFn: async () => (await api.get("/production/styles")).data.data as Style[],
   });
   const [search, setSearch] = useState("");
+  const [status, setStatus] = useState("active");
   const data = useMemo(() => {
     const q = search.trim().toLowerCase();
-    if (!q) return all;
     return (all ?? []).filter((s) =>
-      [s.name, s.code, s.garment_type, s.gender, s.season].some((v) => typeof v === "string" && v.toLowerCase().includes(q)));
-  }, [all, search]);
+      (status === "" || s.is_active === (status === "active")) &&
+      (!q || [s.name, s.code, s.garment_type, s.gender, s.season, s.product_name, s.product_code]
+        .some((v) => typeof v === "string" && v.toLowerCase().includes(q))));
+  }, [all, search, status]);
+  const unlinked = (all ?? []).filter((s) => s.is_active && !s.product_id).length;
 
   const columns: Column<Style>[] = [
     {
@@ -46,6 +62,18 @@ export default function StylesPage() {
             <p className="text-xs text-muted-foreground font-mono">{row.code}</p>
           )}
         </div>
+      ),
+    },
+    {
+      key: "product_name",
+      header: "Finished item",
+      render: (row) => row.product_id ? (
+        <div>
+          <p className="text-sm">{row.product_name ?? "—"}</p>
+          {row.product_code && <p className="text-xs text-muted-foreground font-mono">{row.product_code}</p>}
+        </div>
+      ) : (
+        <span className="text-xs font-semibold text-amber-700" title="Save the style to create its finished item; lots can't add stock without one">Not linked</span>
       ),
     },
     { key: "garment_type", header: "Garment Type", render: (row) => row.garment_type || "—" },
@@ -73,10 +101,10 @@ export default function StylesPage() {
         </span>
       ),
     },
-    {
+    ...(!canEdit ? [] : [{
       key: "edit",
       header: "",
-      render: (row) => (
+      render: (row: Style) => (
         <button
           onClick={(e) => {
             e.stopPropagation();
@@ -88,7 +116,7 @@ export default function StylesPage() {
           <Pencil className="h-3.5 w-3.5" />
         </button>
       ),
-    },
+    }]),
   ];
 
   return (
@@ -101,13 +129,13 @@ export default function StylesPage() {
             The production blueprint for every garment — variants, materials, workflow, and rates.
           </p>
         </div>
-        <button
+        <Can perm="production.create"><button
           onClick={() => router.push("/production/styles/new")}
           className="flex items-center gap-2 px-4 py-2 rounded-xl text-sm font-semibold text-white transition-all duration-200 hover:opacity-90 active:scale-95"
           style={{ background: INDIGO }}
         >
           <Plus className="h-4 w-4" /> New Style
-        </button>
+        </button></Can>
       </div>
 
       <div className="bg-card border border-border rounded-2xl overflow-hidden">
@@ -115,21 +143,38 @@ export default function StylesPage() {
           <div>
             <p className="text-[11px] font-semibold uppercase tracking-widest text-muted-foreground">ALL STYLES</p>
             <p className="text-sm font-medium mt-0.5">
-              {(data ?? []).length} record{(data ?? []).length !== 1 ? "s" : ""}{search && ` of ${(all ?? []).length}`} · newest first
+              {isError ? "—" : <>{data.length} record{data.length !== 1 ? "s" : ""}{data.length !== (all ?? []).length && ` of ${(all ?? []).length}`} · newest first</>}
             </p>
+            {unlinked > 0 && (
+              <p className="text-xs text-amber-700 mt-0.5">{unlinked} active style{unlinked === 1 ? " has" : "s have"} no finished item linked</p>
+            )}
+          </div>
+          <div className="flex items-center gap-2 flex-wrap">
+          <div className="flex items-center gap-1 p-1 bg-muted/50 rounded-xl">
+            {STATUS.map((o) => (
+              <button key={o.value} onClick={() => setStatus(o.value)}
+                className={`px-3 py-1 rounded-lg text-xs font-semibold ${status === o.value ? "bg-card text-foreground shadow-sm" : "text-muted-foreground hover:text-foreground"}`}>
+                {o.label}
+              </button>
+            ))}
           </div>
           <div className="flex items-center gap-2 border rounded-xl px-3 py-1.5 bg-background w-72">
             <Search className="h-3.5 w-3.5 text-muted-foreground shrink-0" />
             <input value={search} onChange={(e) => setSearch(e.target.value)} placeholder="Search name, code, type, season…"
               className="text-sm bg-transparent outline-none w-full" />
           </div>
+          </div>
         </div>
         <div className="p-6">
           <DataTable
             columns={columns}
-            data={data ?? []}
+            data={data}
             loading={isLoading}
-            emptyMessage={search ? `No style matches "${search}".` : "No styles yet — create your first Style Master to begin."}
+            error={isError ? parseApiError(error, "Couldn't load the styles.") : null}
+            onRetry={() => refetch()}
+            emptyMessage={search ? `No style matches "${search}".`
+              : (all ?? []).length ? `No ${status || ""} styles.`.replace("  ", " ")
+              : can("production.create") ? "No styles yet. Create your first Style Master to begin." : "No styles yet."}
             onRowClick={(row) => router.push(`/production/styles/${row.id}`)}
           />
         </div>

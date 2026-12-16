@@ -5,6 +5,8 @@ import { useState } from "react";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { Plus, Pencil, Trash2, ChevronDown, ChevronRight, History } from "lucide-react";
 import api from "@/lib/api";
+import { parseApiError } from "@/lib/api-error";
+import { formatDate } from "@/lib/format";
 import { ModalShell } from "@/components/shared/modal-shell";
 import { PriceListItemModal, PriceListItemEntry } from "@/components/sales/price-list-item-modal";
 import { DatePicker } from "@/components/shared/date-picker";
@@ -31,8 +33,9 @@ export default function PriceListsPage() {
   const [showCreate, setShowCreate] = useState(false);
   const [editing, setEditing] = useState<PriceListSummary | undefined>(undefined);
   const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
+  const [deleteError, setDeleteError] = useState("");
 
-  const { data, isLoading } = useQuery({
+  const { data, isLoading, isError, error, refetch } = useQuery({
     queryKey: ["price-lists"],
     queryFn: () => api.get("/sales/price-lists").then((r) => r.data),
   });
@@ -40,7 +43,12 @@ export default function PriceListsPage() {
 
   const deleteMutation = useMutation({
     mutationFn: (id: string) => api.delete(`/sales/price-lists/${id}`),
-    onSuccess: () => queryClient.invalidateQueries({ queryKey: ["price-lists"] }),
+    onMutate: () => setDeleteError(""),
+    onSuccess: () => {
+      setConfirmDeleteId(null);
+      queryClient.invalidateQueries({ queryKey: ["price-lists"] });
+    },
+    onError: (e: unknown) => setDeleteError(parseApiError(e, "Could not delete this price list.")),
   });
 
   return (
@@ -65,6 +73,11 @@ export default function PriceListsPage() {
       <div className="space-y-4">
         {isLoading ? (
           <p className="text-sm text-muted-foreground">Loading…</p>
+        ) : isError ? (
+          <div role="alert" className="bg-card border border-border rounded-2xl p-10 text-center space-y-3">
+            <p className="text-sm text-destructive">{parseApiError(error, "Could not load price lists.")}</p>
+            <button onClick={() => refetch()} className="px-4 py-2 text-sm rounded-xl border border-input hover:bg-muted">Try again</button>
+          </div>
         ) : lists.length === 0 ? (
           <div className="bg-card border border-border rounded-2xl p-10 text-center">
             <p className="text-sm text-muted-foreground">No price lists yet — click New Price List to create one.</p>
@@ -72,15 +85,23 @@ export default function PriceListsPage() {
         ) : (
           lists.map((pl) => (
             <div key={pl.id} className="bg-card border border-border rounded-2xl overflow-hidden">
-              <button
+              <div
                 onClick={() => setExpanded(expanded === pl.id ? null : pl.id)}
-                className="w-full flex items-center justify-between px-6 py-4 hover:bg-muted/20 transition-colors text-left"
+                className="w-full flex items-center justify-between px-6 py-4 hover:bg-muted/20 transition-colors text-left cursor-pointer"
               >
                 <div className="flex items-center gap-3">
-                  {expanded === pl.id ? <ChevronDown className="h-4 w-4 text-muted-foreground" /> : <ChevronRight className="h-4 w-4 text-muted-foreground" />}
+                  <button
+                    type="button"
+                    aria-expanded={expanded === pl.id}
+                    aria-label={`${expanded === pl.id ? "Hide" : "Show"} prices in ${pl.name}`}
+                    onClick={(e) => { e.stopPropagation(); setExpanded(expanded === pl.id ? null : pl.id); }}
+                    className="p-0.5 rounded hover:bg-muted"
+                  >
+                    {expanded === pl.id ? <ChevronDown className="h-4 w-4 text-muted-foreground" /> : <ChevronRight className="h-4 w-4 text-muted-foreground" />}
+                  </button>
                   <div>
                     <div className="flex items-center gap-2">
-                      <Link href={`/sales/price-lists/${pl.id}`} className="font-semibold hover:underline">{pl.name}</Link>
+                      <Link href={`/sales/price-lists/${pl.id}`} onClick={(e) => e.stopPropagation()} className="font-semibold hover:underline">{pl.name}</Link>
                       {pl.is_default && (
                         <span className="text-[11px] font-bold px-2 py-0.5 rounded" style={{ background: `${INDIGO}18`, color: INDIGO }}>
                           Default
@@ -89,25 +110,29 @@ export default function PriceListsPage() {
                     </div>
                     <p className="text-xs text-muted-foreground mt-0.5">
                       {pl.item_count} price{pl.item_count !== 1 ? "s" : ""}
-                      {pl.valid_from || pl.valid_to ? ` · ${pl.valid_from ?? "…"} → ${pl.valid_to ?? "…"}` : ""}
+                      {pl.valid_from || pl.valid_to ? ` · ${pl.valid_from ? formatDate(pl.valid_from) : "no start"} → ${pl.valid_to ? formatDate(pl.valid_to) : "open ended"}` : ""}
                     </p>
                   </div>
                 </div>
                 <div className="flex items-center gap-1" onClick={(e) => e.stopPropagation()}>
                   <Can perm="master_data.edit"><button
                     onClick={() => { setEditing(pl); setShowCreate(true); }}
+                    aria-label={`Edit price list ${pl.name}`}
+                    title="Edit"
                     className="p-1.5 rounded-lg hover:bg-muted transition-colors text-muted-foreground hover:text-foreground"
                   >
                     <Pencil className="h-3.5 w-3.5" />
                   </button></Can>
                   <Can perm="master_data.delete"><button
-                    onClick={() => setConfirmDeleteId(pl.id)}
+                    onClick={() => { setDeleteError(""); setConfirmDeleteId(pl.id); }}
+                    aria-label={`Delete price list ${pl.name}`}
+                    title="Delete"
                     className="p-1.5 rounded-lg hover:bg-violet-50 transition-colors text-muted-foreground hover:text-violet-500"
                   >
                     <Trash2 className="h-3.5 w-3.5" />
                   </button></Can>
                 </div>
-              </button>
+              </div>
               {expanded === pl.id && <PriceListItems priceListId={pl.id} />}
             </div>
           ))
@@ -125,16 +150,17 @@ export default function PriceListsPage() {
             <p className="text-xs text-muted-foreground mb-5">
               This can&rsquo;t be undone. Lists assigned to customers can&rsquo;t be deleted.
             </p>
+            {deleteError && <p role="alert" className="text-xs text-destructive mb-4">{deleteError}</p>}
             <div className="flex justify-end gap-3">
               <button onClick={() => setConfirmDeleteId(null)} className="px-4 py-2 text-sm rounded-xl border border-input hover:bg-muted transition-colors">
                 Cancel
               </button>
               <button
-                onClick={() => { deleteMutation.mutate(confirmDeleteId); setConfirmDeleteId(null); }}
+                onClick={() => deleteMutation.mutate(confirmDeleteId)}
                 disabled={deleteMutation.isPending}
                 className="px-4 py-2 text-sm rounded-xl text-white font-semibold bg-violet-500 hover:bg-violet-600 transition-colors disabled:opacity-50"
               >
-                Delete
+                {deleteMutation.isPending ? "Deleting…" : "Delete"}
               </button>
             </div>
           </div>
@@ -150,7 +176,9 @@ function PriceListItems({ priceListId }: { priceListId: string }) {
   const [editingItem, setEditingItem] = useState<PriceListItemEntry | undefined>(undefined);
   const [historyFor, setHistoryFor] = useState<{ productId: string; variantId: string | null } | null>(null);
 
-  const { data, isLoading } = useQuery({
+  const [confirmItemId, setConfirmItemId] = useState<string | null>(null);
+  const [itemError, setItemError] = useState("");
+  const { data, isLoading, isError, error } = useQuery({
     queryKey: ["price-list-items", priceListId],
     queryFn: () => api.get(`/sales/price-lists/${priceListId}/items`).then((r) => r.data),
   });
@@ -158,7 +186,13 @@ function PriceListItems({ priceListId }: { priceListId: string }) {
 
   const deleteItemMutation = useMutation({
     mutationFn: (id: string) => api.delete(`/sales/price-lists/items/${id}`),
-    onSuccess: () => queryClient.invalidateQueries({ queryKey: ["price-list-items", priceListId] }),
+    onMutate: () => setItemError(""),
+    onSuccess: () => {
+      setConfirmItemId(null);
+      queryClient.invalidateQueries({ queryKey: ["price-list-items", priceListId] });
+      queryClient.invalidateQueries({ queryKey: ["price-lists"] });
+    },
+    onError: (e: unknown) => { setConfirmItemId(null); setItemError(parseApiError(e, "Could not delete this price.")); },
   });
 
   return (
@@ -173,8 +207,11 @@ function PriceListItems({ priceListId }: { priceListId: string }) {
           <Plus className="h-3.5 w-3.5" /> Add Price
         </button></Can>
       </div>
+      {itemError && <p role="alert" className="px-6 pt-3 text-xs text-destructive">{itemError}</p>}
       {isLoading ? (
         <p className="px-6 py-4 text-sm text-muted-foreground">Loading…</p>
+      ) : isError ? (
+        <p role="alert" className="px-6 py-4 text-sm text-destructive">{parseApiError(error, "Could not load the prices.")}</p>
       ) : items.length === 0 ? (
         <p className="px-6 py-6 text-sm text-muted-foreground text-center">No prices in this list yet.</p>
       ) : (
@@ -190,7 +227,7 @@ function PriceListItems({ priceListId }: { priceListId: string }) {
                   {it.customer_name ? `For ${it.customer_name}` : "All customers on this list"}
                   {" · "}Min qty {it.min_quantity}
                   {it.max_quantity ? `–${it.max_quantity}` : "+"}
-                  {(it.valid_from || it.valid_to) && ` · ${it.valid_from ?? "…"} → ${it.valid_to ?? "…"}`}
+                  {(it.valid_from || it.valid_to) && ` · ${it.valid_from ? formatDate(it.valid_from) : "no start"} → ${it.valid_to ? formatDate(it.valid_to) : "open ended"}`}
                 </p>
               </div>
               <div className="flex items-center gap-3">
@@ -198,22 +235,40 @@ function PriceListItems({ priceListId }: { priceListId: string }) {
                 <button
                   onClick={() => setHistoryFor({ productId: it.product_id, variantId: it.variant_id })}
                   title="Price history"
+                  aria-label={`Price history for ${it.product_name ?? "this product"}`}
                   className="p-1.5 rounded-lg hover:bg-muted transition-colors text-muted-foreground hover:text-foreground"
                 >
                   <History className="h-3.5 w-3.5" />
                 </button>
                 <Can perm="master_data.edit"><button
                   onClick={() => { setEditingItem(it); setShowItemModal(true); }}
+                  aria-label={`Edit price for ${it.product_name ?? "this product"}`}
+                  title="Edit"
                   className="p-1.5 rounded-lg hover:bg-muted transition-colors text-muted-foreground hover:text-foreground"
                 >
                   <Pencil className="h-3.5 w-3.5" />
                 </button></Can>
-                <Can perm="master_data.delete"><button
-                  onClick={() => deleteItemMutation.mutate(it.id)}
-                  className="p-1.5 rounded-lg hover:bg-violet-50 transition-colors text-muted-foreground hover:text-violet-500"
-                >
-                  <Trash2 className="h-3.5 w-3.5" />
-                </button></Can>
+                <Can perm="master_data.delete">
+                  {confirmItemId === it.id ? (
+                    <span className="flex items-center gap-2 text-xs">
+                      <span className="text-muted-foreground">Delete?</span>
+                      <button onClick={() => deleteItemMutation.mutate(it.id)} disabled={deleteItemMutation.isPending}
+                        className="font-semibold text-violet-600 hover:opacity-80 disabled:opacity-50">
+                        {deleteItemMutation.isPending ? "Deleting…" : "Yes"}
+                      </button>
+                      <button onClick={() => setConfirmItemId(null)} className="font-semibold text-muted-foreground hover:opacity-80">No</button>
+                    </span>
+                  ) : (
+                    <button
+                      onClick={() => setConfirmItemId(it.id)}
+                      aria-label={`Delete price for ${it.product_name ?? "this product"}`}
+                      title="Delete"
+                      className="p-1.5 rounded-lg hover:bg-violet-50 transition-colors text-muted-foreground hover:text-violet-500"
+                    >
+                      <Trash2 className="h-3.5 w-3.5" />
+                    </button>
+                  )}
+                </Can>
               </div>
             </div>
           ))}
@@ -229,7 +284,7 @@ function PriceListItems({ priceListId }: { priceListId: string }) {
 }
 
 function PriceHistoryModal({ productId, variantId, onClose }: { productId: string; variantId: string | null; onClose: () => void }) {
-  const { data, isLoading } = useQuery({
+  const { data, isLoading, isError, error } = useQuery({
     queryKey: ["price-history", productId, variantId],
     queryFn: () => api.get("/sales/price-history", { params: { product_id: productId, variant_id: variantId || undefined } }).then((r) => r.data),
   });
@@ -243,6 +298,8 @@ function PriceHistoryModal({ productId, variantId, onClose }: { productId: strin
       <div className="p-6">
         {isLoading ? (
           <p className="text-sm text-muted-foreground">Loading…</p>
+        ) : isError ? (
+          <p role="alert" className="text-sm text-destructive">{parseApiError(error, "Could not load the price history.")}</p>
         ) : rows.length === 0 ? (
           <p className="text-sm text-muted-foreground text-center py-6">No price changes recorded yet.</p>
         ) : (
@@ -282,7 +339,9 @@ function PriceListFormModal({ initial, onClose }: { initial?: PriceListSummary; 
 
   const mutation = useMutation({
     mutationFn: async () => {
-      const payload = { name, is_default: isDefault, valid_from: validFrom || undefined, valid_to: validTo || undefined };
+      const payload = initial
+        ? { name: name.trim(), is_default: isDefault, valid_from: validFrom || null, valid_to: validTo || null }
+        : { name: name.trim(), is_default: isDefault, valid_from: validFrom || undefined, valid_to: validTo || undefined };
       if (initial) {
         await api.patch(`/sales/price-lists/${initial.id}`, payload);
       } else {
@@ -293,11 +352,9 @@ function PriceListFormModal({ initial, onClose }: { initial?: PriceListSummary; 
       queryClient.invalidateQueries({ queryKey: ["price-lists"] });
       onClose();
     },
-    onError: (e: unknown) => {
-      const msg = (e as { response?: { data?: { detail?: string } } })?.response?.data?.detail;
-      setError(typeof msg === "string" ? msg : "Failed to save");
-    },
+    onError: (e: unknown) => setError(parseApiError(e, "Could not save this price list.")),
   });
+  const datesBackwards = !!validFrom && !!validTo && validTo < validFrom;
 
   return (
     <ModalShell maxWidth="max-w-sm" onClose={onClose}>
@@ -309,12 +366,15 @@ function PriceListFormModal({ initial, onClose }: { initial?: PriceListSummary; 
           <label className="block text-xs font-medium text-muted-foreground mb-1">
             Name <span className="text-destructive">*</span>
           </label>
-          <input className={inputCls} placeholder="e.g. Wholesale 2026" value={name} onChange={(e) => setName(e.target.value)} />
+          <input className={inputCls} placeholder="e.g. Wholesale 2026" maxLength={200} value={name} onChange={(e) => setName(e.target.value)} />
         </div>
         <label className="flex items-center gap-2 text-sm cursor-pointer">
           <input type="checkbox" checked={isDefault} onChange={(e) => setIsDefault(e.target.checked)} />
           Default price list
         </label>
+        <p className="text-[11px] text-muted-foreground -mt-2">
+          Only one list can be the default. A customer gets a list&rsquo;s prices once the list is assigned to them.
+        </p>
         <div className="grid grid-cols-2 gap-3">
           <div>
             <label className="block text-xs font-medium text-muted-foreground mb-1">Valid From</label>
@@ -325,7 +385,8 @@ function PriceListFormModal({ initial, onClose }: { initial?: PriceListSummary; 
             <DatePicker value={validTo} onChange={(v) => setValidTo(v)} />
           </div>
         </div>
-        {error && <p className="text-xs text-destructive">{error}</p>}
+        {datesBackwards && <p className="text-xs text-destructive">Valid to can&rsquo;t be before valid from.</p>}
+        {error && <p role="alert" className="text-xs text-destructive">{error}</p>}
       </div>
       <div className="flex justify-end gap-3 p-6 border-t">
         <button onClick={onClose} className="px-4 py-2 text-sm rounded-xl border border-input hover:bg-muted transition-colors">
@@ -333,7 +394,7 @@ function PriceListFormModal({ initial, onClose }: { initial?: PriceListSummary; 
         </button>
         <button
           onClick={() => { setError(""); mutation.mutate(); }}
-          disabled={!name.trim() || mutation.isPending}
+          disabled={!name.trim() || datesBackwards || mutation.isPending}
           className="px-4 py-2 text-sm rounded-xl text-white font-semibold transition-all hover:opacity-90 disabled:opacity-50"
           style={{ background: INDIGO }}
         >

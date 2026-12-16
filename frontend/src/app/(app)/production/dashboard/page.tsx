@@ -1,7 +1,10 @@
 "use client";
+import { useMemo, useState } from "react";
 import { useRouter } from "next/navigation";
 import { useQuery } from "@tanstack/react-query";
 import api from "@/lib/api";
+import { parseApiError } from "@/lib/api-error";
+import { formatIndianFull } from "@/lib/format";
 import { DataTable, Column } from "@/components/shared/data-table";
 import { styleLabel } from "@/lib/style-label";
 
@@ -23,7 +26,7 @@ interface DashboardRow {
   material_shortage_lines: number;
   cost_planned: string;
   cost_actual: string;
-  cost_variance_amount: string;
+  cost_variance_amount: string | null;
   dispatched_qty: string;
   returned_qty: string;
   undispatched_qty: string;
@@ -61,44 +64,57 @@ const STATUS_LABEL: Record<string, string> = {
   cutting: "Cutting", checking: "Checking", packing: "Packing", completed: "Completed", cancelled: "Cancelled",
 };
 
+const num = (v: unknown) => Number(v).toLocaleString("en-IN", { maximumFractionDigits: 2 });
+
 const columns: Column<Record<string, unknown>>[] = [
   { key: "lot_number", header: "Lot #", sortable: true },
-  { key: "style_name", header: "Style", render: (r) => styleLabel(r.style_name as string | null, r.style_code as string | null) },
-  { key: "customer_name", header: "Customer", render: (r) => (r.customer_name as string) || "—" },
-  { key: "status", header: "Status", render: (r) => STATUS_LABEL[r.status as string] ?? (r.status as string) },
-  { key: "planned_qty", header: "Planned", className: "text-right" },
-  { key: "produced_qty", header: "Produced", className: "text-right" },
-  { key: "pending_qty", header: "Pending", className: "text-right" },
+  { key: "style_name", header: "Style", sortable: true, render: (r) => styleLabel(r.style_name as string | null, r.style_code as string | null) },
+  { key: "customer_name", header: "Customer", sortable: true, render: (r) => (r.customer_name as string) || "—" },
+  { key: "status", header: "Status", sortable: true, render: (r) => STATUS_LABEL[r.status as string] ?? (r.status as string) },
+  { key: "planned_qty", header: "Planned", sortable: true, className: "text-right", render: (r) => num(r.planned_qty) },
+  { key: "produced_qty", header: "Produced", sortable: true, className: "text-right", render: (r) => num(r.produced_qty) },
+  { key: "pending_qty", header: "Pending", sortable: true, className: "text-right", render: (r) => num(r.pending_qty) },
   {
-    key: "rejected_qty", header: "Rejected", className: "text-right",
-    render: (r) => <span style={Number(r.rejected_qty) > 0 ? { color: "#1D0DB0", fontWeight: 600 } : undefined}>{String(r.rejected_qty)}</span>,
+    key: "rejected_qty", header: "Rejected", sortable: true, className: "text-right",
+    render: (r) => <span style={Number(r.rejected_qty) > 0 ? { color: "#1D0DB0", fontWeight: 600 } : undefined}>{num(r.rejected_qty)}</span>,
   },
-  { key: "rework_qty", header: "Rework", className: "text-right" },
+  { key: "rework_qty", header: "Rework", sortable: true, className: "text-right", render: (r) => num(r.rework_qty) },
   {
-    key: "material_shortage_lines", header: "Shortages", className: "text-right",
+    key: "material_shortage_lines", header: "Shortages", sortable: true, className: "text-right",
     render: (r) => (Number(r.material_shortage_lines) > 0
       ? <span className="px-2 py-0.5 rounded text-[11px] font-bold" style={{ background: "#1D0DB018", color: "#1D0DB0" }}>{String(r.material_shortage_lines)}</span>
       : "—"),
   },
   {
-    key: "cost_variance_amount", header: "Cost Variance", className: "text-right",
+    key: "cost_variance_amount", header: "Cost Variance", sortable: true, className: "text-right",
     render: (r) => {
+      if (r.cost_variance_amount == null) return <span className="text-muted-foreground" title="No actual cost recorded yet">—</span>;
       const v = Number(r.cost_variance_amount);
-      return <span style={{ color: v < 0 ? "#1D0DB0" : "#0F78FF" }}>{v.toLocaleString("en-IN", { maximumFractionDigits: 0 })}</span>;
+      return <span style={{ color: v < 0 ? "#1D0DB0" : "#0F78FF" }} title={v < 0 ? "Over plan" : "Under plan"}>{v < 0 ? "−" : ""}{formatIndianFull(Math.abs(v))}</span>;
     },
   },
-  { key: "dispatched_qty", header: "Dispatched", className: "text-right" },
-  { key: "returned_qty", header: "Returned", className: "text-right" },
+  { key: "dispatched_qty", header: "Dispatched", sortable: true, className: "text-right", render: (r) => num(r.dispatched_qty) },
+  { key: "returned_qty", header: "Returned", sortable: true, className: "text-right", render: (r) => num(r.returned_qty) },
 ];
 
 export default function ProductionDashboardPage() {
   const router = useRouter();
-  const { data, isLoading } = useQuery({
+  const [search, setSearch] = useState("");
+  const { data, isLoading, isError, error, refetch } = useQuery({
     queryKey: ["production-dashboard"],
     queryFn: async () => (await api.get("/production/dashboard")).data.data as DashboardData,
   });
 
   const totals = data?.totals;
+  const rows = useMemo(() => {
+    const q = search.trim().toLowerCase();
+    const all = data?.rows ?? [];
+    if (!q) return all;
+    return all.filter((r) => [r.lot_number, r.style_name, r.style_code, r.customer_name, STATUS_LABEL[r.status] ?? r.status]
+      .some((v) => (v ?? "").toString().toLowerCase().includes(q)));
+  }, [data, search]);
+  const money = (v: string | undefined) => (v == null ? "—" : formatIndianFull(Number(v)));
+  const variance = totals ? Number(totals.cost_variance_amount) : 0;
 
   return (
     <div className="p-8 space-y-8">
@@ -122,38 +138,48 @@ export default function ProductionDashboardPage() {
       )}
 
       <div className="grid grid-cols-2 sm:grid-cols-4 lg:grid-cols-6 gap-3">
-        <StatCard label="Active Lots" value={totals?.lots ?? "—"} />
+        <StatCard label="Lots (not cancelled)" value={totals?.lots ?? "—"} />
         <StatCard label="Planned Qty" value={totals?.planned_qty.toLocaleString("en-IN") ?? "—"} />
         <StatCard label="Produced Qty" value={totals?.produced_qty.toLocaleString("en-IN") ?? "—"} />
         <StatCard label="Pending Qty" value={totals?.pending_qty.toLocaleString("en-IN") ?? "—"} />
         <StatCard label="Rejected" value={totals?.rejected_qty.toLocaleString("en-IN") ?? "—"} accent={totals && totals.rejected_qty > 0 ? "#1D0DB0" : undefined} />
         <StatCard label="Rework" value={totals?.rework_qty.toLocaleString("en-IN") ?? "—"} />
         <StatCard label="Material Shortage Lines" value={totals?.material_shortage_lines ?? "—"} accent={totals && totals.material_shortage_lines > 0 ? "#1D0DB0" : undefined} />
-        <StatCard label="Cost Planned" value={totals ? Number(totals.cost_planned).toLocaleString("en-IN", { maximumFractionDigits: 0 }) : "—"} />
-        <StatCard label="Cost Actual" value={totals ? Number(totals.cost_actual).toLocaleString("en-IN", { maximumFractionDigits: 0 }) : "—"} />
+        <StatCard label="Cost Planned" value={money(totals?.cost_planned)} />
+        <StatCard label="Cost Actual" value={money(totals?.cost_actual)} />
         <StatCard
-          label="Cost Variance"
-          value={totals ? Number(totals.cost_variance_amount).toLocaleString("en-IN", { maximumFractionDigits: 0 }) : "—"}
-          accent={totals && Number(totals.cost_variance_amount) < 0 ? "#1D0DB0" : "#0F78FF"}
+          label="Cost Variance (costed lots)"
+          value={totals ? `${variance < 0 ? "−" : ""}${formatIndianFull(Math.abs(variance))}` : "—"}
+          accent={totals && variance < 0 ? "#1D0DB0" : "#0F78FF"}
         />
         <StatCard label="Dispatched" value={totals ? Number(totals.dispatched_qty).toLocaleString("en-IN") : "—"} />
         <StatCard label="Returned" value={totals ? Number(totals.returned_qty).toLocaleString("en-IN") : "—"} />
       </div>
 
       <div className="bg-card border border-border rounded-2xl overflow-hidden">
-        <div className="flex items-center justify-between px-6 py-4 border-b border-border">
+        <div className="flex items-center justify-between gap-4 px-6 py-4 border-b border-border flex-wrap">
           <div>
             <p className="text-[11px] font-semibold uppercase tracking-widest text-muted-foreground">LOT-WISE BREAKDOWN</p>
             <p className="text-sm font-medium mt-0.5">{data?.rows.length ?? 0} lot{(data?.rows.length ?? 0) !== 1 ? "s" : ""}</p>
           </div>
+          <input
+            className="w-full max-w-xs rounded-xl border border-input bg-background px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-ring"
+            placeholder="Search lot, style, customer, status"
+            aria-label="Search lots"
+            value={search}
+            onChange={(e) => setSearch(e.target.value)}
+          />
         </div>
         <div className="p-6">
           <DataTable
             columns={columns}
-            data={(data?.rows ?? []) as unknown as Record<string, unknown>[]}
+            data={rows as unknown as Record<string, unknown>[]}
             loading={isLoading}
+            error={isError ? parseApiError(error, "Could not load the production dashboard.") : null}
+            onRetry={() => refetch()}
+            rowKey={(row) => row.lot_id as string}
             onRowClick={(row) => router.push(`/production/lots/${row.lot_id as string}`)}
-            emptyMessage="No active production lots"
+            emptyMessage={search.trim() ? `No lots match "${search.trim()}".` : "No production lots yet (cancelled lots aren't shown)."}
           />
         </div>
       </div>

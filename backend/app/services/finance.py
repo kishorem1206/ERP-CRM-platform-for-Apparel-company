@@ -3,10 +3,12 @@ from datetime import datetime, timezone
 from decimal import Decimal
 from uuid import UUID
 
-from sqlalchemy import func, select
+from sqlalchemy import cast, func, Numeric, select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
+from app.domain.business_rules import BusinessRulesError
+from app.services.payables import debited_by_entry, owed, owed_expr, settle
 from app.models.finance import (
     CreditNote, DebitNote,
     Payment, PaymentAllocation,
@@ -16,7 +18,7 @@ from app.models.purchase import PurchaseEntry, Vendor
 from app.models.sales import Customer, Invoice
 from app.schemas.finance import (
     CreditNoteCreate, DebitNoteCreate,
-    GSTInputEntry, GSTOutputEntry,
+    GSTCreditNoteEntry, GSTInputEntry, GSTOutputEntry,
     LedgerEntry,
     PaymentCreate, VendorPaymentCreate,
 )
@@ -24,10 +26,23 @@ from app.schemas.finance import (
 ZERO = Decimal("0")
 
 
+_NUMBER_COLUMNS = {
+    "quotation_number", "order_number", "delivery_number", "return_number", "invoice_number",
+    "payment_number", "credit_note_number", "debit_note_number",
+}
+
+
 async def _next_seq(db: AsyncSession, prefix: str, company_id: UUID, model_cls) -> str:
-    result = await db.execute(select(func.count()).where(model_cls.company_id == company_id))
-    seq = (result.scalar() or 0) + 1
-    return f"{prefix}{seq:05d}"
+    """Next number after the highest one used (or the count, if higher), so a
+    deleted record never makes a number come round again and hit the unique
+    index."""
+    number_field = next(c for c in model_cls.__table__.columns if c.name in _NUMBER_COLUMNS)
+    count = (await db.execute(select(func.count()).where(model_cls.company_id == company_id))).scalar() or 0
+    highest = (await db.execute(
+        select(func.max(cast(func.substring(number_field, f"^{prefix}([0-9]+)$"), Numeric)))
+        .where(model_cls.company_id == company_id)
+    )).scalar() or 0
+    return f"{prefix}{max(count, int(highest)) + 1:05d}"
 
 
 class FinanceService:
@@ -57,9 +72,47 @@ class FinanceService:
         return result.scalar_one_or_none()
 
     async def create_payment(self, body: PaymentCreate, company_id: UUID, user_id: UUID) -> Payment:
+        """Record a receipt and apply it to the customer's invoices. Each
+        invoice must be this customer's, open, dated on or before the receipt,
+        and take no more than its balance; what isn't applied stays on the
+        receipt as an advance. Checked before anything is saved."""
         now = datetime.now(timezone.utc)
-        payment_number = await _next_seq(self.db, "REC", company_id, Payment)
+        customer = (await self.db.execute(
+            select(Customer).where(Customer.id == body.customer_id, Customer.company_id == company_id)
+        )).scalar_one_or_none()
+        if customer is None:
+            raise LookupError("Customer not found")
 
+        invoices: dict[UUID, Invoice] = {}
+        if body.allocations:
+            # Locked so two receipts at once can't both take the same balance.
+            rows = (await self.db.execute(
+                select(Invoice).where(Invoice.id.in_([a.invoice_id for a in body.allocations]),
+                                      Invoice.company_id == company_id)
+                .order_by(Invoice.id).with_for_update()
+            )).scalars().all()
+            invoices = {i.id: i for i in rows}
+        for a in body.allocations:
+            inv = invoices.get(a.invoice_id)
+            if inv is None:
+                raise LookupError("Invoice not found")
+            if inv.customer_id != body.customer_id:
+                raise BusinessRulesError(
+                    "WRONG_CUSTOMER", f"Invoice {inv.invoice_number} isn't {customer.legal_name}'s.")
+            if inv.status == "cancelled":
+                raise BusinessRulesError("INVOICE_CANCELLED", f"Invoice {inv.invoice_number} is cancelled.")
+            if inv.invoice_date > body.payment_date:
+                raise BusinessRulesError(
+                    "BAD_DATE", f"Invoice {inv.invoice_number} is dated after this receipt, so it can't settle it.")
+            # The stored balance also takes off credit notes against the invoice.
+            balance = inv.balance_amount.quantize(Decimal("0.01"))
+            if a.allocated_amount > balance:
+                raise BusinessRulesError(
+                    "OVER_ALLOCATED",
+                    f"Invoice {inv.invoice_number} has only ₹{max(balance, ZERO):,.2f} left to pay, "
+                    f"but ₹{a.allocated_amount:,.2f} was applied.")
+
+        payment_number = await _next_seq(self.db, "REC", company_id, Payment)
         payment = Payment(
             company_id=company_id, payment_number=payment_number,
             customer_id=body.customer_id, payment_date=body.payment_date,
@@ -76,24 +129,32 @@ class FinanceService:
                 invoice_id=alloc.invoice_id,
                 allocated_amount=alloc.allocated_amount,
             ))
-            # Update invoice paid_amount / balance / status
-            inv_res = await self.db.execute(select(Invoice).where(Invoice.id == alloc.invoice_id))
-            inv = inv_res.scalar_one_or_none()
-            if inv:
-                inv.paid_amount = (inv.paid_amount + alloc.allocated_amount).quantize(Decimal("0.01"))
-                inv.balance_amount = (inv.total_amount - inv.paid_amount).quantize(Decimal("0.01"))
-                if inv.balance_amount <= ZERO:
-                    inv.status = "paid"
-                elif inv.paid_amount > ZERO:
-                    inv.status = "partial"
-                inv.updated_at = now
+            inv = invoices[alloc.invoice_id]
+            inv.paid_amount = (inv.paid_amount + alloc.allocated_amount).quantize(Decimal("0.01"))
+            inv.balance_amount = (inv.balance_amount - alloc.allocated_amount).quantize(Decimal("0.01"))
+            inv.status = "paid" if inv.balance_amount <= ZERO else "partial"
+            inv.updated_at = now
 
         await self.db.flush()
-        result = await self.db.execute(
-            select(Payment).where(Payment.id == payment.id)
-            .options(selectinload(Payment.customer), selectinload(Payment.allocations))
+        return await self.get_payment(payment.id, company_id)
+
+    async def open_invoices(self, company_id: UUID, customer_id: UUID | None = None) -> list[Invoice]:
+        """Invoices with money still to come, oldest first."""
+        q = (
+            select(Invoice).where(Invoice.company_id == company_id, Invoice.status != "cancelled",
+                                  Invoice.balance_amount > 0)
+            .options(selectinload(Invoice.customer))
+            .order_by(Invoice.invoice_date, Invoice.invoice_number)
         )
-        return result.scalar_one()
+        if customer_id:
+            q = q.where(Invoice.customer_id == customer_id)
+        return (await self.db.execute(q)).scalars().all()
+
+    async def invoice_numbers(self, ids) -> dict[UUID, str]:
+        ids = list({i for i in ids if i})
+        if not ids:
+            return {}
+        return dict((await self.db.execute(select(Invoice.id, Invoice.invoice_number).where(Invoice.id.in_(ids)))).all())
 
     # ── Vendor Payments ────────────────────────────────────────────────────────
 
@@ -120,9 +181,45 @@ class FinanceService:
     async def create_vendor_payment(
         self, body: VendorPaymentCreate, company_id: UUID, user_id: UUID,
     ) -> VendorPayment:
+        """Record a payment to a vendor and apply it to their GRNs. Each GRN
+        must be this vendor's, not cancelled, received on or before the payment,
+        and take no more than it still owes; the rest stays as an advance.
+        Checked before anything is saved."""
         now = datetime.now(timezone.utc)
-        payment_number = await _next_seq(self.db, "VPY", company_id, VendorPayment)
+        vendor = (await self.db.execute(
+            select(Vendor).where(Vendor.id == body.vendor_id, Vendor.company_id == company_id)
+        )).scalar_one_or_none()
+        if vendor is None:
+            raise LookupError("Vendor not found")
 
+        entries: dict[UUID, PurchaseEntry] = {}
+        if body.allocations:
+            rows = (await self.db.execute(
+                select(PurchaseEntry).where(PurchaseEntry.id.in_([a.purchase_entry_id for a in body.allocations]),
+                                            PurchaseEntry.company_id == company_id)
+                .order_by(PurchaseEntry.id).with_for_update()
+            )).scalars().all()
+            entries = {e.id: e for e in rows}
+        debited = await debited_by_entry(self.db, entries)
+        for a in body.allocations:
+            pe = entries.get(a.purchase_entry_id)
+            if pe is None:
+                raise LookupError("GRN not found")
+            if pe.vendor_id != body.vendor_id:
+                raise BusinessRulesError("WRONG_VENDOR", f"GRN {pe.entry_number} isn't from {vendor.name}.")
+            if pe.status in ("cancelled", "draft"):
+                raise BusinessRulesError("GRN_NOT_PAYABLE", f"GRN {pe.entry_number} is {pe.status}, so it can't be paid.")
+            if pe.entry_date > body.payment_date:
+                raise BusinessRulesError(
+                    "BAD_DATE", f"GRN {pe.entry_number} is dated after this payment, so it can't settle it.")
+            balance = owed(pe, debited.get(pe.id, ZERO))  # less any debit notes
+            if a.allocated_amount > balance:
+                raise BusinessRulesError(
+                    "OVER_ALLOCATED",
+                    f"GRN {pe.entry_number} has only ₹{max(balance, ZERO):,.2f} left to pay, "
+                    f"but ₹{a.allocated_amount:,.2f} was applied.")
+
+        payment_number = await _next_seq(self.db, "VPY", company_id, VendorPayment)
         vp = VendorPayment(
             company_id=company_id, payment_number=payment_number,
             vendor_id=body.vendor_id, payment_date=body.payment_date,
@@ -139,26 +236,33 @@ class FinanceService:
                 purchase_entry_id=alloc.purchase_entry_id,
                 allocated_amount=alloc.allocated_amount,
             ))
-            # Update purchase entry paid/balance/status
-            pe_res = await self.db.execute(
-                select(PurchaseEntry).where(PurchaseEntry.id == alloc.purchase_entry_id)
-            )
-            pe = pe_res.scalar_one_or_none()
-            if pe:
-                pe.paid_amount = (pe.paid_amount + alloc.allocated_amount).quantize(Decimal("0.01"))
-                pe.balance_amount = (pe.total_amount - pe.paid_amount).quantize(Decimal("0.01"))
-                if pe.balance_amount <= ZERO:
-                    pe.payment_status = "paid"
-                elif pe.paid_amount > ZERO:
-                    pe.payment_status = "partial"
-                pe.updated_at = now
+            pe = entries[alloc.purchase_entry_id]
+            pe.paid_amount = ((pe.paid_amount or ZERO) + alloc.allocated_amount).quantize(Decimal("0.01"))
+            settle(pe, debited.get(pe.id, ZERO))
+            pe.updated_at = now
 
         await self.db.flush()
-        result = await self.db.execute(
-            select(VendorPayment).where(VendorPayment.id == vp.id)
-            .options(selectinload(VendorPayment.vendor), selectinload(VendorPayment.allocations))
+        return await self.get_vendor_payment(vp.id, company_id)
+
+    async def open_bills(self, company_id: UUID, vendor_id: UUID | None = None) -> list[PurchaseEntry]:
+        """GRNs with money still owed, oldest first."""
+        q = (
+            select(PurchaseEntry).where(
+                PurchaseEntry.company_id == company_id, PurchaseEntry.status.notin_(("cancelled", "draft")),
+                owed_expr() > 0)
+            .options(selectinload(PurchaseEntry.vendor))
+            .order_by(PurchaseEntry.entry_date, PurchaseEntry.entry_number)
         )
-        return result.scalar_one()
+        if vendor_id:
+            q = q.where(PurchaseEntry.vendor_id == vendor_id)
+        return (await self.db.execute(q)).scalars().all()
+
+    async def entry_numbers(self, ids) -> dict[UUID, str]:
+        ids = list({i for i in ids if i})
+        if not ids:
+            return {}
+        return dict((await self.db.execute(
+            select(PurchaseEntry.id, PurchaseEntry.entry_number).where(PurchaseEntry.id.in_(ids)))).all())
 
     # ── Credit Notes ───────────────────────────────────────────────────────────
 
@@ -182,10 +286,58 @@ class FinanceService:
         )
         return result.scalar_one_or_none()
 
+    async def credited_on(self, invoice_id: UUID) -> Decimal:
+        """Total of the credit notes issued against an invoice."""
+        return (await self.db.execute(
+            select(func.coalesce(func.sum(CreditNote.total_amount), 0))
+            .where(CreditNote.invoice_id == invoice_id, CreditNote.status != "cancelled")
+        )).scalar() or ZERO
+
     async def create_credit_note(
         self, body: CreditNoteCreate, company_id: UUID, user_id: UUID,
     ) -> CreditNote:
+        """Issue a credit note. Against an invoice it must be this customer's,
+        open, dated on or before the note, charged the same kind of GST, and
+        it takes no more than what's still owed — which it then reduces. With
+        no invoice it stays as credit on the customer's account."""
         now = datetime.now(timezone.utc)
+        customer = (await self.db.execute(
+            select(Customer).where(Customer.id == body.customer_id, Customer.company_id == company_id)
+        )).scalar_one_or_none()
+        if customer is None:
+            raise LookupError("Customer not found")
+
+        inv = None
+        if body.invoice_id:
+            # Locked so a receipt and a credit note can't both take the same balance.
+            inv = (await self.db.execute(
+                select(Invoice).where(Invoice.id == body.invoice_id, Invoice.company_id == company_id)
+                .with_for_update()
+            )).scalar_one_or_none()
+            if inv is None:
+                raise LookupError("Invoice not found")
+            if inv.customer_id != body.customer_id:
+                raise BusinessRulesError(
+                    "WRONG_CUSTOMER", f"Invoice {inv.invoice_number} isn't {customer.legal_name}'s.")
+            if inv.status == "cancelled":
+                raise BusinessRulesError("INVOICE_CANCELLED", f"Invoice {inv.invoice_number} is cancelled.")
+            if inv.invoice_date > body.credit_note_date:
+                raise BusinessRulesError(
+                    "BAD_DATE", f"Invoice {inv.invoice_number} is dated after this credit note.")
+            if inv.igst_amount > 0 and (body.cgst_amount > 0 or body.sgst_amount > 0):
+                raise BusinessRulesError(
+                    "TAX_TYPE", f"Invoice {inv.invoice_number} is charged IGST, so its credit note must be too.")
+            if (inv.cgst_amount > 0 or inv.sgst_amount > 0) and body.igst_amount > 0:
+                raise BusinessRulesError(
+                    "TAX_TYPE", f"Invoice {inv.invoice_number} is charged CGST + SGST, so its credit note must be too.")
+            balance = inv.balance_amount.quantize(Decimal("0.01"))
+            if body.total_amount > balance:
+                raise BusinessRulesError(
+                    "OVER_CREDITED",
+                    f"Invoice {inv.invoice_number} has only ₹{max(balance, ZERO):,.2f} left to pay, so a credit "
+                    f"note against it can't be ₹{body.total_amount:,.2f}. Leave the invoice out to keep it as "
+                    f"credit on the customer's account.")
+
         cn_number = await _next_seq(self.db, "CN", company_id, CreditNote)
         cn = CreditNote(
             company_id=company_id, credit_note_number=cn_number,
@@ -197,6 +349,10 @@ class FinanceService:
             created_by=user_id, created_at=now,
         )
         self.db.add(cn)
+        if inv is not None:
+            inv.balance_amount = (inv.balance_amount - body.total_amount).quantize(Decimal("0.01"))
+            inv.status = "paid" if inv.balance_amount <= ZERO else "partial"
+            inv.updated_at = now
         await self.db.flush()
         result = await self.db.execute(
             select(CreditNote).where(CreditNote.id == cn.id)
@@ -229,7 +385,42 @@ class FinanceService:
     async def create_debit_note(
         self, body: DebitNoteCreate, company_id: UUID, user_id: UUID,
     ) -> DebitNote:
+        """Raise a debit note on a vendor. Against a GRN it must be from this
+        vendor, received, dated on or before the note, and it takes no more
+        than is still owed on the GRN — which it then reduces. With no GRN it
+        stays on the vendor's account."""
         now = datetime.now(timezone.utc)
+        vendor = (await self.db.execute(
+            select(Vendor).where(Vendor.id == body.vendor_id, Vendor.company_id == company_id)
+        )).scalar_one_or_none()
+        if vendor is None:
+            raise LookupError("Vendor not found")
+
+        pe = None
+        if body.purchase_entry_id:
+            # Locked so a payment and a debit note can't both take the same balance.
+            pe = (await self.db.execute(
+                select(PurchaseEntry).where(PurchaseEntry.id == body.purchase_entry_id,
+                                            PurchaseEntry.company_id == company_id)
+                .with_for_update()
+            )).scalar_one_or_none()
+            if pe is None:
+                raise LookupError("GRN not found")
+            if pe.vendor_id != body.vendor_id:
+                raise BusinessRulesError("WRONG_VENDOR", f"GRN {pe.entry_number} isn't from {vendor.name}.")
+            if pe.status in ("cancelled", "draft"):
+                raise BusinessRulesError("GRN_NOT_PAYABLE", f"GRN {pe.entry_number} is {pe.status}.")
+            if pe.entry_date > body.debit_note_date:
+                raise BusinessRulesError("BAD_DATE", f"GRN {pe.entry_number} is dated after this debit note.")
+            debited = (await debited_by_entry(self.db, [pe.id])).get(pe.id, ZERO)
+            balance = owed(pe, debited)
+            if body.total_amount > balance:
+                raise BusinessRulesError(
+                    "OVER_DEBITED",
+                    f"GRN {pe.entry_number} has only ₹{max(balance, ZERO):,.2f} left to pay, so a debit note "
+                    f"against it can't be ₹{body.total_amount:,.2f}. Leave the GRN out to keep it on the "
+                    f"vendor's account.")
+
         dn_number = await _next_seq(self.db, "DN", company_id, DebitNote)
         dn = DebitNote(
             company_id=company_id, debit_note_number=dn_number,
@@ -239,6 +430,9 @@ class FinanceService:
             created_by=user_id, created_at=now,
         )
         self.db.add(dn)
+        if pe is not None:
+            settle(pe, debited + body.total_amount)
+            pe.updated_at = now
         await self.db.flush()
         result = await self.db.execute(
             select(DebitNote).where(DebitNote.id == dn.id)
@@ -371,8 +565,9 @@ class FinanceService:
     ) -> list[GSTOutputEntry]:
         q = (
             select(Invoice)
-            .where(Invoice.company_id == company_id)
+            .where(Invoice.company_id == company_id, Invoice.status != "cancelled")
             .options(selectinload(Invoice.customer))
+            .order_by(Invoice.invoice_date, Invoice.invoice_number)
         )
         if from_date:
             q = q.where(Invoice.invoice_date >= from_date)
@@ -394,15 +589,43 @@ class FinanceService:
             for inv in invoices
         ]
 
-    # ── GST Input Register (GSTR-2A) ───────────────────────────────────────────
+    # ── GST on credit notes (reduces output tax) ──────────────────────────────
+
+    async def get_gst_credit_notes(
+        self, company_id: UUID, from_date=None, to_date=None,
+    ) -> list[GSTCreditNoteEntry]:
+        q = (
+            select(CreditNote, Invoice.invoice_number)
+            .outerjoin(Invoice, Invoice.id == CreditNote.invoice_id)
+            .where(CreditNote.company_id == company_id, CreditNote.status != "cancelled")
+            .options(selectinload(CreditNote.customer))
+            .order_by(CreditNote.credit_note_date, CreditNote.credit_note_number)
+        )
+        if from_date:
+            q = q.where(CreditNote.credit_note_date >= from_date)
+        if to_date:
+            q = q.where(CreditNote.credit_note_date <= to_date)
+        return [
+            GSTCreditNoteEntry(
+                credit_note_date=cn.credit_note_date, credit_note_number=cn.credit_note_number,
+                customer_name=cn.customer.legal_name if cn.customer else "",
+                gstin=cn.customer.gstin if cn.customer else None, invoice_number=inv_no,
+                taxable_amount=cn.taxable_amount, cgst_amount=cn.cgst_amount, sgst_amount=cn.sgst_amount,
+                igst_amount=cn.igst_amount, total_amount=cn.total_amount,
+            )
+            for cn, inv_no in (await self.db.execute(q)).all()
+        ]
+
+    # ── GST Input Register (purchases) ────────────────────────────────────────
 
     async def get_gst_input(
         self, company_id: UUID, from_date=None, to_date=None,
     ) -> list[GSTInputEntry]:
         q = (
             select(PurchaseEntry)
-            .where(PurchaseEntry.company_id == company_id)
+            .where(PurchaseEntry.company_id == company_id, PurchaseEntry.status.notin_(("draft", "cancelled")))
             .options(selectinload(PurchaseEntry.vendor))
+            .order_by(PurchaseEntry.entry_date, PurchaseEntry.entry_number)
         )
         if from_date:
             q = q.where(PurchaseEntry.entry_date >= from_date)

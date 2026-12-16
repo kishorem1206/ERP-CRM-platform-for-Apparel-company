@@ -1,8 +1,9 @@
 """Finance specialist — receivables, payables, and outstanding queries."""
-import json
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.agents.tools.db_tools import query_outstanding_invoices, query_vendor_outstanding, query_revenue_summary, to_json
+from app.agents.tools.db_tools import (
+    ACCESS_NOTE, query_outstanding_invoices, query_revenue_summary, query_vendor_outstanding, run_tool,
+)
 from app.core.llm import run_agent_loop
 
 SYSTEM = """You are the Finance Specialist for an Apparel Manufacturing ERP.
@@ -41,7 +42,7 @@ TOOLS = [
     },
     {
         "name": "get_revenue_summary",
-        "description": "Get total revenue (invoiced amount) from sales. Use for 'how much revenue', 'total sales', 'income', 'earnings'. Can be grouped by month or by customer.",
+        "description": "Get revenue: invoices before GST less credit notes, cancelled invoices left out (GST and the invoiced total are given beside it). Use for 'how much revenue', 'total sales', 'income', 'earnings'. Can be grouped by month or by customer.",
         "input_schema": {
             "type": "object",
             "properties": {
@@ -64,17 +65,18 @@ async def run_finance_agent(
 ) -> str:
     async def exec_tool(name: str, args: dict) -> str:
         if name == "get_customer_outstanding":
-            data = await query_outstanding_invoices(db, company_id, args.get("customer_name"))
-            return to_json(data) if data else "No outstanding invoices."
+            return await run_tool(db, permissions, name,
+                                  lambda: query_outstanding_invoices(db, company_id, args.get("customer_name")),
+                                  "No invoices have anything outstanding.")
         if name == "get_vendor_outstanding":
-            data = await query_vendor_outstanding(db, company_id)
-            return to_json(data) if data else "No vendor outstanding amounts."
+            return await run_tool(db, permissions, name,
+                                  lambda: query_vendor_outstanding(db, company_id), "Nothing is owed to vendors.")
         if name == "get_revenue_summary":
-            data = await query_revenue_summary(db, company_id, args.get("period"))
-            return to_json(data) if data else "No invoice data found."
-        return json.dumps({"error": f"Unknown tool: {name}"})
+            return await run_tool(db, permissions, name,
+                                  lambda: query_revenue_summary(db, company_id, args.get("period")), "No invoices yet.")
+        return await run_tool(db, permissions, name, None, "")
 
     return await run_agent_loop(
-        system=SYSTEM, tools=TOOLS, history=history,
+        system=SYSTEM + "\n" + ACCESS_NOTE, tools=TOOLS, history=history,
         message=message, exec_tool=exec_tool,
     )

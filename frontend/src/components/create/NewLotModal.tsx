@@ -3,6 +3,7 @@ import { useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { ModalShell, Field, Input, Textarea, ModalActions, SearchableSelect } from "./ModalShell";
 import api from "@/lib/api";
+import { parseApiError } from "@/lib/api-error";
 import { useCreateMaster } from "@/lib/use-create-master";
 import { DatePicker } from "@/components/shared/date-picker";
 import { LotSizePlan, PastMistakesNotice, sizeRowsPayload, sizeRowsTotal, type LotSizeRow } from "@/components/production/lot-plan-fields";
@@ -30,7 +31,7 @@ export function NewLotModal({ open, onClose }: Props) {
     queryKey: ["styles-list"],
     queryFn: async () => {
       const r = await api.get("/production/styles");
-      return (r.data.data ?? []) as { id: string; name: string; code: string | null }[];
+      return (r.data.data ?? []) as { id: string; name: string; code: string | null; is_active?: boolean }[];
     },
     enabled: open,
   });
@@ -61,11 +62,7 @@ export function NewLotModal({ open, onClose }: Props) {
       setForm({ lot_number: "", style_id: "", planned_qty: "", colour_id: "", delivery_date: "", season: "", notes: "" });
       setSizeRows([]);
     },
-    onError: (e: unknown) => {
-      const msg = (e as { response?: { data?: { error?: { message?: string } } } })
-        ?.response?.data?.error?.message;
-      setErr(msg ?? "Failed to create lot");
-    },
+    onError: (e: unknown) => setErr(parseApiError(e, "Couldn't create the lot")),
   });
 
   function set(k: string, v: string) { setForm((f) => ({ ...f, [k]: v })); setErr(null); }
@@ -90,6 +87,7 @@ export function NewLotModal({ open, onClose }: Props) {
         <Field label="Lot Number" hint="Leave blank to auto-generate (e.g. LOT/0001)">
           <Input
             placeholder="e.g. LOT-2024-001 (optional)"
+            maxLength={50}
             value={form.lot_number}
             onChange={(e) => set("lot_number", e.target.value)}
           />
@@ -103,7 +101,8 @@ export function NewLotModal({ open, onClose }: Props) {
             accent="#0049A7"
             options={[
               { value: "", label: "— No style —" },
-              ...(styles.data ?? []).map((s) => ({
+              // Inactive styles aren't offered for new lots.
+              ...(styles.data ?? []).filter((s) => s.is_active !== false || s.id === form.style_id).map((s) => ({
                 value: s.id,
                 label: s.name,
                 meta: s.code ?? undefined,
@@ -144,6 +143,7 @@ export function NewLotModal({ open, onClose }: Props) {
           <Field label="Season">
             <Input
               placeholder="e.g. SS25"
+              maxLength={50}
               value={form.season}
               onChange={(e) => set("season", e.target.value)}
             />

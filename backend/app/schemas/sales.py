@@ -4,7 +4,7 @@ from datetime import date, datetime
 from decimal import Decimal
 from uuid import UUID
 
-from pydantic import BaseModel, field_validator
+from pydantic import BaseModel, Field, field_validator, model_validator
 
 
 # ── Nature of Business ────────────────────────────────────────────────────────
@@ -103,6 +103,7 @@ class CustomerListOut(BaseModel):
     gstin: str | None
     customer_type: str
     is_active: bool
+    credit_days: int | None = None
     model_config = {"from_attributes": True}
 
 
@@ -240,15 +241,16 @@ class CustomerUpdate(BaseModel):
 # ── Quotation ─────────────────────────────────────────────────────────────────
 
 class QuotationItemCreate(BaseModel):
+    model_config = {"str_strip_whitespace": True}
     product_id: UUID
     variant_id: UUID | None = None
-    description: str | None = None
-    quantity: Decimal
+    description: str | None = Field(None, max_length=500)
+    quantity: Decimal = Field(gt=0, max_digits=15, decimal_places=4)
     unit_id: UUID
-    unit_price: Decimal
-    discount_pct: Decimal = Decimal("0")
-    gst_rate: Decimal = Decimal("0")
-    hsn_code: str | None = None
+    unit_price: Decimal = Field(ge=0, max_digits=15, decimal_places=2)
+    discount_pct: Decimal = Field(Decimal("0"), ge=0, le=100)
+    gst_rate: Decimal = Field(Decimal("0"), ge=0, le=100)
+    hsn_code: str | None = Field(None, max_length=8)
     sort_order: int = 0
 
 
@@ -280,16 +282,35 @@ class QuotationCreate(BaseModel):
     customer_id: UUID
     quotation_date: date
     valid_until: date | None = None
-    notes: str | None = None
-    terms: str | None = None
+    notes: str | None = Field(None, max_length=5000)
+    terms: str | None = Field(None, max_length=5000)
     intrastate: bool = True
-    items: list[QuotationItemCreate]
+    items: list[QuotationItemCreate] = Field(min_length=1)
+
+    @model_validator(mode="after")
+    def _valid_after_date(self):
+        if self.valid_until and self.valid_until < self.quotation_date:
+            raise ValueError("Valid until can't be before the quotation date")
+        return self
 
 
 class QuotationUpdate(BaseModel):
     valid_until: date | None = None
-    notes: str | None = None
-    terms: str | None = None
+    notes: str | None = Field(None, max_length=5000)
+    terms: str | None = Field(None, max_length=5000)
+
+
+class QuotationConvert(BaseModel):
+    order_date: date
+    expected_delivery: date | None = None
+    # Left out, the order keeps the quotation's tax type (IGST → interstate).
+    intrastate: bool | None = None
+
+    @model_validator(mode="after")
+    def _delivery_after_order(self):
+        if self.expected_delivery and self.expected_delivery < self.order_date:
+            raise ValueError("Expected delivery can't be before the order date")
+        return self
 
 
 class QuotationOut(BaseModel):
@@ -319,14 +340,15 @@ class QuotationOut(BaseModel):
 # ── Sales Order ───────────────────────────────────────────────────────────────
 
 class SOItemCreate(BaseModel):
+    model_config = {"str_strip_whitespace": True}
     product_id: UUID
     variant_id: UUID | None = None
-    quantity: Decimal
+    quantity: Decimal = Field(gt=0, max_digits=15, decimal_places=4)
     unit_id: UUID
-    unit_price: Decimal
-    discount_pct: Decimal = Decimal("0")
-    gst_rate: Decimal = Decimal("0")
-    hsn_code: str | None = None
+    unit_price: Decimal = Field(ge=0, max_digits=15, decimal_places=2)
+    discount_pct: Decimal = Field(Decimal("0"), ge=0, le=100)
+    gst_rate: Decimal = Field(Decimal("0"), ge=0, le=100)
+    hsn_code: str | None = Field(None, max_length=8)
 
 
 class SOItemOut(BaseModel):
@@ -352,21 +374,30 @@ class SOItemOut(BaseModel):
 
 
 class SalesOrderCreate(BaseModel):
+    model_config = {"str_strip_whitespace": True}
     customer_id: UUID
     quotation_id: UUID | None = None
     order_date: date
     expected_delivery: date | None = None
-    notes: str | None = None
+    notes: str | None = Field(None, max_length=5000)
     intrastate: bool = True
-    customer_po_number: str | None = None
-    customer_po_quantity: Decimal | None = None
-    po_tolerance_pct: Decimal = Decimal("5")
-    items: list[SOItemCreate]
+    customer_po_number: str | None = Field(None, max_length=100)
+    customer_po_quantity: Decimal | None = Field(None, gt=0)
+    po_tolerance_pct: Decimal = Field(Decimal("5"), ge=0, le=100)
+    items: list[SOItemCreate] = Field(min_length=1)
+
+    @model_validator(mode="after")
+    def _delivery_after_order(self):
+        if self.expected_delivery and self.expected_delivery < self.order_date:
+            raise ValueError("Expected delivery can't be before the order date")
+        return self
 
 
 class SalesOrderUpdate(BaseModel):
+    model_config = {"str_strip_whitespace": True}
     expected_delivery: date | None = None
-    notes: str | None = None
+    notes: str | None = Field(None, max_length=5000)
+    customer_po_number: str | None = Field(None, max_length=100)
 
 
 class SalesOrderOut(BaseModel):
@@ -400,11 +431,13 @@ class DeliveryItemCreate(BaseModel):
     product_id: UUID
     variant_id: UUID | None = None
     lot_id: UUID | None = None
-    quantity: Decimal
-    unit_id: UUID
-    unit_price: Decimal
+    quantity: Decimal = Field(gt=0, max_digits=15, decimal_places=4)
+    # The order line's unit is used; kept for older clients.
+    unit_id: UUID | None = None
+    # Left out, the order line's price is used.
+    unit_price: Decimal | None = Field(None, ge=0, max_digits=15, decimal_places=2)
     returnable: bool = True
-    weight_kg: Decimal | None = None
+    weight_kg: Decimal | None = Field(None, ge=0, max_digits=10, decimal_places=3)
 
 
 class DeliveryItemOut(BaseModel):
@@ -431,20 +464,21 @@ class DeliveryItemOut(BaseModel):
 
 
 class DeliveryCreate(BaseModel):
+    model_config = {"str_strip_whitespace": True}
     sales_order_id: UUID
     warehouse_id: UUID
     delivery_date: date
     purpose: str = "sale"
-    transporter: str | None = None
-    lr_number: str | None = None
-    vehicle_number: str | None = None
-    notes: str | None = None
-    carton_count: int | None = None
-    package_count: int | None = None
-    packing_marks: str | None = None
-    gross_weight: Decimal | None = None
-    net_weight: Decimal | None = None
-    items: list[DeliveryItemCreate]
+    transporter: str | None = Field(None, max_length=200)
+    lr_number: str | None = Field(None, max_length=100)
+    vehicle_number: str | None = Field(None, max_length=30)
+    notes: str | None = Field(None, max_length=5000)
+    carton_count: int | None = Field(None, ge=0, le=1_000_000)
+    package_count: int | None = Field(None, ge=0, le=1_000_000)
+    packing_marks: str | None = Field(None, max_length=2000)
+    gross_weight: Decimal | None = Field(None, ge=0, max_digits=10, decimal_places=3)
+    net_weight: Decimal | None = Field(None, ge=0, max_digits=10, decimal_places=3)
+    items: list[DeliveryItemCreate] = Field(min_length=1)
 
     @field_validator("purpose")
     @classmethod
@@ -459,6 +493,7 @@ class DeliveryOut(BaseModel):
     id: UUID
     delivery_number: str
     sales_order_id: UUID
+    sales_order_number: str | None = None
     customer_id: UUID
     customer_name: str | None = None
     warehouse_id: UUID
@@ -483,16 +518,24 @@ class DeliveryOut(BaseModel):
 # ── Sales Returns ─────────────────────────────────────────────────────────────
 
 class SalesReturnItemCreate(BaseModel):
+    """For a challan line, product, variant (SKU) and unit come from the
+    challan line; the ones sent must match it."""
     delivery_item_id: UUID | None = None
-    product_id: UUID
+    product_id: UUID | None = None
     variant_id: UUID | None = None
-    quantity: Decimal
-    unit_id: UUID
+    quantity: Decimal = Field(gt=0, max_digits=15, decimal_places=4)
+    unit_id: UUID | None = None
     disposition: str
     # Only needed when this line has no delivery_item_id to infer a
     # warehouse from (a return not tied to a specific DC line).
     warehouse_id: UUID | None = None
-    notes: str | None = None
+    notes: str | None = Field(None, max_length=500)
+
+    @model_validator(mode="after")
+    def _product_without_challan(self):
+        if not self.delivery_item_id and not (self.product_id and self.unit_id):
+            raise ValueError("A line not taken from a challan needs its product and unit")
+        return self
 
     @field_validator("disposition")
     @classmethod
@@ -522,18 +565,27 @@ class SalesReturnItemOut(BaseModel):
 
 
 class SalesReturnCreate(BaseModel):
+    model_config = {"str_strip_whitespace": True}
     delivery_id: UUID | None = None
-    customer_id: UUID
+    # Taken from the challan when there is one; must match it when sent.
+    customer_id: UUID | None = None
     return_date: date
-    reason: str | None = None
-    notes: str | None = None
-    items: list[SalesReturnItemCreate]
+    reason: str | None = Field(None, max_length=500)
+    notes: str | None = Field(None, max_length=5000)
+    items: list[SalesReturnItemCreate] = Field(min_length=1)
+
+    @model_validator(mode="after")
+    def _customer_known(self):
+        if not self.delivery_id and not self.customer_id:
+            raise ValueError("Choose the customer (or the delivery challan) this return is from")
+        return self
 
 
 class SalesReturnOut(BaseModel):
     id: UUID
     return_number: str
     delivery_id: UUID | None
+    delivery_number: str | None = None
     customer_id: UUID
     customer_name: str | None = None
     return_date: date
@@ -550,12 +602,24 @@ DeliveryOut.model_rebuild()
 # ── Invoice ───────────────────────────────────────────────────────────────────
 
 class InvoiceCreate(BaseModel):
+    """Bill one delivery challan, or a whole sales order. The customer (and,
+    for a challan, the order) come from the document billed; when sent they
+    must match it."""
+    model_config = {"str_strip_whitespace": True}
     sales_order_id: UUID | None = None
     delivery_id: UUID | None = None
-    customer_id: UUID
+    customer_id: UUID | None = None
     invoice_date: date
     due_date: date | None = None
-    notes: str | None = None
+    notes: str | None = Field(None, max_length=5000)
+
+    @model_validator(mode="after")
+    def _billable_and_dated(self):
+        if not self.delivery_id and not self.sales_order_id:
+            raise ValueError("Choose the delivery challan (or the whole sales order) this invoice bills")
+        if self.due_date and self.due_date < self.invoice_date:
+            raise ValueError("Due date can't be before the invoice date")
+        return self
 
 
 class InvoiceOut(BaseModel):
@@ -564,7 +628,9 @@ class InvoiceOut(BaseModel):
     customer_id: UUID
     customer_name: str | None = None
     sales_order_id: UUID | None
+    sales_order_number: str | None = None
     delivery_id: UUID | None
+    delivery_number: str | None = None
     invoice_date: date
     due_date: date | None
     status: str
@@ -576,24 +642,42 @@ class InvoiceOut(BaseModel):
     total_amount: Decimal
     paid_amount: Decimal
     balance_amount: Decimal
+    credited_amount: Decimal = Decimal("0")  # credit notes against it (detail only)
     notes: str | None
     model_config = {"from_attributes": True}
 
 
 # ── Price Lists (Phase 7) ────────────────────────────────────────────────────
 
+def _dates_in_order(valid_from: date | None, valid_to: date | None) -> None:
+    if valid_from and valid_to and valid_to < valid_from:
+        raise ValueError("Valid to can't be before valid from")
+
+
 class PriceListCreate(BaseModel):
-    name: str
+    model_config = {"str_strip_whitespace": True}
+    name: str = Field(min_length=1, max_length=200)
     is_default: bool = False
     valid_from: date | None = None
     valid_to: date | None = None
 
+    @model_validator(mode="after")
+    def _check_dates(self):
+        _dates_in_order(self.valid_from, self.valid_to)
+        return self
+
 
 class PriceListUpdate(BaseModel):
-    name: str | None = None
+    model_config = {"str_strip_whitespace": True}
+    name: str | None = Field(None, min_length=1, max_length=200)
     is_default: bool | None = None
     valid_from: date | None = None
     valid_to: date | None = None
+
+    @model_validator(mode="after")
+    def _check_dates(self):
+        _dates_in_order(self.valid_from, self.valid_to)
+        return self
 
 
 class PriceListOut(BaseModel):
@@ -610,22 +694,29 @@ class PriceListItemCreate(BaseModel):
     product_id: UUID
     variant_id: UUID | None = None
     customer_id: UUID | None = None
-    min_quantity: Decimal = Decimal("0")
-    max_quantity: Decimal | None = None
-    unit_price: Decimal
-    discount_pct: Decimal = Decimal("0")
+    min_quantity: Decimal = Field(Decimal("0"), ge=0)
+    max_quantity: Decimal | None = Field(None, ge=0)
+    unit_price: Decimal = Field(gt=0)
+    discount_pct: Decimal = Field(Decimal("0"), ge=0, le=100)
     valid_from: date | None = None
     valid_to: date | None = None
+
+    @model_validator(mode="after")
+    def _check(self):
+        if self.max_quantity is not None and self.max_quantity < self.min_quantity:
+            raise ValueError("Max qty can't be less than min qty")
+        _dates_in_order(self.valid_from, self.valid_to)
+        return self
 
 
 class PriceListItemUpdate(BaseModel):
     product_id: UUID | None = None
     variant_id: UUID | None = None
     customer_id: UUID | None = None
-    min_quantity: Decimal | None = None
-    max_quantity: Decimal | None = None
-    unit_price: Decimal | None = None
-    discount_pct: Decimal | None = None
+    min_quantity: Decimal | None = Field(None, ge=0)
+    max_quantity: Decimal | None = Field(None, ge=0)
+    unit_price: Decimal | None = Field(None, gt=0)
+    discount_pct: Decimal | None = Field(None, ge=0, le=100)
     valid_from: date | None = None
     valid_to: date | None = None
 

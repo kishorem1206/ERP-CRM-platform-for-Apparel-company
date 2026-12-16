@@ -1,29 +1,35 @@
 "use client";
 
+import Link from "next/link";
 import { ReportPage } from "@/components/reports/report-page";
+import { StatusBadge } from "@/components/shared/status-badge";
+import { PO_STATUS_LABEL } from "@/lib/po-tolerance";
+import { formatDate } from "@/lib/format";
 import { Column } from "@/components/shared/data-table";
 import { useVendorOptions } from "@/components/reports/filter-sources";
 
 type Row = {
-  po_number: string; vendor_name: string; order_date: string; expected_date: string | null;
+  id: string; po_number: string; vendor_name: string; order_date: string; expected_date: string | null;
   status: string; total_amount: string; ordered_qty: string; received_qty: string; received_pct: string;
 };
 
 const fmt = (v: unknown) => `₹${Number(v).toLocaleString("en-IN", { minimumFractionDigits: 2 })}`;
 
-const STATUS_OPTIONS = [
-  { value: "draft", label: "Draft" },
-  { value: "approved", label: "Approved" },
-  { value: "partially_received", label: "Partially Received" },
-  { value: "completed", label: "Completed" },
-  { value: "cancelled", label: "Cancelled" },
-];
+// The statuses POs really have (cancelled ones show only when picked here).
+const STATUS_OPTIONS = Object.entries(PO_STATUS_LABEL).map(([value, label]) => ({ value, label }));
 
 const columns: Column<Row>[] = [
-  { key: "po_number", header: "PO #", sortable: true },
+  {
+    key: "po_number", header: "PO #", sortable: true,
+    render: (r) => <Link href={`/purchase/orders/${r.id}`} className="font-medium text-primary hover:underline">{r.po_number}</Link>,
+  },
   { key: "vendor_name", header: "Vendor", sortable: true },
   { key: "order_date", header: "Order Date", sortable: true },
-  { key: "expected_date", header: "Expected Date", render: (r) => r.expected_date ?? "—" },
+  { key: "expected_date", header: "Expected Date", render: (r) => (r.expected_date ? formatDate(r.expected_date) : "—") },
+  {
+    key: "status", header: "Status",
+    render: (r) => <StatusBadge status={r.status} label={PO_STATUS_LABEL[r.status] ?? r.status} />,
+  },
   { key: "ordered_qty", header: "Ordered Qty", render: (r) => Number(r.ordered_qty).toLocaleString("en-IN") },
   { key: "received_qty", header: "Received Qty", render: (r) => Number(r.received_qty).toLocaleString("en-IN") },
   {
@@ -47,7 +53,7 @@ export default function PurchaseOrderRegisterPage() {
     <ReportPage<Row>
       breadcrumb="REPORTS / PURCHASING"
       title="Purchase Order Register"
-      description="Every PO with ordered vs received percentage."
+      description="Every PO with ordered vs received percentage. Cancelled POs show only when you pick Cancelled."
       queryKey="report-po-register"
       endpoint="/reports/po-register"
       filters={[

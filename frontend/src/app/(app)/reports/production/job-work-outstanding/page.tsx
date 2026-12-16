@@ -1,5 +1,6 @@
 "use client";
 
+import Link from "next/link";
 import { ReportPage } from "@/components/reports/report-page";
 import { Column } from "@/components/shared/data-table";
 import { useVendorOptions, useWorkerOptions } from "@/components/reports/filter-sources";
@@ -7,25 +8,27 @@ import { useVendorOptions, useWorkerOptions } from "@/components/reports/filter-
 const AMBER = "#A096F7";
 
 type Row = {
-  challan_number: string; assignee_name: string; assignee_type: string; lot_number: string;
+  lot_id: string; challan_number: string; assignee_name: string; assignee_type: string; lot_number: string;
   stage_name: string; stage_type: string; out_date: string; out_qty: number; in_date: string | null;
   in_qty: number; rejected_qty: number; pending_qty: number; age_days: number; status: string;
   bill_amount: string | null; bill_received: boolean;
 };
 
+// The lot stage types (stage names on the lot page in brackets).
 const STAGE_TYPE_OPTIONS = [
   { value: "cutting", label: "Cutting" },
-  { value: "stitching", label: "Stitching" },
-  { value: "checking", label: "Checking" },
-  { value: "ironing", label: "Ironing" },
+  { value: "making", label: "Making (stitching, printing, fusing…)" },
+  { value: "qc", label: "Checking (QC)" },
+  { value: "finishing", label: "Finishing (ironing)" },
   { value: "packing", label: "Packing" },
-  { value: "finishing", label: "Finishing" },
-  { value: "trimming", label: "Trimming" },
 ];
 
 const columns: Column<Row>[] = [
   { key: "challan_number", header: "Challan #", sortable: true },
-  { key: "lot_number", header: "Lot #" },
+  {
+    key: "lot_number", header: "Lot #",
+    render: (r) => <Link href={`/production/lots/${r.lot_id}`} className="font-medium text-primary hover:underline">{r.lot_number}</Link>,
+  },
   { key: "assignee_name", header: "Vendor / Worker", sortable: true },
   { key: "stage_name", header: "Stage" },
   { key: "out_date", header: "Out Date", sortable: true },

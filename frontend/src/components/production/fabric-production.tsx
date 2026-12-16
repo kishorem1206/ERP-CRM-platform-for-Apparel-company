@@ -88,7 +88,7 @@ export const fabricProcessesQuery = {
 export const vendorAddressQuery = {
   queryKey: ["vendors", "with-address"],
   queryFn: async () => (await api.get("/purchase/vendors", { params: { page_size: 500, active_only: false } })).data.data as {
-    id: string; name: string; address_line1: string | null; address_line2: string | null; city: string | null; state: string | null; pincode: string | null;
+    id: string; name: string; is_active?: boolean; address_line1: string | null; address_line2: string | null; city: string | null; state: string | null; pincode: string | null;
   }[],
 };
 export const vendorLine = (v: { address_line1: string | null; address_line2: string | null; city: string | null; state: string | null; pincode: string | null }) =>

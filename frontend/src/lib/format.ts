@@ -19,3 +19,17 @@ export function formatIndianFull(value: number): string {
   const n = Number(value) || 0;
   return `₹${n.toLocaleString("en-IN", { maximumFractionDigits: 0 })}`;
 }
+
+/** "2026-12-16" → "16 Dec 2026". Read as a local date so it never shifts a day; anything else is returned as is. */
+export function formatDate(iso: string | null | undefined): string {
+  if (!iso) return "—";
+  const [y, m, d] = iso.slice(0, 10).split("-").map(Number);
+  if (!y || !m || !d) return iso;
+  return new Date(y, m - 1, d).toLocaleDateString("en-IN", { day: "numeric", month: "short", year: "numeric" });
+}
+
+/** ₹ with paise: 15.8 → "₹15.80". For rates and unit costs, where rounding to whole rupees misleads. */
+export function formatRupees(value: number | string | null | undefined): string {
+  const n = Number(value) || 0;
+  return `₹${n.toLocaleString("en-IN", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
+}

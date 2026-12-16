@@ -20,7 +20,7 @@ export default function FabricProductionList() {
   const router = useRouter();
   const [status, setStatus] = useState("");
   const [open, setOpen] = useState(false);
-  const { data, isLoading } = useQuery({
+  const { data, isLoading, isError, error, refetch } = useQuery({
     queryKey: ["fabric-productions", status],
     queryFn: async () => (await api.get("/production/fabric-productions", { params: { status: status || undefined } })).data.data as FabricProduction[],
   });
@@ -51,8 +51,15 @@ export default function FabricProductionList() {
       </div>
 
       <div className="bg-card border border-border rounded-2xl overflow-x-auto">
-        {isLoading ? <p className="p-6 text-sm text-muted-foreground">Loading…</p> : !data?.length ? (
-          <div className="p-10 text-center text-sm text-muted-foreground"><Factory className="h-6 w-6 mx-auto mb-2 opacity-60" />No fabric production yet.</div>
+        {isLoading ? <p className="p-6 text-sm text-muted-foreground">Loading…</p> : isError ? (
+          <div className="p-10 text-center text-sm space-y-3">
+            <p className="text-[#1D0DB0]">{parseApiError(error, "Couldn't load the fabric productions.")}</p>
+            <button onClick={() => refetch()} className="px-4 py-2 rounded-lg border border-border text-sm font-medium hover:bg-muted">Try again</button>
+          </div>
+        ) : !data?.length ? (
+          <div className="p-10 text-center text-sm text-muted-foreground"><Factory className="h-6 w-6 mx-auto mb-2 opacity-60" />
+            {status ? `No ${(FILTERS.find(([v]) => v === status)?.[1] ?? status).toLowerCase()} fabric productions.` : "No fabric production yet."}
+          </div>
         ) : (
           <table className="w-full text-sm">
             <thead><tr className="border-b border-border text-left text-[11px] uppercase tracking-wide text-muted-foreground">
@@ -234,7 +241,7 @@ function NewFromStyle({ onClose, onCreated }: { onClose: () => void; onCreated: 
   const [error, setError] = useState("");
   const styles = useQuery({
     queryKey: ["styles-list"],
-    queryFn: async () => (await api.get("/production/styles")).data.data as { id: string; code: string; name: string }[],
+    queryFn: async () => (await api.get("/production/styles")).data.data as { id: string; code: string | null; name: string; is_active: boolean }[],
   });
   const req = useQuery({
     queryKey: ["fabric-stages", "style-requirements", styleId],
@@ -265,7 +272,9 @@ function NewFromStyle({ onClose, onCreated }: { onClose: () => void; onCreated: 
         <div className="text-xs font-medium">Style code *
           <div className="mt-1"><SearchableSelect value={styleId} accent={FP_ACCENT} placeholder="Choose a style"
             onChange={(v) => { setStyleId(v); setRows({}); }}
-            options={(styles.data ?? []).map((st) => ({ value: st.id, label: st.code, meta: st.name }))} /></div>
+            // Active styles only; one without a code goes by its name.
+            options={(styles.data ?? []).filter((st) => st.is_active || st.id === styleId)
+              .map((st) => ({ value: st.id, label: st.code || st.name, meta: st.code ? st.name : undefined }))} /></div>
         </div>
         {styleId && req.isLoading && <p className="text-sm text-muted-foreground">Loading the style&rsquo;s fabrics…</p>}
         {req.data && fabrics.length === 0 && <p className="text-sm text-destructive">This style has no fabric requirement. Add its fabrics in the style first.</p>}
