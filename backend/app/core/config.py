@@ -73,6 +73,31 @@ class Settings(BaseSettings):
     PLATFORM_ADMIN_PASSWORD: str = ""
     PLATFORM_SESSION_HOURS: int = 8
 
+    # Outgoing email (password reset codes). Any SMTP provider: Gmail / Google Workspace
+    # (app password), Zoho, Brevo, SendGrid, Amazon SES… Port 465 = implicit TLS,
+    # other ports use STARTTLS when SMTP_USE_TLS is on. Empty host = not configured.
+    SMTP_HOST: str = ""
+    SMTP_PORT: int = 587
+    SMTP_USERNAME: str = ""
+    SMTP_PASSWORD: str = ""
+    SMTP_FROM: str = ""             # e.g. "Apparel ERP <no-reply@yourcompany.com>"; defaults to SMTP_USERNAME
+    SMTP_USE_TLS: bool = True
+
+    @field_validator("SMTP_PORT", mode="before")
+    @classmethod
+    def _smtp_port(cls, v):
+        # An empty dashboard value means "use the default", not a startup crash.
+        return 587 if v is None or (isinstance(v, str) and not v.strip()) else v
+
+    @field_validator("SMTP_USE_TLS", mode="before")
+    @classmethod
+    def _smtp_tls(cls, v):
+        return True if v is None or (isinstance(v, str) and not v.strip()) else v
+
+    @property
+    def mail_configured(self) -> bool:
+        return bool(self.SMTP_HOST.strip() and (self.SMTP_FROM.strip() or self.SMTP_USERNAME.strip()))
+
     # AI — OpenAI-compatible endpoint
     LLM_PROVIDER: str = ""
     LLM_API_KEY: str = ""

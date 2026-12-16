@@ -1,5 +1,5 @@
 "use client";
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useQueryClient } from "@tanstack/react-query";
@@ -7,6 +7,7 @@ import { useForm } from "react-hook-form";
 import { zodResolver } from "@hookform/resolvers/zod";
 import { z } from "zod";
 import api from "@/lib/api";
+import { parseApiError } from "@/lib/api-error";
 
 const schema = z.object({
   email: z.string().email("Enter a valid email"),
@@ -22,6 +23,16 @@ export default function LoginPage() {
   const queryClient = useQueryClient();
   const [error, setError] = useState<string | null>(null);
   const [sessionId, setSessionId] = useState<string | null>(null);
+  const [notice, setNotice] = useState<string | null>(null);
+
+  // Already signed in (and the session still works): straight to the dashboard.
+  useEffect(() => {
+    if (new URLSearchParams(window.location.search).get("reset") === "1") {
+      setNotice("Password changed. Sign in with your new password.");
+    }
+    if (!localStorage.getItem("access_token")) return;
+    api.get("/auth/me").then(() => router.replace("/dashboard")).catch(() => {});
+  }, [router]);
 
   const {
     register,
@@ -52,11 +63,7 @@ export default function LoginPage() {
         router.push(payload?.must_change_password ? "/change-password" : "/dashboard");
       }
     } catch (err: unknown) {
-      const detail = (err as { response?: { data?: { error?: unknown } } })?.response?.data?.error;
-      const message = typeof detail === "object" && detail !== null
-        ? (detail as { message?: string }).message ?? "Login failed."
-        : typeof detail === "string" ? detail : "Login failed. Please try again.";
-      setError(message);
+      setError(parseApiError(err, "Sign-in failed. Please try again."));
     }
   }
 
@@ -93,8 +100,9 @@ export default function LoginPage() {
           </div>
           <form onSubmit={handleOtp(onVerify2FA)} className="space-y-4 bg-card border rounded-xl p-6">
             <div className="space-y-1">
-              <label className="text-sm font-medium">Authentication Code</label>
+              <label htmlFor="login-otp" className="text-sm font-medium">Authentication Code</label>
               <input
+                id="login-otp"
                 {...regOtp("code")}
                 type="text"
                 inputMode="numeric"
@@ -137,10 +145,16 @@ export default function LoginPage() {
           <p className="text-sm text-muted-foreground mt-1">Sign in to your account</p>
         </div>
 
+        {notice && (
+          <p role="status" className="text-sm text-center text-emerald-700 bg-emerald-50 border border-emerald-200 rounded-md px-3 py-2">
+            {notice}
+          </p>
+        )}
         <form onSubmit={handleSubmit(onSubmit)} className="space-y-4 bg-card border rounded-xl p-6">
           <div className="space-y-1">
-            <label className="text-sm font-medium">Email</label>
+            <label htmlFor="login-email" className="text-sm font-medium">Email</label>
             <input
+              id="login-email"
               {...register("email")}
               type="email"
               autoComplete="email"
@@ -154,12 +168,14 @@ export default function LoginPage() {
 
           <div className="space-y-1">
             <div className="flex items-center justify-between">
-              <label className="text-sm font-medium">Password</label>
+              <label htmlFor="login-password" className="text-sm font-medium">Password</label>
               <Link href="/forgot-password" className="text-xs text-primary hover:underline">
                 Forgot password?
               </Link>
             </div>
             <input
+              id="login-password"
+              maxLength={256}
               {...register("password")}
               type="password"
               autoComplete="current-password"

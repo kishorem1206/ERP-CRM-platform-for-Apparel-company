@@ -1,6 +1,6 @@
+import hmac
+import secrets
 import uuid
-import random
-import string
 from datetime import datetime, timedelta, timezone
 from uuid import UUID
 
@@ -79,8 +79,12 @@ def verify_totp(secret: str, code: str) -> bool:
 
 # ─── Password-reset OTP (Redis-backed) ───────────────────────────────────────
 
+OTP_MAX_FAILURES = 5  # wrong codes for one email before its code is void
+
+
 def generate_otp() -> str:
-    return "".join(random.choices(string.digits, k=6))
+    """A 6-digit reset code from a secure random source."""
+    return f"{secrets.randbelow(1_000_000):06d}"
 
 
 async def store_otp(email: str, otp: str) -> None:
@@ -88,6 +92,7 @@ async def store_otp(email: str, otp: str) -> None:
     r = aioredis.from_url(settings.REDIS_URL, decode_responses=True)
     try:
         await r.setex(f"erp:otp:{email.lower()}", OTP_TTL, otp)
+        await r.delete(f"erp:otp-fail:{email.lower()}")
     finally:
         await r.aclose()
 
@@ -96,10 +101,19 @@ async def verify_and_consume_otp(email: str, code: str) -> bool:
     import redis.asyncio as aioredis
     r = aioredis.from_url(settings.REDIS_URL, decode_responses=True)
     try:
-        stored = await r.get(f"erp:otp:{email.lower()}")
-        if stored and stored == code:
-            await r.delete(f"erp:otp:{email.lower()}")
+        key, fails = f"erp:otp:{email.lower()}", f"erp:otp-fail:{email.lower()}"
+        stored = await r.get(key)
+        if not stored:
+            return False
+        if hmac.compare_digest(stored, code or ""):
+            await r.delete(key, fails)
             return True
+        # Too many wrong codes: this code is void and a new one must be requested.
+        count = await r.incr(fails)
+        if count == 1:
+            await r.expire(fails, OTP_TTL)
+        if count >= OTP_MAX_FAILURES:
+            await r.delete(key, fails)
         return False
     finally:
         await r.aclose()
@@ -116,6 +130,29 @@ async def check_rate_limit(key: str, limit: int, window: int) -> bool:
         if count == 1:
             await r.expire(f"erp:rl:{key}", window)
         return count <= limit
+    finally:
+        await r.aclose()
+
+
+async def failure_count(key: str) -> int:
+    """How many failures are recorded under `key` (see record_failure)."""
+    import redis.asyncio as aioredis
+    r = aioredis.from_url(settings.REDIS_URL, decode_responses=True)
+    try:
+        return int(await r.get(f"erp:fail:{key}") or 0)
+    finally:
+        await r.aclose()
+
+
+async def record_failure(key: str, window: int) -> int:
+    """Count one failure under `key`; the count lasts `window` seconds from the first."""
+    import redis.asyncio as aioredis
+    r = aioredis.from_url(settings.REDIS_URL, decode_responses=True)
+    try:
+        n = await r.incr(f"erp:fail:{key}")
+        if n == 1:
+            await r.expire(f"erp:fail:{key}", window)
+        return n
     finally:
         await r.aclose()
 

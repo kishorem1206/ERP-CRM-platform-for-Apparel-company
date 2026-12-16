@@ -1,16 +1,17 @@
 "use client";
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useForm } from "react-hook-form";
 import { zodResolver } from "@hookform/resolvers/zod";
 import { z } from "zod";
 import api from "@/lib/api";
+import { parseApiError } from "@/lib/api-error";
 
 const schema = z.object({
   email: z.string().email("Enter a valid email"),
-  otp: z.string().length(6, "Enter 6-digit code"),
-  new_password: z.string().min(8, "Password must be at least 8 characters"),
+  otp: z.string().regex(/^\d{6}$/, "Enter the 6-digit code"),
+  new_password: z.string().min(8, "Password must be at least 8 characters").max(256, "Password must be at most 256 characters"),
   confirm: z.string(),
 }).refine((d) => d.new_password === d.confirm, {
   message: "Passwords do not match",
@@ -22,9 +23,15 @@ export default function ResetPasswordPage() {
   const router = useRouter();
   const [error, setError] = useState<string | null>(null);
 
-  const { register, handleSubmit, formState: { errors, isSubmitting } } = useForm<FormData>({
+  const { register, handleSubmit, setValue, formState: { errors, isSubmitting } } = useForm<FormData>({
     resolver: zodResolver(schema),
   });
+
+  // The forgot-password page passes the email along.
+  useEffect(() => {
+    const email = new URLSearchParams(window.location.search).get("email");
+    if (email) setValue("email", email);
+  }, [setValue]);
 
   async function onSubmit(data: FormData) {
     setError(null);
@@ -34,10 +41,9 @@ export default function ResetPasswordPage() {
         otp: data.otp,
         new_password: data.new_password,
       });
-      router.push("/login");
+      router.push("/login?reset=1");
     } catch (err: unknown) {
-      const detail = (err as { response?: { data?: { error?: string } } })?.response?.data?.error;
-      setError(typeof detail === "string" ? detail : "Invalid or expired code.");
+      setError(parseApiError(err, "That code is wrong or has expired."));
     }
   }
 
@@ -51,8 +57,9 @@ export default function ResetPasswordPage() {
 
         <form onSubmit={handleSubmit(onSubmit)} className="space-y-4 bg-card border rounded-xl p-6">
           <div className="space-y-1">
-            <label className="text-sm font-medium">Email</label>
+            <label htmlFor="reset-email" className="text-sm font-medium">Email</label>
             <input
+              id="reset-email"
               {...register("email")}
               type="email"
               autoComplete="email"
@@ -63,8 +70,10 @@ export default function ResetPasswordPage() {
           </div>
 
           <div className="space-y-1">
-            <label className="text-sm font-medium">Reset Code</label>
+            <label htmlFor="reset-code" className="text-sm font-medium">Reset Code</label>
             <input
+              id="reset-code"
+              autoComplete="one-time-code"
               {...register("otp")}
               type="text"
               inputMode="numeric"
@@ -76,8 +85,10 @@ export default function ResetPasswordPage() {
           </div>
 
           <div className="space-y-1">
-            <label className="text-sm font-medium">New Password</label>
+            <label htmlFor="reset-new" className="text-sm font-medium">New Password</label>
             <input
+              id="reset-new"
+              maxLength={256}
               {...register("new_password")}
               type="password"
               autoComplete="new-password"
@@ -88,8 +99,10 @@ export default function ResetPasswordPage() {
           </div>
 
           <div className="space-y-1">
-            <label className="text-sm font-medium">Confirm Password</label>
+            <label htmlFor="reset-confirm" className="text-sm font-medium">Confirm Password</label>
             <input
+              id="reset-confirm"
+              maxLength={256}
               {...register("confirm")}
               type="password"
               autoComplete="new-password"
@@ -115,6 +128,10 @@ export default function ResetPasswordPage() {
         </form>
 
         <p className="text-center">
+          <Link href="/forgot-password" className="text-xs text-muted-foreground hover:underline">
+            Need a new code?
+          </Link>
+          <span className="text-xs text-muted-foreground"> · </span>
           <Link href="/login" className="text-xs text-muted-foreground hover:underline">
             Back to login
           </Link>

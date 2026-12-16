@@ -20,7 +20,7 @@ class UserCreate(BaseModel):
     email: EmailStr
     full_name: str | None = None
     phone: str | None = None
-    password: str
+    password: str = Field(max_length=256)
     role_ids: list[UUID] = []
 
 

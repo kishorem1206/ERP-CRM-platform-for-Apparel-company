@@ -232,11 +232,11 @@ The counts are taken from each page's own files (buttons, pickers, inputs or tex
 
 | # | Page | Buttons | Pickers | Inputs | Dates | Tables | Modals | UI Audit | Interaction | Backend | Overall |
 |---|---|---|---|---|---|---|---|---|---|---|---|
-| 1 | `/login` | 3 | 0 | 3 | 0 | 0 | 0 | Pending | Pending | Pending | Pending |
-| 2 | `/forgot-password` | 1 | 0 | 1 | 0 | 0 | 0 | Pending | Pending | Pending | Pending |
-| 3 | `/reset-password` | 1 | 0 | 4 | 0 | 0 | 0 | Pending | Pending | Pending | Pending |
-| 4 | `/change-password` | 1 | 0 | 3 | 0 | 0 | 0 | Pending | Pending | Pending | Pending |
-| 5 | `/settings/security` | 7 | 0 | 3 | 0 | 0 | 0 | Pending | Pending | Pending | Pending |
+| 1 | `/login` | 3 | 0 | 3 | 0 | 0 | 0 | Passed | Passed | Passed | Fixed, retest passed (D-256–D-260) |
+| 2 | `/forgot-password` | 1 | 0 | 1 | 0 | 0 | 0 | Passed | Passed | Passed | Fixed, retest passed (D-261–D-265); codes emailed once SMTP_* are set |
+| 3 | `/reset-password` | 1 | 0 | 4 | 0 | 0 | 0 | Passed | Passed | Passed | Fixed, retest passed (D-261–D-265) |
+| 4 | `/change-password` | 1 | 0 | 3 | 0 | 0 | 0 | Passed | Passed | Passed | Fixed, retest passed (D-266–D-269) |
+| 5 | `/settings/security` | 7 | 0 | 3 | 0 | 0 | 0 | Passed | Passed | Passed | Fixed, retest passed (D-270–D-272) |
 | 6 | `/platform/login` | 2 | 0 | 3 | 0 | 0 | 0 | Pending | Pending | Pending | Pending |
 | 7 | `/platform/companies` | 0 | 1 | 1 | 0 | 1 | 0 | Pending | Pending | Pending | Pending |
 | 8 | `/platform/companies/new` | 2 | 0 | 4 | 0 | 0 | 0 | Pending | Pending | Pending | Pending |
@@ -2413,6 +2413,101 @@ The assistant sends a question to one of five specialists, chosen by keywords: i
 | D-254 | Medium | Routing | Each question reaches the specialist that can answer it | Keywords match inside words and in a fixed order: <ul><li>"purchase orders" is caught by "order" and goes to Sales, which can't see POs;</li><li>"report" contains "po" and goes to Purchase;</li><li>"receivable" and "payable" aren't keywords;</li><li>a question about products or customers goes to a general model with no data.</li></ul> | Substring matching, first category wins | Match whole words, and check phrases before single words ("purchase order" before "order"). Add receivable, payable, revenue and GST to finance. |
 | D-255 | Medium | Chat API, page | Empty or oversized messages are refused; a provider failure is explained | An empty message, or one of any length, goes to the LLM (cost). A provider error, or a tool error, is a generic 500. The page then says "check the backend is running", whatever the cause. | No validation on `ChatRequest`; no error handling around the model | Messages must be 1–2,000 characters after trimming, and the conversation id is limited to 64. If the provider fails, return 503 "The AI assistant is unavailable right now. Try again in a minute." The page shows the server's message and keeps the question so it can be sent again. |
 
+### 11.58 Page 1: Login
+
+**Harness:** `qa-evidence/harness/login.mjs`, run locally.
+- It uses the QA viewer account for wrong-password checks: never more than two in a row, so it can't lock the account.
+- It clears the local login rate-limit counter between checks.
+- Lockout itself is tested in the backend tests, on throwaway users.
+
+| ID | Case | Result |
+|---|---|---|
+| LG01 | Wrong password → 401 "Invalid credentials" | Pass |
+| LG02 | A wrong password is counted, and 5 lock the account for 15 minutes | **Fail** (D-256: the count stays 0) |
+| LG03 | Wrong password in the page: the message stays, the email stays | **Fail** (D-257: the page reloads; message and email are gone) |
+| LG04 | Oversized password refused | **Fail** (D-258: 500) |
+| LG05 | An unknown email can't be told apart from a known one | **Fail** (D-259: 3 ms vs 174 ms) |
+| LG06 | Empty form and bad email format are blocked in the page, with no request | Pass |
+| LG07 | Labels belong to their fields; a signed-in user opening /login goes to the dashboard | **Fail** (D-260) |
+| LG08 | Right password → dashboard; a success clears the count; no console errors | Pass (after a fresh page load) |
+
+| ID | Severity | Area | Expected | Actual | Root cause | Recommended fix |
+|---|---|---|---|---|---|---|
+| D-256 | High | Account lockout | 5 wrong passwords lock the account for 15 minutes | The failed count never rises: still 0 after wrong attempts. Only the per-IP limit of 10 a minute slows a password guesser. Latent issue: once a lock expired, the count would still be 5 or more, so a single wrong password would lock the account again. | The count is written and then an HTTP 401 is raised; the request's session rolls back on any exception, so the write is lost. | Commit the count before refusing. Start again from 0 once a lock has expired. Say how long the lock lasts and that a password reset is the way out. |
+| D-257 | High | Login page | A wrong password shows "Invalid credentials" and keeps the email | The page calls `/auth/refresh` and then reloads `/login`, so the message flashes away and the email is cleared. If an earlier session's refresh cookie is still valid, the previous user's token is saved instead. | The API client treats every 401 as an expired session, including the sign-in call itself | Never refresh or redirect on the auth calls: login, 2FA verify, refresh, forgot and reset password. Show their error in place. |
+| D-258 | Medium | Login API | An oversized password is refused | A 200,000-character password → 500 (passlib `PasswordSizeError` above 4,096). The same applies to the change- and reset-password fields. | No length limit on password fields | Passwords at most 256 characters everywhere (422). |
+| D-259 | Medium | Login API | The response can't tell whether an email has an account | An unknown email answers in about 3 ms; a known one with a wrong password in about 174 ms, the time a bcrypt check takes. | The password check is skipped when no user matches | Check against a fixed dummy hash when no active user matches, so both take the same time. |
+| D-260 | Low | Login page | Fields can be found by their labels; a signed-in user isn't shown the form again | The labels aren't tied to their inputs (no `htmlFor` / `id`), so clicking "Email" doesn't focus the field and screen readers don't announce it. A signed-in user opening /login sees the form. | Markup; no session check | Tie each label to its input. On load, if the saved session is still good (`/auth/me`), go to the dashboard. |
+
+### 11.59 Pages 2–3: Forgot password, Reset password
+
+These two pages are one flow: ask for a code, then set a new password with it. The tests ran locally, which is not in dev mode, so as in production the code isn't returned in the response; it was read from the local server log. They used the QA viewer account, and its password was never changed by a failed attempt.
+
+| ID | Case | Result |
+|---|---|---|
+| FP01 | Wrong codes are limited; after a few, the code stops working | **Fail** (D-261: 25 wrong codes, then the real one was still accepted; no 429) |
+| FP02 | The code is unpredictable | **Fail** (D-262: Python `random`) |
+| FP03 | A new password that is too short is refused without using up the code | **Fail** (D-263: the code is consumed first; the retry says "Invalid or expired OTP") |
+| FP04 | Same answer for known and unknown emails; forgot-password rate limit (5 per 5 minutes) | **Fail** (D-265: the wording differs). The rate limit passes. |
+| FP05 | Labels; the email carried from the forgot page to the reset page; a success message on the sign-in page; server messages shown | **Fail** (D-264) |
+
+| ID | Severity | Area | Expected | Actual | Root cause | Recommended fix |
+|---|---|---|---|---|---|---|
+| D-261 | High | Reset password API | A reset code can't be guessed | Wrong codes are unlimited, and `/auth/reset-password` has no rate limit. A 6-digit code lives 10 minutes, so it can be guessed by trying codes, which takes over the account. | No attempt count on the code; no rate limit | After 5 wrong codes for an email, the code is void and a new one is needed. Rate-limit reset by IP (10 per 5 minutes). Compare in constant time. |
+| D-262 | Medium | Reset code | Codes come from a secure random source | `random.choices`, which is predictable | Wrong module | Use `secrets`. |
+| D-263 | Medium | Reset password API | A password that is too short is refused, and the code still works | The code is consumed before the length check, so the user has to ask for a new code. In production that means asking an administrator again. | Check order | Check the new password first, then the code. |
+| D-265 | Medium | Forgot password API | The answer doesn't reveal whether an email has an account | A known email gets "…Contact your administrator if you do not receive it."; an unknown one gets "If that email exists, an OTP has been sent." | Two different messages | One message for every case. |
+| D-264 | Low | Pages | Labels belong to their fields; the email carries over; the user is told the reset worked; server messages show | The labels aren't tied to their inputs. The reset page starts with an empty email. A successful reset goes to sign-in with no message. 422 and other error shapes show a generic message. "OTP" is shown to users. | Markup and error parsing | Tie the labels; pass the email in the link; show "Password changed. Sign in with your new password." on the sign-in page; use `parseApiError`; say "code", not "OTP". |
+
+**Decided 17 Dec 2026: connect a mail provider (see §55).** Before that, there was no email sender in production, so `forgot-password` only writes the code to the server log, together with the email. Users have to ask an administrator to read it, and anyone who can read the logs can reset any account. Either connect a mail provider (SMTP or a transactional email service), or stop logging codes and have administrators set a temporary password from Admin → Users.
+
+### 11.60 Page 4: Change password (forced, after a temporary password)
+
+**Harness:** `qa-evidence/harness/change-password.mjs`, run locally.
+- Each run makes a throwaway QA Co A user with a temporary password and switches it off afterwards.
+- It uses the QA viewer to see the page as an ordinary user.
+
+Finding for page 13: only a company owner made on the platform has to change their temporary password. Users an administrator creates keep the password the administrator chose, and are never asked to change it.
+
+| ID | Case | Result |
+|---|---|---|
+| CP01 | A temporary password opens /change-password; every other API is 403 `PASSWORD_CHANGE_REQUIRED`; the dashboard sends back | Pass |
+| CP02 | Too short, mismatch and keeping the temporary password are refused; a wrong temporary password's message stays; a 300-character password is a 422 | Pass |
+| CP03 | Success → dashboard; the flag is cleared; the session keeps working | Pass |
+| CP04 | Wrong current passwords are limited | **Fail** (D-266: 6 wrong in a row, all answered 400) |
+| CP05 | A way to sign out from this page | **Fail** (D-267) |
+| CP06 | An ordinary user opening /change-password isn't told they have a temporary password | **Fail** (D-268) |
+| CP07 | Labels belong to their fields; server messages shown | **Fail** (D-269) |
+
+| ID | Severity | Area | Expected | Actual | Root cause | Recommended fix |
+|---|---|---|---|---|---|---|
+| D-266 | Medium | Change password API | Someone using a signed-in browser or a stolen session can't guess the current password and take over the account | Wrong current passwords are unlimited. A correct guess changes the password and signs out every other device, locking the owner out. | No count on wrong current passwords | 5 wrong current passwords in 15 minutes → 429 "Too many wrong passwords. Try again in 15 minutes." The count is per user. |
+| D-267 | Low | Page | A user who has to set a password can still sign out, for example at the wrong account or on a shared computer | No sign-out on this page, and the app's sidebar isn't shown here | Page has no sign-out | Add "Sign out" (revokes the session and returns to /login). |
+| D-268 | Low | Page | The page fits who is using it | An ordinary user who opens /change-password reads "You signed in with a temporary password", with a "Temporary password" field | The page assumes it's always the forced case | Users who don't have to change go to Settings → Security, where the everyday password change is (page 5). |
+| D-269 | Low | Page | Labels belong to their fields; every server message shows | The labels aren't tied to their inputs, and 422 messages show as "Could not change the password." | Markup; own error parsing | Tie the labels; use `parseApiError`; limit fields to 256 characters. |
+
+### 11.61 Page 5: Settings → Security (change password, two-factor authentication)
+
+**Harness:** `qa-evidence/harness/security-settings.mjs`, run locally.
+- Each run uses a throwaway QA Co A user, switched off afterwards, so no real QA account gets 2FA.
+- Authenticator codes are computed in the harness from the secret the page shows.
+
+| ID | Case | Result |
+|---|---|---|
+| SS01 | Change password: mismatch caught; wrong current password says so; success clears the fields | Pass |
+| SS02 | Success says other devices were signed out (the server does sign them out) | **Fail** (D-272) |
+| SS03 | The 2FA secret never leaves our servers | **Fail** (D-270: the QR image is fetched from `api.qrserver.com` with the secret in the URL) |
+| SS04 | A wrong code is refused; the right one turns 2FA on; sign-in then asks for a code | Pass |
+| SS05 | Turning 2FA off needs a current code as well as the password; wrong passwords are limited | **Fail** (D-271: the password alone turned it off; 6 wrong passwords all answered 400) |
+| SS06 | Labels belong to their fields | **Fail** (D-272) |
+| SS07 | No console errors | Pass |
+
+| ID | Severity | Area | Expected | Actual | Root cause | Recommended fix |
+|---|---|---|---|---|---|---|
+| D-270 | High | 2FA setup | The authenticator secret is shown only to the user | The QR code is an image from `api.qrserver.com`; its URL holds the secret and the email (`otpauth://…secret=…`). That service, and anything logging the request, can generate this user's codes, which defeats 2FA. | The QR is drawn by an outside website | Draw the QR on our server (`segno`, SVG) and send it with the setup response as a data URI. Nothing leaves our servers. |
+| D-271 | Medium | 2FA on / off | Only the account holder can change 2FA | <ul><li>Turning 2FA off needs only the password, and wrong passwords are unlimited.</li><li>Turning it on needs only an open session. Someone at an unlocked browser can add their own authenticator and lock the owner out.</li></ul> | No re-check of the person; no attempt limit | Setting up 2FA needs the password. Turning it off needs the password and a current code. Wrong passwords share the per-user limit used by change password (5 in 15 minutes → 429). |
+| D-272 | Low | Page | Labels belong to their fields; the user knows what a change did; server messages show | <ul><li>The labels aren't tied to their inputs.</li><li>After a password change, the page doesn't say other devices were signed out.</li><li>2FA errors are always "Invalid code" or "Incorrect password", even for a 429.</li><li>The code box takes letters.</li><li>The header promises "session management" that isn't there.</li></ul> | Markup; fixed messages | Tie the labels; say "Other devices have been signed out"; use `parseApiError`; accept digits only; header "Password and two-factor sign-in". |
+
 ## 12. Fixes for pages 1–3 (approved 14 Dec 2026)
 
 All 22 defects from pages 1–3 are fixed. Each was retested in the browser (`qa-evidence/fix-verification/`, 18 of 18 checks; D-012 is checked by the tests below), and the backend suite passes (120 of 120, including 8 new tests in `backend/tests/test_qa_fixes.py`). Not yet committed or deployed.
@@ -3358,3 +3453,105 @@ They fail with each of eleven fixes removed in turn:
 - no 503.
 
 The existing chat-history test still passes.
+
+## 54. Fixes for page 1: Login (17 Dec 2026)
+
+| Defect | Fix |
+|---|---|
+| D-256 | A wrong password's count is committed before the 401, so 5 in a row lock the account for 15 minutes. The fifth answer, and any sign-in during the lock, say "Too many wrong passwords. This account is locked for 15 minutes; try again later or reset your password." A lock that has run out starts the count again from 0, and a successful sign-in clears it. |
+| D-257 | The API client no longer refreshes or redirects for the auth calls (login, 2FA verify, refresh, forgot and reset password). A wrong password now shows "Invalid credentials" in place, keeps the email, and can't pick up an earlier session's token. The page shows any server message through `parseApiError`, including 422 and 429. |
+| D-258 | Passwords are at most 256 characters on login, change password, reset password, turning off 2FA and creating a user, so longer ones are a 422, not a 500. The login field is limited to 256 too. |
+| D-259 | When no active user matches, the password is checked against a fixed dummy hash. An unknown email now takes the same time as a known one: about 170 ms each, against 3 ms vs 174 ms before. |
+| D-260 | The Email, Password and Authentication Code labels are tied to their inputs. A signed-in user whose session still works goes straight from /login to the dashboard. |
+
+**Retest (17 Dec 2026):** `login.mjs` 13 of 13, run twice back to back. The harness now clears the local rate-limit counter through the backend's own Redis settings. Its first reset method used `redis-cli` without the password and silently did nothing.
+
+Backend tests in `tests/test_login_qa.py`:
+- `test_wrong_passwords_lock_the_account`
+- `test_oversized_password_and_unknown_email`
+
+Both use throwaway users. They fail with each of five fixes removed in turn:
+- the count not committed;
+- an expired lock keeping its count;
+- no login password limit;
+- no reset password limit;
+- no dummy hash check.
+
+The platform login has the same count-then-roll-back pattern; it is checked with page 6.
+
+## 55. Fixes for pages 2–3: Forgot password, Reset password (17 Dec 2026)
+
+| Defect | Fix |
+|---|---|
+| D-261 | Each email's wrong codes are counted; on the fifth, the code is void and the answer says "After 5 wrong tries a code stops working; ask for a new one". A new code starts the count again. Codes are compared in constant time. `/auth/reset-password` is rate-limited to 10 per 5 minutes per IP (429). |
+| D-262 | Codes come from `secrets.randbelow`. |
+| D-263 | The new password's length is checked before the code, so a password that is too short leaves the code usable. |
+| D-264 | The labels are tied to their inputs. The forgot page's link passes the email, which fills in the reset form. The code must be 6 digits. A successful reset opens `/login?reset=1`, which says "Password changed. Sign in with your new password." Server messages show through `parseApiError`. Users see "code", never "OTP". A "Need a new code?" link is added. Passwords are limited to 256 characters. |
+| D-265 | Known and unknown emails get the same answer: "If that email has an account, a reset code has been sent. Contact your administrator if you do not receive it." |
+
+**Retest (17 Dec 2026):** `forgot-reset.mjs` 17 of 17, run twice, with codes read from the local server log. It covered:
+- the same answer for both kinds of email;
+- a short password keeping the code;
+- 5 wrong codes voiding it;
+- the 11th attempt answered 429;
+- labels, the carried email, digit and confirm checks, and the server message for a wrong code;
+- a successful reset, the notice on the sign-in page, and signing in.
+
+The one successful reset set the viewer's existing password again.
+
+Backend tests in `tests/test_password_reset_qa.py`:
+- `test_codes_come_from_a_secure_source`
+- `test_reset_rules`
+
+They fail with each of five fixes removed in turn:
+- `random` codes;
+- no void after 5;
+- length checked after the code;
+- no rate limit;
+- different forgot messages.
+
+**Email delivery (decided 17 Dec 2026: connect a mail provider):** reset codes are emailed through any SMTP provider, such as Gmail or Google Workspace (app password), Zoho, Brevo, SendGrid or Amazon SES.
+- **Settings:** `SMTP_HOST`, `SMTP_PORT` (587 STARTTLS or 465 TLS; empty means 587), `SMTP_USERNAME`, `SMTP_PASSWORD` and `SMTP_FROM`, declared in `render.yaml` with no values. The code is in `app/services/mailer.py`.
+- **How it sends:** the email goes after the response, so a slow or failing mail server neither delays the answer nor reveals the account. When email is configured the code is never written to the log, and a failure is logged without it.
+- **Until the settings are filled in on Render,** the previous log fallback stays, so resets keep working.
+- **Test:** `tests/test_password_reset_qa.py::test_reset_code_is_emailed` sends through a local SMTP server, then resets with the emailed code. It fails if the code is also logged, if nothing is sent, if a pasted `smtp://` host isn't cleaned, if a failure logs the code, or if a failure isn't caught.
+
+## 56. Fixes for page 4: Change password (17 Dec 2026)
+
+| Defect | Fix |
+|---|---|
+| D-266 | Wrong current passwords are counted per user in Redis (`record_failure` / `failure_count`). The fifth within 15 minutes, and any try after it in that window, including the right password, answer 429 "Too many wrong passwords. Try again in 15 minutes." This covers Settings → Security too, which uses the same endpoint. |
+| D-267 | A "Sign out" button under the form ends the session (`/auth/logout`), clears the cached data and returns to /login. Signing in again still asks for a new password. |
+| D-268 | A user who doesn't have to change their password is sent from /change-password to Settings → Security. |
+| D-269 | The Temporary, New and Confirm labels are tied to their inputs. Server messages show through `parseApiError`. Fields are limited to 256 characters. |
+
+**Retest (17 Dec 2026):** `change-password.mjs` 19 of 19, run twice, each time with a fresh throwaway user (switched off afterwards). It covered:
+- the forced redirect and the 403 on other APIs;
+- page validation, keeping the temporary password, and the wrong-password message;
+- the limit: 400 three times after one wrong attempt in the page, then 429, even for the right password;
+- signing out and back in;
+- success, with the flag cleared;
+- the ordinary user being sent to Settings → Security.
+
+Backend test `tests/test_change_password_qa.py::test_wrong_current_passwords_are_limited` fails with each of three fixes removed in turn: the check before the password, failures not recorded, and the temporary password kept.
+
+## 57. Fixes for page 5: Settings → Security (17 Dec 2026)
+
+| Defect | Fix |
+|---|---|
+| D-270 | `/auth/2fa/setup` draws the QR on our server with `segno` (added to `requirements.txt`) and returns it as an SVG data URI in `qr`. The page shows that image, so the secret no longer goes to `api.qrserver.com` or any other outside service. |
+| D-271 | **Setting up 2FA** first asks for the password ("Your password, to set up 2FA"). **Turning it off** needs the password and a current authenticator code; a wrong code is refused. One helper, `_confirm_password`, checks the password for change password, 2FA setup and 2FA off, with a shared per-user limit: 5 wrong in 15 minutes → 429. |
+| D-272 | <ul><li>All fields are labelled.</li><li>A password change says "Other devices have been signed out."</li><li>Messages come from the server (`parseApiError`), 429 included.</li><li>Code boxes take only digits, and the buttons wait for 6 of them.</li><li>The header reads "Your password and two-factor sign-in".</li></ul> |
+
+**Retest (17 Dec 2026):** `security-settings.mjs` 18 of 18, run twice, plus a third run with a render check (19 of 19). Each run used a fresh throwaway user, switched off afterwards. It covered:
+- password change messages;
+- setup needing the password;
+- the QR drawn locally (a data URI, 265 px, no outside request) and confirmed visually;
+- wrong and right codes, and sign-in asking for a code;
+- turning 2FA off needing a code, with a wrong code refused;
+- the shared password limit;
+- turning it off.
+
+Backend test `tests/test_two_factor_qa.py::test_two_factor_needs_the_account_holder` fails with each of four fixes removed in turn: setup without the password, an outside QR, turning off without the code check, and turning off without the password check. The change-password test still passes with the shared limit.
+
+**For page 13 (`/admin/users`):** a user who loses their phone can't sign in, and an administrator has no way to turn their 2FA off. Add "Reset 2FA" there.

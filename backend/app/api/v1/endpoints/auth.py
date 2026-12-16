@@ -1,10 +1,12 @@
 import hashlib
 import logging
+
+import segno
 import uuid
 from datetime import datetime, timedelta, timezone
 
-from fastapi import APIRouter, HTTPException, Request, Response, status
-from pydantic import BaseModel, EmailStr
+from fastapi import APIRouter, BackgroundTasks, HTTPException, Request, Response
+from pydantic import BaseModel, EmailStr, Field
 from sqlalchemy import func, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -12,6 +14,9 @@ from app.api.v1.deps import AuthUser, DBSession
 from app.core.config import settings
 from app.core.security import (
     check_rate_limit,
+    failure_count,
+    record_failure,
+    OTP_TTL,
     PENDING_2FA_MAX_FAILURES,
     clear_pending_2fa,
     get_pending_2fa,
@@ -31,6 +36,7 @@ from app.core.security import (
     verify_totp,
 )
 from app.models.company import Company
+from app.services.mailer import send_reset_code
 from app.models.user import RefreshToken, User
 from app.services.identity import (
     COMPANY_ACTIVE,
@@ -46,13 +52,22 @@ router = APIRouter()
 
 MAX_FAILED_ATTEMPTS = 5
 LOCKOUT_MINUTES = 15
+# Long enough for any passphrase, short of where hashing refuses (passlib stops at 4,096).
+MAX_PASSWORD = 256
+TOO_MANY_WRONG = f"Too many wrong passwords. Try again in {LOCKOUT_MINUTES} minutes."
+CODE_SENT = ("If that email has an account, a reset code has been sent. "
+             "Contact your administrator if you do not receive it.")
+BAD_CODE = ("That code is wrong or has expired. After 5 wrong tries a code stops working; "
+            "ask for a new one.")
+LOCKED_MESSAGE = (f"Too many wrong passwords. This account is locked for {LOCKOUT_MINUTES} minutes; "
+                  "try again later or reset your password.")
 
 
 # ─── Request / Response models ────────────────────────────────────────────────
 
 class LoginRequest(BaseModel):
     email: EmailStr
-    password: str
+    password: str = Field(max_length=MAX_PASSWORD)
 
 
 class Verify2FARequest(BaseModel):
@@ -66,8 +81,8 @@ class TokenResponse(BaseModel):
 
 
 class ChangePasswordRequest(BaseModel):
-    current_password: str
-    new_password: str
+    current_password: str = Field(max_length=MAX_PASSWORD)
+    new_password: str = Field(max_length=MAX_PASSWORD)
 
 
 class ForgotPasswordRequest(BaseModel):
@@ -77,18 +92,46 @@ class ForgotPasswordRequest(BaseModel):
 class ResetPasswordRequest(BaseModel):
     email: EmailStr
     otp: str
-    new_password: str
+    new_password: str = Field(max_length=MAX_PASSWORD)
 
 
 class Enable2FARequest(BaseModel):
     code: str
 
 
+class Setup2FARequest(BaseModel):
+    password: str = Field(max_length=MAX_PASSWORD)
+
+
 class Disable2FARequest(BaseModel):
-    password: str
+    password: str = Field(max_length=MAX_PASSWORD)
+    code: str = Field(min_length=6, max_length=6, pattern=r"^\d{6}$")
 
 
 # ─── Helpers ─────────────────────────────────────────────────────────────────
+
+_dummy_hash: str | None = None
+
+
+async def _confirm_password(u: User | None, password: str, user_id) -> None:
+    """Re-check a signed-in user's password before a sensitive change. Wrong passwords are
+    limited per user (5 in 15 minutes → 429), so an open session can't be used to guess it."""
+    key = f"password:{user_id}"
+    if await failure_count(key) >= MAX_FAILED_ATTEMPTS:
+        raise HTTPException(status_code=429, detail=TOO_MANY_WRONG)
+    if not u or not verify_password(password, u.hashed_password):
+        if await record_failure(key, LOCKOUT_MINUTES * 60) >= MAX_FAILED_ATTEMPTS:
+            raise HTTPException(status_code=429, detail=TOO_MANY_WRONG)
+        raise HTTPException(status_code=400, detail="Current password is incorrect.")
+
+
+def _spend_password_check(password: str) -> None:
+    """Check against a fixed hash, so an unknown email takes as long as a known one."""
+    global _dummy_hash
+    if _dummy_hash is None:
+        _dummy_hash = hash_password(uuid.uuid4().hex)
+    verify_password(password, _dummy_hash)
+
 
 async def _get_user_permissions(db: AsyncSession, user_id) -> list[str]:
     from app.models.user import UserRole, RolePermission, Permission
@@ -174,17 +217,27 @@ async def login(body: LoginRequest, request: Request, response: Response, db: DB
     user = await _user_by_email(db, body.email)
 
     if not user or not user.is_active:
+        _spend_password_check(body.password)
         raise HTTPException(status_code=401, detail={"code": "UNAUTHORIZED", "message": "Invalid credentials"})
 
-    if user.locked_until and user.locked_until > datetime.now(timezone.utc):
-        raise HTTPException(status_code=401, detail={"code": "ACCOUNT_LOCKED", "message": "Account temporarily locked."})
+    now = datetime.now(timezone.utc)
+    if user.locked_until and user.locked_until > now:
+        raise HTTPException(status_code=401, detail={"code": "ACCOUNT_LOCKED", "message": LOCKED_MESSAGE})
 
     if not verify_password(body.password, user.hashed_password):
-        new_count = (user.failed_login_count or 0) + 1
+        # A lock that has run out starts the count again.
+        previous = 0 if (user.locked_until and user.locked_until <= now) else (user.failed_login_count or 0)
+        new_count = previous + 1
         updates: dict = {"failed_login_count": new_count}
+        if user.locked_until and user.locked_until <= now:
+            updates["locked_until"] = None
         if new_count >= MAX_FAILED_ATTEMPTS:
-            updates["locked_until"] = datetime.now(timezone.utc) + timedelta(minutes=LOCKOUT_MINUTES)
+            updates["locked_until"] = now + timedelta(minutes=LOCKOUT_MINUTES)
         await db.execute(update(User).where(User.id == user.id).values(**updates))
+        # Saved now: the 401 below makes the request's session roll back.
+        await db.commit()
+        if new_count >= MAX_FAILED_ATTEMPTS:
+            raise HTTPException(status_code=401, detail={"code": "ACCOUNT_LOCKED", "message": LOCKED_MESSAGE})
         raise HTTPException(status_code=401, detail={"code": "UNAUTHORIZED", "message": "Invalid credentials"})
 
     # The password was right; only now say the company is suspended, so this
@@ -315,8 +368,7 @@ async def me(user: AuthUser, db: DBSession):
 async def change_password(body: ChangePasswordRequest, request: Request, user: AuthUser, db: DBSession):
     result = await db.execute(select(User).where(User.id == user.user_id))
     u = result.scalar_one_or_none()
-    if not u or not verify_password(body.current_password, u.hashed_password):
-        raise HTTPException(status_code=400, detail="Current password is incorrect.")
+    await _confirm_password(u, body.current_password, user.user_id)
     if len(body.new_password) < 8:
         raise HTTPException(status_code=400, detail="Password must be at least 8 characters.")
     if u.must_change_password and verify_password(body.new_password, u.hashed_password):
@@ -335,37 +387,45 @@ async def change_password(body: ChangePasswordRequest, request: Request, user: A
 # ─── Password Reset ───────────────────────────────────────────────────────────
 
 @router.post("/auth/forgot-password")
-async def forgot_password(body: ForgotPasswordRequest, request: Request, db: DBSession):
+async def forgot_password(body: ForgotPasswordRequest, request: Request, background: BackgroundTasks, db: DBSession):
     ip = request.client.host if request.client else "anon"
     if not await check_rate_limit(f"forgot:{ip}", limit=5, window=300):
         raise HTTPException(status_code=429, detail="Too many requests.")
 
     user = await _user_by_email(db, body.email)
-    # Always return success to prevent email enumeration
+    # The same answer whatever the email, so it never reveals which emails have accounts.
     if not user or not user.is_active:
-        return ApiResponse(success=True, message="If that email exists, an OTP has been sent.")
+        return ApiResponse(success=True, message=CODE_SENT)
 
     otp = generate_otp()
     await store_otp(normalize_email(body.email), otp)
 
+    if settings.mail_configured:
+        # Sent after the response, so a slow or failing mail server neither delays
+        # the answer nor reveals that this email has an account. Never logged.
+        background.add_task(send_reset_code, user.email, otp, OTP_TTL // 60)
+    elif not settings.is_development:
+        # No mail server configured yet (set SMTP_* to email codes): log it so an
+        # administrator can pass it on, rather than silently discarding it.
+        logger.warning("Password reset code not emailed (SMTP not configured): email=%s otp=%s", body.email, otp)
     if settings.is_development:
-        return ApiResponse(success=True, data={"otp": otp}, message="OTP generated (dev mode — not emailed).")
-    # Password-reset OTP email delivery is not wired up yet (no transactional
-    # mailer). Log it server-side so an administrator can relay it, rather
-    # than silently discarding it.
-    logger.warning("Password reset OTP not emailed (no mailer configured): email=%s otp=%s", body.email, otp)
-    return ApiResponse(success=True, message="If that email exists, an OTP has been sent. Contact your administrator if you do not receive it.")
+        return ApiResponse(success=True, data={"otp": otp}, message="Code generated (dev mode).")
+    return ApiResponse(success=True, message=CODE_SENT)
 
 
 @router.post("/auth/reset-password")
-async def reset_password(body: ResetPasswordRequest, db: DBSession):
-    if not await verify_and_consume_otp(normalize_email(body.email), body.otp):
-        raise HTTPException(status_code=400, detail="Invalid or expired OTP.")
+async def reset_password(body: ResetPasswordRequest, request: Request, db: DBSession):
+    ip = request.client.host if request.client else "anon"
+    if not await check_rate_limit(f"reset:{ip}", limit=10, window=300):
+        raise HTTPException(status_code=429, detail="Too many attempts. Wait a few minutes and try again.")
+    # Checked before the code, so a password that is too short doesn't use the code up.
     if len(body.new_password) < 8:
         raise HTTPException(status_code=400, detail="Password must be at least 8 characters.")
+    if not await verify_and_consume_otp(normalize_email(body.email), body.otp):
+        raise HTTPException(status_code=400, detail=BAD_CODE)
     user = await _user_by_email(db, body.email)
     if not user or not user.is_active:
-        raise HTTPException(status_code=400, detail="Invalid or expired OTP.")
+        raise HTTPException(status_code=400, detail=BAD_CODE)
     user.hashed_password = hash_password(body.new_password)
     user.updated_at = datetime.now(timezone.utc)
     user.failed_login_count = 0
@@ -378,18 +438,23 @@ async def reset_password(body: ResetPasswordRequest, db: DBSession):
 # ─── 2FA Setup ────────────────────────────────────────────────────────────────
 
 @router.post("/auth/2fa/setup")
-async def setup_2fa(user: AuthUser, db: DBSession):
+async def setup_2fa(body: Setup2FARequest, user: AuthUser, db: DBSession):
     result = await db.execute(select(User).where(User.id == user.user_id))
     u = result.scalar_one_or_none()
     if not u:
         raise HTTPException(status_code=404, detail="User not found.")
+    # Only the account holder may add an authenticator: someone at an open session
+    # could otherwise add their own and lock the owner out.
+    await _confirm_password(u, body.password, user.user_id)
     if getattr(u, "totp_enabled", False):
         raise HTTPException(status_code=400, detail="2FA is already enabled.")
     secret = generate_totp_secret()
     u.totp_secret = secret
     await db.commit()
     uri = get_totp_provisioning_uri(secret, u.email)
-    return ApiResponse(success=True, data={"secret": secret, "uri": uri})
+    # The QR is drawn here: the secret never goes to an outside service.
+    qr = segno.make(uri, error="m").svg_data_uri(scale=5, border=2)
+    return ApiResponse(success=True, data={"secret": secret, "uri": uri, "qr": qr})
 
 
 @router.post("/auth/2fa/enable")
@@ -409,8 +474,11 @@ async def enable_2fa(body: Enable2FARequest, user: AuthUser, db: DBSession):
 async def disable_2fa(body: Disable2FARequest, user: AuthUser, db: DBSession):
     result = await db.execute(select(User).where(User.id == user.user_id))
     u = result.scalar_one_or_none()
-    if not u or not verify_password(body.password, u.hashed_password):
-        raise HTTPException(status_code=400, detail="Password incorrect.")
+    await _confirm_password(u, body.password, user.user_id)
+    if not u.totp_enabled or not u.totp_secret:
+        raise HTTPException(status_code=400, detail="2FA is not turned on.")
+    if not verify_totp(u.totp_secret, body.code):
+        raise HTTPException(status_code=400, detail="That code is wrong. Use the current code from your authenticator app.")
     u.totp_enabled = False
     u.totp_secret = None
     await db.commit()

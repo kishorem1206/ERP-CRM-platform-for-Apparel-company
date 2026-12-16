@@ -5,6 +5,7 @@ import { useForm } from "react-hook-form";
 import { zodResolver } from "@hookform/resolvers/zod";
 import { z } from "zod";
 import api from "@/lib/api";
+import { parseApiError } from "@/lib/api-error";
 
 const schema = z.object({ email: z.string().email("Enter a valid email") });
 type FormData = z.infer<typeof schema>;
@@ -13,6 +14,7 @@ export default function ForgotPasswordPage() {
   const [done, setDone] = useState(false);
   const [devOtp, setDevOtp] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [email, setEmail] = useState("");
 
   const { register, handleSubmit, formState: { errors, isSubmitting } } = useForm<FormData>({
     resolver: zodResolver(schema),
@@ -24,10 +26,10 @@ export default function ForgotPasswordPage() {
       const res = await api.post("/auth/forgot-password", data);
       const otp = res.data?.data?.otp as string | undefined;
       if (otp) setDevOtp(otp);
+      setEmail(data.email);
       setDone(true);
     } catch (err: unknown) {
-      const detail = (err as { response?: { data?: { error?: string } } })?.response?.data?.error;
-      setError(typeof detail === "string" ? detail : "Something went wrong.");
+      setError(parseApiError(err, "The code couldn't be sent. Please try again."));
     }
   }
 
@@ -42,15 +44,16 @@ export default function ForgotPasswordPage() {
           </div>
           <h2 className="text-xl font-semibold">Check your email</h2>
           <p className="text-sm text-muted-foreground">
-            If that email exists, a reset code has been sent.
+            If that email has an account, a reset code has been sent. It works for 10 minutes.
+            If it doesn&apos;t arrive, ask your administrator.
           </p>
           {devOtp && (
             <div className="bg-violet-50 dark:bg-violet-900/20 border border-violet-200 dark:border-violet-700 rounded-lg px-4 py-3">
-              <p className="text-xs text-violet-700 dark:text-violet-400 font-medium">Dev mode — OTP not emailed:</p>
+              <p className="text-xs text-violet-700 dark:text-violet-400 font-medium">Dev mode — code not emailed:</p>
               <p className="text-2xl font-mono font-bold tracking-widest text-violet-800 dark:text-violet-300 mt-1">{devOtp}</p>
             </div>
           )}
-          <Link href="/reset-password" className="block text-sm text-primary hover:underline">
+          <Link href={`/reset-password?email=${encodeURIComponent(email)}`} className="block text-sm text-primary hover:underline">
             Enter reset code
           </Link>
           <Link href="/login" className="block text-xs text-muted-foreground hover:underline">
@@ -71,8 +74,9 @@ export default function ForgotPasswordPage() {
 
         <form onSubmit={handleSubmit(onSubmit)} className="space-y-4 bg-card border rounded-xl p-6">
           <div className="space-y-1">
-            <label className="text-sm font-medium">Email</label>
+            <label htmlFor="forgot-email" className="text-sm font-medium">Email</label>
             <input
+              id="forgot-email"
               {...register("email")}
               type="email"
               autoComplete="email"

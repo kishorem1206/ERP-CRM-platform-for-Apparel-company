@@ -33,6 +33,10 @@ function refreshAccessToken(): Promise<string> {
   return refreshing;
 }
 
+// Sign-in calls answer 401 for a wrong password or code: that is their answer, not an
+// ended session, so they never trigger a refresh or a trip to /login.
+const AUTH_CALL = /\/auth\/(login|refresh|forgot-password|reset-password)/;
+
 // 401 = session ended: refresh, or send to login.
 // "Permission required" 403 = the user lacks access: refresh once in case the
 // token is stale, but never log them out. The page shows the error instead.
@@ -57,6 +61,8 @@ api.interceptors.response.use(
       }
       return Promise.reject(error);
     }
+
+    if (AUTH_CALL.test(original?.url ?? "")) return Promise.reject(error);
 
     if ((status === 401 || isStalePermission) && original && !original._retry) {
       original._retry = true;
