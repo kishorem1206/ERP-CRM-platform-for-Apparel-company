@@ -1,10 +1,10 @@
 "use client";
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
 import Link from "next/link";
 import { useQuery } from "@tanstack/react-query";
 import { Plus, Search } from "lucide-react";
-import platformApi from "@/lib/platform-api";
+import platformApi, { platformError } from "@/lib/platform-api";
 import { DataTable, Column } from "@/components/shared/data-table";
 import { SearchableSelect } from "@/components/shared/searchable-select";
 import { CompanyStatus, formatDateTime } from "./shared";
@@ -32,11 +32,17 @@ export default function CompaniesPage() {
   const router = useRouter();
   const [search, setSearch] = useState("");
   const [status, setStatus] = useState("");
+  // Search once typing pauses, not on every key.
+  const [term, setTerm] = useState("");
+  useEffect(() => {
+    const t = setTimeout(() => setTerm(search.trim()), 300);
+    return () => clearTimeout(t);
+  }, [search]);
 
-  const { data = [], isLoading } = useQuery({
-    queryKey: ["platform-companies", search, status],
+  const { data = [], isLoading, isError, error, refetch } = useQuery({
+    queryKey: ["platform-companies", term, status],
     queryFn: async () =>
-      (await platformApi.get("/companies", { params: { search: search || undefined, status: status || undefined } }))
+      (await platformApi.get("/companies", { params: { search: term || undefined, status: status || undefined } }))
         .data.data as CompanyRow[],
   });
 
@@ -82,6 +88,7 @@ export default function CompaniesPage() {
             value={search}
             onChange={(e) => setSearch(e.target.value)}
             placeholder="Search name, city, GSTIN or admin email"
+            aria-label="Search companies"
             className="w-full border rounded-md pl-9 pr-3 py-2 text-sm bg-background outline-none focus:ring-2 focus:ring-primary/30"
           />
         </div>
@@ -98,6 +105,8 @@ export default function CompaniesPage() {
           rowKey={(r) => r.id}
           onRowClick={(r) => router.push(`/platform/companies/${r.id}`)}
           emptyMessage="No companies match."
+          error={isError ? platformError(error, "The companies could not be loaded.") : null}
+          onRetry={() => refetch()}
         />
       </div>
     </div>

@@ -206,7 +206,7 @@ async def list_nature_of_business(db: DBSession, user: AuthUser):
 async def list_customers(
     db: DBSession, user: AuthUser,
     active_only: bool = True, search: str | None = None,
-    page: int = 1, page_size: int = 50,
+    page: int = Query(1, ge=1), page_size: int = Query(50, ge=1, le=1000),
 ):
     user.require("sales.view")
     svc = SalesService(db)
@@ -223,10 +223,12 @@ async def list_customers(
 @router.post("/customers", status_code=201)
 async def create_customer(body: CustomerCreate, db: DBSession, user: AuthUser):
     user.require("sales.create")
+    # One customer per code, ignoring case and spaces at the ends.
     existing = await db.execute(
-        select(Customer).where(Customer.company_id == user.company_id, Customer.code == body.code)
+        select(Customer.id).where(Customer.company_id == user.company_id,
+                                  func.lower(func.trim(Customer.code)) == body.code.lower())
     )
-    if existing.scalar_one_or_none():
+    if existing.first():
         raise HTTPException(409, f"Customer code '{body.code}' already exists")
     svc = SalesService(db)
     c = await svc.create_customer(body, user.company_id, user.user_id)

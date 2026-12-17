@@ -6,6 +6,8 @@ from uuid import UUID
 
 from pydantic import BaseModel, Field, field_validator, model_validator
 
+from app.schemas.company_details import clean_email, clean_pan, clean_phone, clean_pincode, pan_matches_gstin
+
 
 # ── Nature of Business ────────────────────────────────────────────────────────
 
@@ -108,29 +110,85 @@ class CustomerListOut(BaseModel):
 
 
 class CustomerAddressCreate(BaseModel):
-    address_type: str = "billing"
-    line1: str | None = None
-    line2: str | None = None
-    city: str | None = None
-    state: str | None = None
-    state_code: int | None = None
-    pincode: str | None = None
-    country: str = "India"
+    address_type: str = Field("billing", max_length=20)
+    line1: str | None = Field(None, max_length=300)
+    line2: str | None = Field(None, max_length=300)
+    city: str | None = Field(None, max_length=100)
+    state: str | None = Field(None, max_length=100)
+    state_code: int | None = Field(None, ge=1, le=99)
+    pincode: str | None = Field(None, max_length=10)
+    country: str = Field("India", max_length=50)
     is_default: bool = False
+
+    @field_validator("pincode")
+    @classmethod
+    def _pincode(cls, v):
+        return clean_pincode(v)
 
 
 class CustomerContactCreate(BaseModel):
-    name: str
-    designation: str | None = None
-    phone: str | None = None
-    email: str | None = None
+    name: str = Field(min_length=1, max_length=200)
+    designation: str | None = Field(None, max_length=100)
+    phone: str | None = Field(None, max_length=20)
+    email: str | None = Field(None, max_length=200)
     is_primary: bool = False
+
+    @field_validator("phone")
+    @classmethod
+    def _phone(cls, v):
+        return clean_phone(v)
+
+    @field_validator("email")
+    @classmethod
+    def _email(cls, v):
+        return clean_email(v)
 
 
 class CustomerDetailCreate(BaseModel):
-    label: str | None = None
-    value: str | None = None
-    sort_order: int = 0
+    label: str | None = Field(None, max_length=200)
+    value: str | None = Field(None, max_length=2000)
+    sort_order: int = Field(0, ge=0, le=10000)
+
+
+_PCT = dict(ge=0, le=100)
+_MONEY = dict(ge=0, le=10_000_000_000)
+_DAYS = dict(ge=0, le=365)
+
+
+class _CustomerRules(BaseModel):
+    """Customer details are checked like vendors' and company details (D-313): formats, ranges,
+    a real customer type, and address state codes that agree with the GSTIN."""
+
+    @field_validator("pan", check_fields=False)
+    @classmethod
+    def _pan(cls, v):
+        return clean_pan(v)
+
+    @field_validator("mobile", "whatsapp_no", "landline_no", check_fields=False)
+    @classmethod
+    def _phones(cls, v):
+        return clean_phone(v)
+
+    @field_validator("email", check_fields=False)
+    @classmethod
+    def _email(cls, v):
+        return clean_email(v)
+
+    @field_validator("customer_type", check_fields=False)
+    @classmethod
+    def _type(cls, v):
+        if v is not None and v not in {"domestic", "export", "sez"}:
+            raise ValueError("customer_type must be domestic, export, or sez")
+        return v
+
+    @model_validator(mode="after")
+    def _consistent(self):
+        gstin = getattr(self, "gstin", None)
+        pan_matches_gstin(gstin, getattr(self, "pan", None))
+        for a in getattr(self, "addresses", None) or []:
+            if gstin and a.state_code is not None and a.state_code != int(gstin[:2]):
+                raise ValueError(f"Address state code {a.state_code} doesn't match the GSTIN (it starts with {gstin[:2]})")
+        return self
 
 
 _GSTIN_RE = re.compile(
@@ -143,37 +201,38 @@ def _validate_gstin(v: str | None) -> str | None:
     return v.upper() if v else v
 
 
-class CustomerCreate(BaseModel):
-    code: str
-    legal_name: str
-    trade_name: str | None = None
-    print_name: str | None = None
-    internal_id: str | None = None
-    location: str | None = None
-    gstin: str | None = None
-    pan: str | None = None
+class CustomerCreate(_CustomerRules):
+    model_config = {"str_strip_whitespace": True}
+    code: str = Field(min_length=1, max_length=30)
+    legal_name: str = Field(min_length=1, max_length=300)
+    trade_name: str | None = Field(None, max_length=300)
+    print_name: str | None = Field(None, max_length=300)
+    internal_id: str | None = Field(None, max_length=50)
+    location: str | None = Field(None, max_length=200)
+    gstin: str | None = Field(None, max_length=20)
+    pan: str | None = Field(None, max_length=20)
     customer_type: str = "domestic"
-    mobile: str | None = None
-    whatsapp_no: str | None = None
-    landline_no: str | None = None
-    email: str | None = None
-    contact_person_name: str | None = None
+    mobile: str | None = Field(None, max_length=20)
+    whatsapp_no: str | None = Field(None, max_length=20)
+    landline_no: str | None = Field(None, max_length=30)
+    email: str | None = Field(None, max_length=200)
+    contact_person_name: str | None = Field(None, max_length=200)
     nature_of_business_id: UUID | None = None
-    contact_type: str | None = None
-    credit_limit: Decimal = Decimal("0")
-    credit_days: int = 30
-    payable_opening_balance: Decimal = Decimal("0")
-    receivable_opening_balance: Decimal = Decimal("0")
-    discount_percent: Decimal = Decimal("0")
-    tds_percent: Decimal = Decimal("0")
+    contact_type: str | None = Field(None, max_length=50)
+    credit_limit: Decimal = Field(Decimal("0"), **_MONEY)
+    credit_days: int = Field(30, **_DAYS)
+    payable_opening_balance: Decimal = Field(Decimal("0"), **_MONEY)
+    receivable_opening_balance: Decimal = Field(Decimal("0"), **_MONEY)
+    discount_percent: Decimal = Field(Decimal("0"), **_PCT)
+    tds_percent: Decimal = Field(Decimal("0"), **_PCT)
     enable_tcs: bool = False
-    due_days: int = 0
+    due_days: int = Field(0, **_DAYS)
     price_list_id: UUID | None = None
     sales_person_id: UUID | None = None
     accounts_manager_id: UUID | None = None
     agent_id: UUID | None = None
-    agent_commission_percent: Decimal = Decimal("0")
-    customer_rating: int = 0
+    agent_commission_percent: Decimal = Field(Decimal("0"), **_PCT)
+    customer_rating: int = Field(0, ge=0, le=5)
     other_details: str | None = None
     remarks: str | None = None
     customer_portal_enabled: bool = False
@@ -181,49 +240,43 @@ class CustomerCreate(BaseModel):
     contacts: list[CustomerContactCreate] = []
     details: list[CustomerDetailCreate] = []
 
-    @field_validator("customer_type")
-    @classmethod
-    def validate_customer_type(cls, v: str) -> str:
-        if v not in {"domestic", "export", "sez"}:
-            raise ValueError("customer_type must be domestic, export, or sez")
-        return v
-
     @field_validator("gstin")
     @classmethod
     def validate_gstin(cls, v: str | None) -> str | None:
         return _validate_gstin(v)
 
 
-class CustomerUpdate(BaseModel):
-    legal_name: str | None = None
-    trade_name: str | None = None
-    print_name: str | None = None
-    internal_id: str | None = None
-    location: str | None = None
-    gstin: str | None = None
-    pan: str | None = None
+class CustomerUpdate(_CustomerRules):
+    model_config = {"str_strip_whitespace": True}
+    legal_name: str | None = Field(None, min_length=1, max_length=300)
+    trade_name: str | None = Field(None, max_length=300)
+    print_name: str | None = Field(None, max_length=300)
+    internal_id: str | None = Field(None, max_length=50)
+    location: str | None = Field(None, max_length=200)
+    gstin: str | None = Field(None, max_length=20)
+    pan: str | None = Field(None, max_length=20)
     customer_type: str | None = None
-    mobile: str | None = None
-    whatsapp_no: str | None = None
-    landline_no: str | None = None
-    email: str | None = None
-    contact_person_name: str | None = None
+    mobile: str | None = Field(None, max_length=20)
+    whatsapp_no: str | None = Field(None, max_length=20)
+    landline_no: str | None = Field(None, max_length=30)
+    email: str | None = Field(None, max_length=200)
+    contact_person_name: str | None = Field(None, max_length=200)
     nature_of_business_id: UUID | None = None
-    contact_type: str | None = None
-    credit_limit: Decimal | None = None
-    credit_days: int | None = None
-    payable_opening_balance: Decimal | None = None
-    receivable_opening_balance: Decimal | None = None
-    discount_percent: Decimal | None = None
-    tds_percent: Decimal | None = None
+    contact_type: str | None = Field(None, max_length=50)
+    credit_limit: Decimal | None = Field(None, **_MONEY)
+    credit_days: int | None = Field(None, **_DAYS)
+    payable_opening_balance: Decimal | None = Field(None, **_MONEY)
+    receivable_opening_balance: Decimal | None = Field(None, **_MONEY)
+    discount_percent: Decimal | None = Field(None, **_PCT)
+    tds_percent: Decimal | None = Field(None, **_PCT)
     enable_tcs: bool | None = None
-    due_days: int | None = None
+    due_days: int | None = Field(None, **_DAYS)
     price_list_id: UUID | None = None
     sales_person_id: UUID | None = None
     accounts_manager_id: UUID | None = None
     agent_id: UUID | None = None
-    agent_commission_percent: Decimal | None = None
-    customer_rating: int | None = None
+    agent_commission_percent: Decimal | None = Field(None, **_PCT)
+    customer_rating: int | None = Field(None, ge=0, le=5)
     other_details: str | None = None
     remarks: str | None = None
     customer_portal_enabled: bool | None = None

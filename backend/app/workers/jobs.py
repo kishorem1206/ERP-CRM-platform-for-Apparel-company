@@ -11,6 +11,8 @@ from datetime import datetime, timezone
 
 from sqlalchemy import text
 
+from app.utils.dates import business_today
+
 
 async def refresh_inventory_balance():
     from app.db.session import AsyncSessionLocal
@@ -99,11 +101,11 @@ async def check_overdue_payments():
                     inv.balance_amount
                 FROM invoices inv
                 JOIN customers c ON c.id = inv.customer_id
-                WHERE inv.due_date < CURRENT_DATE
+                WHERE inv.due_date < CAST(:today AS date)
                   AND inv.balance_amount > 0
                   AND inv.status IN ('unpaid', 'partial', 'overdue')
                 ORDER BY inv.due_date ASC
-            """))
+            """), {"today": business_today()})
             rows = result.mappings().all()
             if not rows:
                 return
@@ -156,10 +158,10 @@ async def check_production_delays():
                     pl.status
                 FROM production_lots pl
                 LEFT JOIN styles s ON s.id = pl.style_id
-                WHERE pl.delivery_date < CURRENT_DATE
+                WHERE pl.delivery_date < CAST(:today AS date)
                   AND pl.status NOT IN ('completed', 'cancelled')
                 ORDER BY pl.delivery_date ASC
-            """))
+            """), {"today": business_today()})
             rows = result.mappings().all()
             if not rows:
                 return
@@ -261,9 +263,9 @@ async def check_job_work_challans():
                 WHERE pc.status <> 'cancelled'
                   AND pc.bill_received = false
                   AND COALESCE(pc.in_date, pc.out_date)
-                      < CURRENT_DATE - make_interval(days => co.bill_alert_days)
+                      < CAST(:today AS date) - make_interval(days => co.bill_alert_days)
                 ORDER BY reference_date ASC
-            """))).mappings().all()
+            """), {"today": business_today()})).mappings().all()
 
             by_company = defaultdict(list)
             for r in bill_pending:

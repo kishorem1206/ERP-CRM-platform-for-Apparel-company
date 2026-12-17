@@ -1,5 +1,6 @@
 "use client";
 import { StatusBadge } from "@/components/shared/status-badge";
+import { COMPANY_FIELD_MAX, checkCompanyFields } from "@/lib/company-fields";
 
 export function formatDateTime(iso: string | null | undefined): string {
   if (!iso) return "—";
@@ -20,6 +21,13 @@ export const COMPANY_FIELDS: { key: string; label: string; required?: boolean; m
   { key: "email", label: "Company email" },
   { key: "website", label: "Website" },
 ];
+
+/** The first problem with the company fields, or null (same checks as the server). */
+export function companyFieldsError(form: Record<string, string | null | undefined>): string | null {
+  return checkCompanyFields(form, COMPANY_FIELDS);
+}
+
+export const FIELD_MAX = COMPANY_FIELD_MAX;
 
 export const inputClass =
   "w-full border rounded-md px-3 py-2 text-sm bg-background outline-none focus:ring-2 focus:ring-primary/30";

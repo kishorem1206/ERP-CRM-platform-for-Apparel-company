@@ -3,7 +3,11 @@ from datetime import date, datetime
 from decimal import Decimal
 from uuid import UUID
 
-from pydantic import BaseModel, Field, field_validator
+from pydantic import BaseModel, Field, field_validator, model_validator
+
+from app.schemas.company_details import (
+    clean_email, clean_gstin, clean_ifsc, clean_pan, clean_phone, clean_pincode, pan_matches_gstin,
+)
 
 
 # ── Vendor ──────────────────────────────────────────────────────────────────
@@ -58,6 +62,17 @@ class VendorContactCreate(BaseModel):
     name: str = Field(min_length=1, max_length=100)
     phone: str | None = Field(default=None, max_length=20)
     email: str | None = Field(default=None, max_length=150)
+
+    @field_validator("phone")
+    @classmethod
+    def _phone(cls, v):
+        return clean_phone(v)
+
+    @field_validator("email")
+    @classmethod
+    def _email(cls, v):
+        return clean_email(v)
+
     designation: str | None = Field(default=None, max_length=100)
     notes: str | None = None
     is_primary: bool = False
@@ -67,6 +82,12 @@ class VendorBankDetailCreate(BaseModel):
     bank_name: str | None = Field(default=None, max_length=100)
     account_number: str | None = Field(default=None, max_length=30)
     ifsc: str | None = Field(default=None, max_length=11)
+
+    @field_validator("ifsc")
+    @classmethod
+    def _ifsc(cls, v):
+        return clean_ifsc(v)
+
     account_name: str | None = Field(default=None, max_length=100)
     branch: str | None = Field(default=None, max_length=100)
     notes: str | None = None
@@ -77,13 +98,46 @@ class VendorTypeCreate(BaseModel):
     name: str = Field(min_length=1, max_length=60)
 
 
-class VendorCreate(BaseModel):
-    code: str
-    name: str | None = None   # blank -> the primary contact's name
-    gstin: str | None = None
-    pan: str | None = None
-    vendor_type: str = "supplier"
-    payment_terms: int = 30
+class _VendorRules(BaseModel):
+    """Vendor details are checked like company details: the vendor's GSTIN (its state)
+    decides intra- or inter-state GST on its GRNs."""
+
+    @field_validator("gstin", check_fields=False)
+    @classmethod
+    def _gstin(cls, v):
+        return clean_gstin(v)
+
+    @field_validator("pan", check_fields=False)
+    @classmethod
+    def _pan(cls, v):
+        return clean_pan(v)
+
+    @field_validator("pincode", check_fields=False)
+    @classmethod
+    def _pincode(cls, v):
+        return clean_pincode(v)
+
+    @model_validator(mode="after")
+    def _pan_gstin(self):
+        pan_matches_gstin(getattr(self, "gstin", None), getattr(self, "pan", None))
+        return self
+
+
+class VendorCreate(_VendorRules):
+    code: str = Field(min_length=1, max_length=30)
+    name: str | None = Field(None, max_length=300)   # blank -> the primary contact's name
+    gstin: str | None = Field(None, max_length=20)
+    pan: str | None = Field(None, max_length=20)
+    vendor_type: str = Field("supplier", max_length=30)
+    payment_terms: int = Field(30, ge=0, le=365)
+
+    @field_validator("code")
+    @classmethod
+    def _code(cls, v):
+        v = v.strip()
+        if not v:
+            raise ValueError("Vendor code can't be blank")
+        return v
     supplies_product_types: list[str] | None = None
     address_line1: str | None = Field(default=None, max_length=200)
     address_line2: str | None = Field(default=None, max_length=200)
@@ -94,12 +148,12 @@ class VendorCreate(BaseModel):
     bank_details: list[VendorBankDetailCreate] = []
 
 
-class VendorUpdate(BaseModel):
-    name: str | None = None
-    gstin: str | None = None
-    pan: str | None = None
-    vendor_type: str | None = None
-    payment_terms: int | None = None
+class VendorUpdate(_VendorRules):
+    name: str | None = Field(None, max_length=300)
+    gstin: str | None = Field(None, max_length=20)
+    pan: str | None = Field(None, max_length=20)
+    vendor_type: str | None = Field(None, max_length=30)
+    payment_terms: int | None = Field(None, ge=0, le=365)
     is_active: bool | None = None
     supplies_product_types: list[str] | None = None
     address_line1: str | None = Field(default=None, max_length=200)

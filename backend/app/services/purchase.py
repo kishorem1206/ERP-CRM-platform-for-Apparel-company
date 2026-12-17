@@ -9,6 +9,7 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
+from app.utils.search import like_contains
 from app.domain.business_rules import BusinessRulesError
 from app.models.inventory import InventoryTransaction
 from app.models.master import Product, ProductVariant
@@ -157,7 +158,8 @@ class PurchaseService:
         if vendor_type:
             q = q.where(Vendor.vendor_type == vendor_type)
         if search:
-            q = q.where(Vendor.name.ilike(f"%{search}%") | Vendor.code.ilike(f"%{search}%"))
+            pat = like_contains(search.strip())   # % and _ taken literally
+            q = q.where(Vendor.name.ilike(pat, escape="\\") | Vendor.code.ilike(pat, escape="\\"))
 
         total_result = await self.db.execute(select(func.count()).select_from(q.subquery()))
         total = total_result.scalar() or 0
@@ -318,6 +320,7 @@ class PurchaseService:
         vendor_id: UUID | None = None,
         page: int = 1,
         page_size: int = 50,
+        search: str | None = None,
     ) -> tuple[list[PurchaseOrder], int]:
         q = (
             select(PurchaseOrder)
@@ -328,6 +331,10 @@ class PurchaseService:
             q = q.where(PurchaseOrder.status == status)
         if vendor_id:
             q = q.where(PurchaseOrder.vendor_id == vendor_id)
+        if search and search.strip():
+            pat = like_contains(search.strip())
+            q = q.where(PurchaseOrder.po_number.ilike(pat, escape="\\") | PurchaseOrder.vendor_id.in_(
+                select(Vendor.id).where(Vendor.company_id == company_id, Vendor.name.ilike(pat, escape="\\"))))
 
         total_result = await self.db.execute(select(func.count()).select_from(q.subquery()))
         total = total_result.scalar() or 0
@@ -695,6 +702,7 @@ class PurchaseService:
         vendor_id: UUID | None = None,
         page: int = 1,
         page_size: int = 50,
+        search: str | None = None,
     ) -> tuple[list[PurchaseEntry], int]:
         q = (
             select(PurchaseEntry)
@@ -705,6 +713,13 @@ class PurchaseService:
             q = q.where(PurchaseEntry.status == status)
         if vendor_id:
             q = q.where(PurchaseEntry.vendor_id == vendor_id)
+        if search and search.strip():
+            pat = like_contains(search.strip())
+            q = q.where(
+                PurchaseEntry.entry_number.ilike(pat, escape="\\")
+                | PurchaseEntry.invoice_number.ilike(pat, escape="\\")
+                | PurchaseEntry.vendor_id.in_(select(Vendor.id).where(
+                    Vendor.company_id == company_id, Vendor.name.ilike(pat, escape="\\"))))
 
         total_result = await self.db.execute(select(func.count()).select_from(q.subquery()))
         total = total_result.scalar() or 0

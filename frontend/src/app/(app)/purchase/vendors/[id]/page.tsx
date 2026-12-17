@@ -5,6 +5,7 @@ import { useState } from "react";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { ArrowLeft, Pencil, X } from "lucide-react";
 import api from "@/lib/api";
+import { errorStatus, retryUnlessClientError } from "@/lib/api-error";
 import { ModalPortal } from "@/components/shared/modal-portal";
 import { SearchableSelect } from "@/components/shared/searchable-select";
 import { Can } from "@/lib/permissions";
@@ -96,7 +97,7 @@ function EditVendorModal({ id, vendor, onClose }: { id: string; vendor: VendorDe
           >
             <div>
               <label className="text-xs font-medium text-muted-foreground">Vendor Name</label>
-              <input value={form.name} onChange={set("name")} placeholder="Optional — the main contact's name is used"
+              <input aria-label="Vendor Name" value={form.name} onChange={set("name")} placeholder="Optional — the main contact's name is used"
                 className="mt-1 w-full rounded border border-input bg-background px-3 py-1.5 text-sm focus:outline-none focus:ring-2 focus:ring-ring" />
             </div>
             <div className="grid grid-cols-2 gap-3">
@@ -125,20 +126,20 @@ function EditVendorModal({ id, vendor, onClose }: { id: string; vendor: VendorDe
             <div className="grid grid-cols-2 gap-3">
               <div>
                 <label className="text-xs font-medium text-muted-foreground">GSTIN</label>
-                <input value={form.gstin} onChange={set("gstin")}
+                <input aria-label="GSTIN" value={form.gstin} onChange={set("gstin")}
                   className="mt-1 w-full rounded border border-input bg-background px-3 py-1.5 text-sm focus:outline-none focus:ring-2 focus:ring-ring"
                   placeholder="22AAAAA0000A1Z5" />
               </div>
               <div>
                 <label className="text-xs font-medium text-muted-foreground">PAN</label>
-                <input value={form.pan} onChange={set("pan")}
+                <input aria-label="PAN" value={form.pan} onChange={set("pan")}
                   className="mt-1 w-full rounded border border-input bg-background px-3 py-1.5 text-sm focus:outline-none focus:ring-2 focus:ring-ring"
                   placeholder="AAAAA0000A" />
               </div>
             </div>
             <div>
               <label className="text-xs font-medium text-muted-foreground">Payment Terms (days)</label>
-              <input type="number" min="0" value={form.payment_terms} onChange={set("payment_terms")}
+              <input aria-label="Payment Terms (days)" type="number" min="0" value={form.payment_terms} onChange={set("payment_terms")}
                 className="mt-1 w-full rounded border border-input bg-background px-3 py-1.5 text-sm focus:outline-none focus:ring-2 focus:ring-ring" />
             </div>
             <SuppliesPicker value={form.supplies} onChange={(v) => setForm((f) => ({ ...f, supplies: v }))} />
@@ -165,10 +166,12 @@ export default function VendorDetailPage() {
   const { id } = useParams<{ id: string }>();
   const [showEdit, setShowEdit] = useState(false);
   const typeLabel = useVendorTypeLabel();
-  const { data, isLoading, isError } = useQuery({
+  const { data, isLoading, isError, error } = useQuery({
     queryKey: ["vendor-detail", id],
     queryFn: () => api.get(`/purchase/vendors/${id}`).then((r) => r.data.data as VendorDetail),
+    retry: retryUnlessClientError,
   });
+  const notFound = errorStatus(error) === 404;
 
   const card = "rounded-2xl border border-border bg-card p-5";
   const label = "text-[11px] font-semibold uppercase tracking-wider text-muted-foreground";
@@ -202,7 +205,9 @@ export default function VendorDetailPage() {
       </div>
 
       {isError ? (
-        <div className={card + " text-sm text-muted-foreground"}>This vendor could not be loaded.</div>
+        <div className={card + " text-sm text-muted-foreground"} role="alert">
+          {notFound ? "Vendor not found. It may belong to another company, or the link is wrong." : "This vendor could not be loaded."}
+        </div>
       ) : data && (
         <>
           <div className="grid grid-cols-2 gap-3 md:grid-cols-5">

@@ -7,6 +7,7 @@ import api from "@/lib/api";
 import { DataTable, Column } from "@/components/shared/data-table";
 import { ModalPortal } from "@/components/shared/modal-portal";
 import { Can } from "@/lib/permissions";
+import { parseApiError } from "@/lib/api-error";
 
 const INDIGO   = "#0049A7";
 const LAVENDER = "#0F78FF";
@@ -53,12 +54,18 @@ export default function RolesPage() {
     },
   });
 
+  // Deleting asks first; a role that users still have is refused by the server (with the reason shown).
+  const [confirmDelete, setConfirmDelete] = useState<RoleRow | null>(null);
+  const [pageError, setPageError] = useState("");
   const deleteMut = useMutation({
     mutationFn: (id: string) => api.delete(`/admin/roles/${id}`),
     onSuccess: () => {
       qc.invalidateQueries({ queryKey: ["admin-roles"] });
       qc.invalidateQueries({ queryKey: ["admin-roles-list"] });
+      setConfirmDelete(null);
+      setPageError("");
     },
+    onError: (e: unknown) => { setConfirmDelete(null); setPageError(parseApiError(e, "Could not delete the role.")); },
   });
 
   const columns: Column<RoleRow>[] = [
@@ -98,9 +105,10 @@ export default function RolesPage() {
           </Link>
           {!r.is_system && (
             <Can perm="admin.roles"><button
-              onClick={() => deleteMut.mutate(r.id)}
+              onClick={() => setConfirmDelete(r)}
               className="p-1 rounded-lg hover:bg-violet-50 dark:hover:bg-violet-950/30 text-violet-500 transition-colors"
               title="Delete"
+              aria-label={`Delete ${r.name}`}
             >
               <Trash2 className="h-3.5 w-3.5" />
             </button></Can>
@@ -132,6 +140,10 @@ export default function RolesPage() {
         </button></Can>
       </div>
 
+      {pageError && (
+        <div role="alert" className="rounded-2xl bg-violet-50 border border-violet-200 text-violet-700 px-4 py-3 text-sm">{pageError}</div>
+      )}
+
       {/* Table card */}
       <div className="bg-card border border-border rounded-2xl overflow-hidden">
         <div className="flex items-center justify-between px-6 py-4 border-b border-border">
@@ -159,14 +171,14 @@ export default function RolesPage() {
             </div>
             {error && <div className="rounded-xl bg-violet-50 border border-violet-200 text-violet-700 px-3 py-2 text-sm">{error}</div>}
             <div>
-              <label className="block text-xs font-medium mb-1 text-muted-foreground">Role Name *</label>
-              <input value={name} onChange={(e) => setName(e.target.value)}
+              <label htmlFor="role-name" className="block text-xs font-medium mb-1 text-muted-foreground">Role Name *</label>
+              <input id="role-name" maxLength={100} value={name} onChange={(e) => setName(e.target.value)}
                 className="w-full border rounded-xl px-3 py-2 text-sm bg-background focus:outline-none focus:ring-2 focus:ring-primary/40"
                 placeholder="e.g. Warehouse Manager" />
             </div>
             <div>
-              <label className="block text-xs font-medium mb-1 text-muted-foreground">Description</label>
-              <input value={desc} onChange={(e) => setDesc(e.target.value)}
+              <label htmlFor="role-desc" className="block text-xs font-medium mb-1 text-muted-foreground">Description</label>
+              <input id="role-desc" maxLength={500} value={desc} onChange={(e) => setDesc(e.target.value)}
                 className="w-full border rounded-xl px-3 py-2 text-sm bg-background focus:outline-none focus:ring-2 focus:ring-primary/40"
                 placeholder="Optional description" />
             </div>
@@ -184,6 +196,26 @@ export default function RolesPage() {
             </div>
           </div>
         </div>
+        </ModalPortal>
+      )}
+
+      {confirmDelete && (
+        <ModalPortal>
+          <div className="fixed inset-0 z-50 flex items-center justify-center p-6 bg-black/40">
+            <div role="dialog" aria-label="Delete role" className="bg-card border border-border rounded-2xl shadow-xl w-full max-w-sm p-6 space-y-4">
+              <h2 className="font-semibold">Delete {confirmDelete.name}?</h2>
+              <p className="text-sm text-muted-foreground">
+                The role and its permissions are removed. A role that users still have can&apos;t be deleted; give them another role first.
+              </p>
+              <div className="flex justify-end gap-2">
+                <button onClick={() => setConfirmDelete(null)} className="px-3 py-2 rounded-xl border text-sm">Keep</button>
+                <button onClick={() => deleteMut.mutate(confirmDelete.id)} disabled={deleteMut.isPending}
+                  className="px-3 py-2 rounded-xl text-sm font-semibold text-white bg-red-600 disabled:opacity-50">
+                  {deleteMut.isPending ? "Deleting…" : "Delete"}
+                </button>
+              </div>
+            </div>
+          </div>
         </ModalPortal>
       )}
     </div>

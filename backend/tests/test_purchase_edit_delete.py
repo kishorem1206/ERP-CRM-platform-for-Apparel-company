@@ -114,7 +114,7 @@ def test_po_delete_hides_it_and_needs_the_permission():
         r = await c.delete(f"{API}/purchase/orders/{po['id']}", headers=w.B)
         assert r.status_code == 200, r.text
         assert (await c.get(f"{API}/purchase/orders/{po['id']}", headers=w.B)).status_code == 404
-        listed = (await c.get(f"{API}/purchase/orders?page_size=500", headers=w.B)).json()["data"]
+        listed = (await c.get(f"{API}/purchase/orders?page_size=200", headers=w.B)).json()["data"]
         assert po["id"] not in {p["id"] for p in listed}
         # Kept for the record, and its number is not given out again.
         assert (await conn.execute(text("SELECT deleted_at IS NOT NULL FROM purchase_orders WHERE id = :i"), {"i": po["id"]})).scalar()

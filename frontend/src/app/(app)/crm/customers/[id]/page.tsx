@@ -43,14 +43,15 @@ function SectionTitle({ icon: Icon, label, eyebrow }: { icon: React.ElementType;
   );
 }
 
+// The label wraps its input, so each field is named for screen readers and clicking the label focuses it.
 function Field({ label, required, children }: { label: string; required?: boolean; children: React.ReactNode }) {
   return (
-    <div>
-      <label className="block text-xs font-medium text-muted-foreground mb-1">
+    <label className="block">
+      <span className="block text-xs font-medium text-muted-foreground mb-1">
         {label}{required && <span className="text-destructive ml-0.5">*</span>}
-      </label>
+      </span>
       {children}
-    </div>
+    </label>
   );
 }
 

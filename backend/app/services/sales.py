@@ -8,6 +8,7 @@ from sqlalchemy import cast, func, Numeric, or_, select, text
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
+from app.utils.search import like_contains
 from app.domain.business_rules import business_rules, BusinessRulesError
 from app.models.sales import (
     Customer, CustomerAddress, CustomerContact, CustomerDetail,
@@ -102,7 +103,8 @@ class SalesService:
         if active_only:
             q = q.where(Customer.is_active.is_(True))
         if search:
-            q = q.where(Customer.legal_name.ilike(f"%{search}%") | Customer.code.ilike(f"%{search}%"))
+            pat = like_contains(search.strip())   # % and _ taken literally
+            q = q.where(Customer.legal_name.ilike(pat, escape="\\") | Customer.code.ilike(pat, escape="\\"))
 
         total = (await self.db.execute(select(func.count()).select_from(q.subquery()))).scalar() or 0
         q = q.order_by(Customer.code).offset((page - 1) * page_size).limit(page_size)

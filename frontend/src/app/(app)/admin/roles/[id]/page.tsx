@@ -4,7 +4,8 @@ import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { ArrowLeft, Save } from "lucide-react";
 import Link from "next/link";
 import api from "@/lib/api";
-import { Can } from "@/lib/permissions";
+import { Can, usePermissions } from "@/lib/permissions";
+import { parseApiError } from "@/lib/api-error";
 
 const INDIGO   = "#0049A7";
 const LAVENDER = "#0F78FF";
@@ -26,6 +27,9 @@ export default function RoleDetailPage({ params }: { params: { id: string } }) {
   const qc = useQueryClient();
   const [selected, setSelected] = useState<Set<string>>(new Set());
   const [success, setSuccess] = useState("");
+  const [error, setError] = useState("");
+  // Only permissions the user holds can be given (the server checks it too).
+  const { can } = usePermissions();
 
   const { data: allPerms } = useQuery<Permission[]>({
     queryKey: ["admin-permissions"],
@@ -66,8 +70,10 @@ export default function RoleDetailPage({ params }: { params: { id: string } }) {
       qc.invalidateQueries({ queryKey: ["admin-roles"] });
       qc.invalidateQueries({ queryKey: ["admin-role-perms", id] });
       setSuccess("Permissions saved.");
+      setError("");
       setTimeout(() => setSuccess(""), 3000);
     },
+    onError: (e: unknown) => { setSuccess(""); setError(parseApiError(e, "Could not save the permissions.")); },
   });
 
   const role = (roles as { id: string; name: string; is_system: boolean }[] | undefined)?.find(
@@ -78,7 +84,7 @@ export default function RoleDetailPage({ params }: { params: { id: string } }) {
   function toggleModule(module: string, perms: Permission[], checked: boolean) {
     setSelected((prev) => {
       const next = new Set(prev);
-      perms.forEach((p) => (checked ? next.add(p.id) : next.delete(p.id)));
+      perms.filter((p) => can(p.code)).forEach((p) => (checked ? next.add(p.id) : next.delete(p.id)));
       return next;
     });
   }
@@ -104,9 +110,15 @@ export default function RoleDetailPage({ params }: { params: { id: string } }) {
       </div>
 
       {success && (
-        <div className="rounded-2xl bg-blue-50 dark:bg-blue-950/30 border border-blue-200 text-blue-800 dark:text-blue-400 px-4 py-3 text-sm">
+        <div role="status" className="rounded-2xl bg-blue-50 dark:bg-blue-950/30 border border-blue-200 text-blue-800 dark:text-blue-400 px-4 py-3 text-sm">
           {success}
         </div>
+      )}
+      {error && (
+        <div role="alert" className="rounded-2xl bg-violet-50 border border-violet-200 text-violet-700 px-4 py-3 text-sm">{error}</div>
+      )}
+      {!role?.is_system && (
+        <p className="text-xs text-muted-foreground">You can give only permissions you have yourself; the others are locked.</p>
       )}
 
       {/* Permission group cards */}
@@ -134,12 +146,14 @@ export default function RoleDetailPage({ params }: { params: { id: string } }) {
                 {perms.map((p) => (
                   <label
                     key={p.id}
-                    className="flex items-start gap-3 px-6 py-3 hover:bg-muted/20 cursor-pointer"
+                    className={`flex items-start gap-3 px-6 py-3 hover:bg-muted/20 ${can(p.code) ? "cursor-pointer" : "opacity-60"}`}
+                    title={can(p.code) ? undefined : "You don't have this permission, so you can't give it"}
                   >
                     <input
                       type="checkbox"
                       checked={selected.has(p.id)}
-                      disabled={role?.is_system}
+                      disabled={role?.is_system || !can(p.code)}
+                      aria-label={p.code}
                       onChange={(e) =>
                         setSelected((prev) => {
                           const next = new Set(prev);

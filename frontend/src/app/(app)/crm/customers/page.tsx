@@ -136,6 +136,7 @@ export default function CustomersPage() {
           <input
             className="rounded-xl border border-input bg-background pl-8 pr-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-ring"
             placeholder="Search customers…"
+            aria-label="Search customers"
             value={search}
             onChange={(e) => { setSearch(e.target.value); setPage(1); }}
           />

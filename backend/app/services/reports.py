@@ -754,10 +754,11 @@ class ReportsService:
             customer_names = {r[0]: r[1] for r in res}
 
         rows = []
+        wastage = await svc.default_wastage_pct(company_id)
         for lot in lots:
             lot_date = lot.created_at.astimezone(BUSINESS_TZ).date() if lot.created_at else None
             selling_prices = await svc.resolve_selling_prices(lot)
-            s = compute_lot_cost_summary(lot, selling_prices)
+            s = compute_lot_cost_summary(lot, selling_prices, wastage)
             rows.append({
                 "id": lot.id,
                 "lot_number": lot.lot_number,

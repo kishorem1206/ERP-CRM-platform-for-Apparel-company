@@ -87,7 +87,7 @@ async def build_lot_report_data(
     business calculation happens here beyond the two reused functions above.
     """
     selling_prices = await svc.resolve_selling_prices(lot)
-    cost_summary = compute_lot_cost_summary(lot, selling_prices)
+    cost_summary = compute_lot_cost_summary(lot, selling_prices, await svc.default_wastage_pct(company_id))
 
     company = (await db.execute(select(Company).where(Company.id == company_id))).scalar_one_or_none()
 

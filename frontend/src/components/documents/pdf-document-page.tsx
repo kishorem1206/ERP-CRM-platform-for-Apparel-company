@@ -123,7 +123,7 @@ export function PdfDocumentPage({
         </div>
         <div className="flex flex-wrap items-center gap-2">
         {actions}
-        <a
+        {!error && <a
           href={src ?? undefined}
           download={downloadName}
           aria-disabled={!src}
@@ -131,7 +131,7 @@ export function PdfDocumentPage({
           style={{ background: INDIGO }}
         >
           <Download className="h-4 w-4" /> Download PDF
-        </a>
+        </a>}
         </div>
       </div>
 

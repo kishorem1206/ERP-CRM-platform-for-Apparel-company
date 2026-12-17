@@ -65,12 +65,13 @@ export function VendorTypeSelect({ value, onChange, accent }: { value: string; o
   );
 }
 
+// The label wraps its input, so each field is named for screen readers and clicking the label focuses it.
 function Field({ label, children, className = "" }: { label: string; children: React.ReactNode; className?: string }) {
   return (
-    <div className={className}>
-      <label className="text-[11px] font-medium text-muted-foreground">{label}</label>
+    <label className={`block ${className}`}>
+      <span className="text-[11px] font-medium text-muted-foreground">{label}</span>
       <div className="mt-0.5">{children}</div>
-    </div>
+    </label>
   );
 }
 

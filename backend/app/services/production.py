@@ -8,6 +8,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
 from app.domain.business_rules import BusinessRulesError, business_rules
+from app.models.company import Company
 from app.models.inventory import InventoryLot, InventoryTransaction
 from app.models.master import Colour, Product, ProductVariant, Size, Unit
 from app.models.production import (
@@ -270,6 +271,7 @@ def _material_components(lot: ProductionLot) -> list[LotCostComponentOut]:
 
 def compute_lot_cost_summary(
     lot: ProductionLot, selling_prices: dict[UUID, tuple[Decimal, str]] | None = None,
+    default_wastage_pct: Decimal | None = None,
 ) -> LotCostSummaryOut:
     """Deterministic LOT cost + profitability aggregation: Material, Wastage,
     Fabric Processing, one row per actual production stage (dynamic — never
@@ -294,7 +296,9 @@ def compute_lot_cost_summary(
     )
     material_components = _material_components(lot)
 
-    wastage_pct = DEFAULT_WASTAGE_PCT
+    # The company's Fabric Variance % (Company Settings), else the 3% fallback.
+    base_wastage = default_wastage_pct if default_wastage_pct is not None else DEFAULT_WASTAGE_PCT
+    wastage_pct = base_wastage
     fabrics = lot.style.fabrics if lot.style else []
     fabrics_with_excess = [f for f in fabrics if f.excess_pct is not None]
     if len(fabrics) == 1 and fabrics_with_excess:
@@ -352,7 +356,7 @@ def compute_lot_cost_summary(
         *material_components,
         _cost_component(
             "Wastage / Tolerance", None, wastage_amount,
-            f"{wastage_pct}% applied" + ("" if fabrics_with_excess and len(fabrics) == 1 else f" (default — {DEFAULT_WASTAGE_PCT}% general tolerance)"),
+            f"{wastage_pct}% applied" + ("" if fabrics_with_excess and len(fabrics) == 1 else f" (company default — {base_wastage}% fabric variance)"),
         ),
         _cost_component("Fabric Processing", None, fabric_processing_cost),
         *process_components,
@@ -1604,7 +1608,7 @@ class ProductionService:
             summary = self.build_lot_production_summary(lot)
             bom = await self.build_lot_bom(lot)
             selling_prices = await self.resolve_selling_prices(lot)
-            cost = compute_lot_cost_summary(lot, selling_prices)
+            cost = compute_lot_cost_summary(lot, selling_prices, await self.default_wastage_pct(company_id))
             dispatched_qty, returned_qty = await self._dispatch_reconciliation(lot)
 
             cost_planned = cost.total_planned or Decimal("0")
@@ -1814,6 +1818,7 @@ class ProductionService:
         # cause of a downstream stage showing the LOT quantity instead of the
         # previous stage's actual accepted quantity.
         created_stages: list[ProductionStage] = []
+        company_wastage = await self.default_wastage_pct(company_id)
         if style and style.processes:
             for i, proc in enumerate(sorted((p for p in style.processes if p.is_enabled), key=lambda p: p.seq)):
                 stage_time = now + timedelta(milliseconds=i)
@@ -1821,7 +1826,8 @@ class ProductionService:
                     production_lot_id=lot.id, style_process_id=proc.id,
                     stage_type=self._infer_stage_type(proc.process_name),
                     stage_name=proc.process_name, planned_qty=body.planned_qty if i == 0 else None,
-                    tolerance_pct=proc.tolerance_pct, input_unit=proc.input_unit,
+                    tolerance_pct=proc.tolerance_pct if proc.tolerance_pct is not None else company_wastage,
+                    input_unit=proc.input_unit,
                     output_unit=proc.output_unit, conversion_rule=proc.conversion_rule,
                     min_rate=proc.min_rate, max_rate=proc.max_rate, planned_rate=proc.planned_rate,
                     created_at=stage_time, updated_at=stage_time,
@@ -2273,6 +2279,11 @@ class ProductionService:
             .options(*_STAGE_OUT_LOADS)
         )
         return result.scalar_one()
+
+    async def default_wastage_pct(self, company_id: UUID) -> Decimal:
+        """The company's Fabric Variance % (Company Settings): its default wastage tolerance."""
+        v = (await self.db.execute(select(Company.fabric_variance_pct).where(Company.id == company_id))).scalar()
+        return Decimal(str(v)) if v is not None else DEFAULT_WASTAGE_PCT
 
     async def fabric_blockers(self, lot: ProductionLot) -> list[str]:
         """Why garment work can't start on this lot yet (spec §33). Empty
@@ -3709,7 +3720,8 @@ class ProductionService:
         full_lot = await self.get_lot(lot_id, company_id)
         if full_lot is None:
             return
-        per_piece = compute_lot_cost_summary(full_lot).cost_per_first_quality_piece
+        per_piece = compute_lot_cost_summary(
+            full_lot, default_wastage_pct=await self.default_wastage_pct(company_id)).cost_per_first_quality_piece
         if per_piece is not None:
             await self._sync_product_pricing(full_lot, cost_price=per_piece)
         elif fallback_product_id is not None:

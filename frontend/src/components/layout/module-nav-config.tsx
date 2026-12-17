@@ -159,12 +159,13 @@ export const MODULE_NAV: ModuleNavEntry[] = [
   },
   {
     key: "admin", label: "Admin", href: "/admin", icon: Settings,
-    permission: ["admin.users", "admin.roles", "admin.settings"],
+    // Each item only for users who can open it; the menu shows for any of them.
+    permission: ["admin.users", "admin.roles", "admin.settings", "master_data.view"],
     items: [
-      { label: "Company Settings", href: "/admin/company", icon: Building2 },
-      { label: "Master Data", href: "/admin/master-data", icon: Database },
-      { label: "User Management", href: "/admin/users", icon: Users },
-      { label: "Roles & Permissions", href: "/admin/roles", icon: Shield },
+      { label: "Company Settings", href: "/admin/company", icon: Building2, permission: "admin.settings" },
+      { label: "Master Data", href: "/admin/master-data", icon: Database, permission: "master_data.view" },
+      { label: "User Management", href: "/admin/users", icon: Users, permission: "admin.users" },
+      { label: "Roles & Permissions", href: "/admin/roles", icon: Shield, permission: "admin.roles" },
     ],
   },
 ];

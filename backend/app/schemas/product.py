@@ -5,7 +5,7 @@ from decimal import Decimal
 from typing import Optional
 from uuid import UUID
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, model_validator
 
 
 PRODUCT_TYPES = ["finished_good", "yarn", "fabric", "trim", "packing", "raw_material"]
@@ -166,25 +166,41 @@ class ColourOut(BaseModel):
     model_config = {"from_attributes": True}
 
 
-class ProcessMasterCreate(BaseModel):
-    name: str
-    default_unit: Optional[str] = None
-    default_tolerance_pct: Optional[Decimal] = None
-    default_min_rate: Optional[Decimal] = None
-    default_max_rate: Optional[Decimal] = None
-    default_planned_rate: Optional[Decimal] = None
-    sort_order: int = 0
+class _ProcessBand(BaseModel):
+    """A process's defaults: rates not negative, min ≤ max, planned within the band, tolerance 0–100%."""
+
+    @model_validator(mode="after")
+    def _band(self):
+        lo, hi, plan = self.default_min_rate, self.default_max_rate, self.default_planned_rate
+        if lo is not None and hi is not None and lo > hi:
+            raise ValueError(f"The minimum rate (₹{lo}) is above the maximum (₹{hi})")
+        if plan is not None and ((lo is not None and plan < lo) or (hi is not None and plan > hi)):
+            raise ValueError("The planned rate should be within the minimum and maximum")
+        return self
+
+
+_RATE = dict(ge=0, le=10_000_000)
+
+
+class ProcessMasterCreate(_ProcessBand):
+    name: str = Field(max_length=100)
+    default_unit: Optional[str] = Field(None, max_length=30)
+    default_tolerance_pct: Optional[Decimal] = Field(None, ge=0, le=100)
+    default_min_rate: Optional[Decimal] = Field(None, **_RATE)
+    default_max_rate: Optional[Decimal] = Field(None, **_RATE)
+    default_planned_rate: Optional[Decimal] = Field(None, **_RATE)
+    sort_order: int = Field(0, ge=0, le=10000)
     used_for: str = Field("garment", pattern="^(garment|fabric|both)$")
 
 
-class ProcessMasterUpdate(BaseModel):
-    name: Optional[str] = None
-    default_unit: Optional[str] = None
-    default_tolerance_pct: Optional[Decimal] = None
-    default_min_rate: Optional[Decimal] = None
-    default_max_rate: Optional[Decimal] = None
-    default_planned_rate: Optional[Decimal] = None
-    sort_order: Optional[int] = None
+class ProcessMasterUpdate(_ProcessBand):
+    name: Optional[str] = Field(None, max_length=100)
+    default_unit: Optional[str] = Field(None, max_length=30)
+    default_tolerance_pct: Optional[Decimal] = Field(None, ge=0, le=100)
+    default_min_rate: Optional[Decimal] = Field(None, **_RATE)
+    default_max_rate: Optional[Decimal] = Field(None, **_RATE)
+    default_planned_rate: Optional[Decimal] = Field(None, **_RATE)
+    sort_order: Optional[int] = Field(None, ge=0, le=10000)
     is_active: Optional[bool] = None
     used_for: Optional[str] = Field(None, pattern="^(garment|fabric|both)$")
 

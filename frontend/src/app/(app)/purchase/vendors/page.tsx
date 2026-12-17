@@ -139,7 +139,7 @@ function AddVendorModal({ onClose }: { onClose: () => void }) {
         >
           <div>
             <label className="text-xs font-medium text-muted-foreground">Vendor Name</label>
-            <input value={form.name}
+            <input aria-label="Vendor Name" value={form.name}
               onChange={(e) => {
                 const name = e.target.value;
                 setForm((f) => ({ ...f, name, code: f.code || autoCode(name) }));
@@ -151,7 +151,7 @@ function AddVendorModal({ onClose }: { onClose: () => void }) {
             <div>
               <label className="text-xs font-medium text-muted-foreground">Code</label>
               <div className="flex gap-1 mt-1">
-                <input value={form.code} onChange={set("code")}
+                <input aria-label="Code" value={form.code} onChange={set("code")}
                   className="w-full rounded border border-input bg-background px-3 py-1.5 text-sm focus:outline-none focus:ring-2 focus:ring-ring"
                   placeholder="Made for you if left blank" />
                 <button type="button"
@@ -173,20 +173,20 @@ function AddVendorModal({ onClose }: { onClose: () => void }) {
           <div className="grid grid-cols-2 gap-3">
             <div>
               <label className="text-xs font-medium text-muted-foreground">GSTIN</label>
-              <input value={form.gstin} onChange={set("gstin")}
+              <input aria-label="GSTIN" value={form.gstin} onChange={set("gstin")}
                 className="mt-1 w-full rounded border border-input bg-background px-3 py-1.5 text-sm focus:outline-none focus:ring-2 focus:ring-ring"
                 placeholder="22AAAAA0000A1Z5" />
             </div>
             <div>
               <label className="text-xs font-medium text-muted-foreground">PAN</label>
-              <input value={form.pan} onChange={set("pan")}
+              <input aria-label="PAN" value={form.pan} onChange={set("pan")}
                 className="mt-1 w-full rounded border border-input bg-background px-3 py-1.5 text-sm focus:outline-none focus:ring-2 focus:ring-ring"
                 placeholder="AAAAA0000A" />
             </div>
           </div>
           <div>
             <label className="text-xs font-medium text-muted-foreground">Payment Terms (days)</label>
-            <input type="number" min="0" value={form.payment_terms} onChange={set("payment_terms")}
+            <input aria-label="Payment Terms (days)" type="number" min="0" value={form.payment_terms} onChange={set("payment_terms")}
               className="mt-1 w-full rounded border border-input bg-background px-3 py-1.5 text-sm focus:outline-none focus:ring-2 focus:ring-ring" />
           </div>
           <SuppliesPicker value={form.supplies} onChange={(v) => setForm((f) => ({ ...f, supplies: v }))} />
@@ -261,6 +261,7 @@ export default function VendorsPage() {
           <input
             className="rounded-lg border border-input bg-background pl-8 pr-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-ring"
             placeholder="Search vendors…"
+            aria-label="Search vendors"
             value={search}
             onChange={(e) => { setSearch(e.target.value); setPage(1); }}
           />

@@ -1,7 +1,9 @@
 """Purchase module endpoints: vendors, purchase orders, GRNs."""
 from uuid import UUID
 
-from fastapi import APIRouter, HTTPException
+from typing import Literal
+
+from fastapi import APIRouter, HTTPException, Query
 from sqlalchemy import func, select
 
 from app.api.v1.deps import AuthUser, DBSession
@@ -143,8 +145,8 @@ async def list_vendors(
     active_only: bool = True,
     vendor_type: str | None = None,
     search: str | None = None,
-    page: int = 1,
-    page_size: int = 50,
+    page: int = Query(1, ge=1),
+    page_size: int = Query(50, ge=1, le=1000),
 ):
     user.require("purchase.view")
     svc = PurchaseService(db)
@@ -164,10 +166,12 @@ async def create_vendor(body: VendorCreate, db: DBSession, user: AuthUser):
     user.require("purchase.create")
     svc = PurchaseService(db)
 
+    # One vendor per code, ignoring case and spaces at the ends.
     existing = await db.execute(
-        select(Vendor).where(Vendor.company_id == user.company_id, Vendor.code == body.code)
+        select(Vendor.id).where(Vendor.company_id == user.company_id,
+                                func.lower(func.trim(Vendor.code)) == body.code.lower())
     )
-    if existing.scalar_one_or_none():
+    if existing.first():
         raise HTTPException(409, f"Vendor code '{body.code}' already exists")
 
     vendor = await svc.create_vendor(body, user.company_id, user.user_id)
@@ -203,19 +207,25 @@ async def last_rate(product_id: UUID, db: DBSession, user: AuthUser, vendor_id: 
     return ApiResponse(success=True, data=await PurchaseService(db).last_rate(user.company_id, product_id, vendor_id))
 
 
+PO_STATUSES = Literal["draft", "approved", "partial", "received", "close_requested", "closed", "cancelled"]
+GRN_STATUSES = Literal["draft", "confirmed", "posted", "cancelled"]
+
+
 @router.get("/orders")
 async def list_purchase_orders(
     db: DBSession,
     user: AuthUser,
-    status: str | None = None,
+    status: PO_STATUSES | None = None,
     vendor_id: UUID | None = None,
-    page: int = 1,
-    page_size: int = 50,
+    search: str | None = Query(None, max_length=100),
+    page: int = Query(1, ge=1),
+    page_size: int = Query(50, ge=1, le=200),
 ):
+    """POs, newest first; `search` matches the PO number or the vendor's name."""
     user.require("purchase.view")
     svc = PurchaseService(db)
     orders, total = await svc.list_purchase_orders(
-        user.company_id, status=status, vendor_id=vendor_id, page=page, page_size=page_size,
+        user.company_id, status=status, vendor_id=vendor_id, page=page, page_size=page_size, search=search,
     )
     return ApiResponse(
         success=True,
@@ -335,15 +345,17 @@ async def reject_po_close(po_id: UUID, body: POCloseRequest, db: DBSession, user
 async def list_purchase_entries(
     db: DBSession,
     user: AuthUser,
-    status: str | None = None,
+    status: GRN_STATUSES | None = None,
     vendor_id: UUID | None = None,
-    page: int = 1,
-    page_size: int = 50,
+    search: str | None = Query(None, max_length=100),
+    page: int = Query(1, ge=1),
+    page_size: int = Query(50, ge=1, le=200),
 ):
+    """GRNs, newest first; `search` matches the GRN number, the vendor's invoice number or the vendor's name."""
     user.require("purchase.view")
     svc = PurchaseService(db)
     entries, total = await svc.list_purchase_entries(
-        user.company_id, status=status, vendor_id=vendor_id, page=page, page_size=page_size,
+        user.company_id, status=status, vendor_id=vendor_id, page=page, page_size=page_size, search=search,
     )
     return ApiResponse(
         success=True,

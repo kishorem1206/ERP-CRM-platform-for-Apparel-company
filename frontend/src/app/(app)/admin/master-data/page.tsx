@@ -197,11 +197,14 @@ function FieldInput({ field, value, onChange }: { field: FieldConfig; value: str
           value={/^#[0-9a-fA-F]{6}$/.test(value) ? value : "#94A3B8"}
           onChange={(e) => onChange(e.target.value)}
           className="w-8 h-8 rounded border border-input cursor-pointer p-0.5 bg-background"
+          aria-label={`${field.label} picker`}
         />
         <input
           value={value}
           onChange={(e) => onChange(e.target.value)}
           placeholder="#RRGGBB"
+          aria-label={field.label}
+          maxLength={7}
           className="w-24 rounded border border-input bg-background px-2 py-1.5 text-sm focus:outline-none focus:ring-2 focus:ring-ring"
         />
       </div>
@@ -214,6 +217,8 @@ function FieldInput({ field, value, onChange }: { field: FieldConfig; value: str
       value={value}
       onChange={(e) => onChange(e.target.value)}
       placeholder={field.placeholder}
+      aria-label={field.label}
+      min={field.type === "number" ? 0 : undefined}
       className={`rounded border border-input bg-background px-2 py-1.5 text-sm focus:outline-none focus:ring-2 focus:ring-ring ${field.width ?? "flex-1"}`}
     />
   );

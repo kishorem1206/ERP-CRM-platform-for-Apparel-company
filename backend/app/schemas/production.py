@@ -88,7 +88,7 @@ class StylePartOut(BaseModel):
 
 
 class StylePartCreate(BaseModel):
-    name: str
+    name: str = Field(max_length=100)
 
 
 class StylePartSizeIn(BaseModel):

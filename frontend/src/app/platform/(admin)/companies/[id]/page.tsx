@@ -3,12 +3,12 @@ import { useEffect, useState } from "react";
 import Link from "next/link";
 import { useParams } from "next/navigation";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { ArrowLeft, Ban, CheckCircle2, Pencil, RefreshCw } from "lucide-react";
+import { ArrowLeft, Ban, Check, CheckCircle2, Copy, KeyRound, Pencil, RefreshCw, ShieldOff } from "lucide-react";
 import platformApi, { platformError } from "@/lib/platform-api";
 import { DataTable, Column } from "@/components/shared/data-table";
 import { ModalShell } from "@/components/shared/modal-shell";
 import { StatusBadge } from "@/components/shared/status-badge";
-import { COMPANY_FIELDS, CompanyStatus, formatDateTime, inputClass } from "../shared";
+import { COMPANY_FIELDS, CompanyStatus, FIELD_MAX, companyFieldsError, formatDateTime, inputClass } from "../shared";
 
 type UserRow = Record<string, unknown> & {
   id: string;
@@ -17,6 +17,8 @@ type UserRow = Record<string, unknown> & {
   is_active: boolean;
   is_owner: boolean;
   must_change_password: boolean;
+  totp_enabled: boolean;
+  locked: boolean;
   last_login_at: string | null;
   roles: string[];
 };
@@ -38,10 +40,15 @@ export default function CompanyDetailPage() {
   const [error, setError] = useState<string | null>(null);
   const [setupOpen, setSetupOpen] = useState(false);
   const [setupResult, setSetupResult] = useState<string | null>(null);
+  // Helping a user who can't sign in: confirm first, then show a new password once.
+  const [userAction, setUserAction] = useState<{ kind: "password" | "2fa"; user: UserRow } | null>(null);
+  const [issued, setIssued] = useState<{ email: string; password: string } | null>(null);
+  const [copied, setCopied] = useState(false);
 
-  const { data: company, isLoading } = useQuery({
+  const { data: company, isLoading, isError, error: loadError, refetch } = useQuery({
     queryKey: ["platform-company", id],
     queryFn: async () => (await platformApi.get(`/companies/${id}`)).data.data as Company,
+    retry: (n, e) => (e as { response?: { status?: number } })?.response?.status !== 404 && n < 2,
   });
 
   useEffect(() => {
@@ -55,10 +62,31 @@ export default function CompanyDetailPage() {
     queryClient.invalidateQueries({ queryKey: ["platform-companies"] });
   };
 
+  const helpUser = useMutation({
+    mutationFn: async ({ kind, user }: { kind: "password" | "2fa"; user: UserRow }) => {
+      if (kind === "password") {
+        const d = (await platformApi.post(`/companies/${id}/users/${user.id}/temporary-password`)).data.data as { company: Company; temporary_password: string };
+        return { company: d.company, password: d.temporary_password, email: user.email };
+      }
+      return { company: (await platformApi.post(`/companies/${id}/users/${user.id}/turn-off-2fa`)).data.data as Company, password: null, email: user.email };
+    },
+    onSuccess: (res) => {
+      refresh(res.company);
+      setUserAction(null);
+      setCopied(false);
+      if (res.password) setIssued({ email: res.email, password: res.password });
+    },
+    onError: (err) => { setError(platformError(err, "Could not do that.")); setUserAction(null); },
+  });
+
   const save = useMutation({
-    mutationFn: async () => (await platformApi.patch(`/companies/${id}`, form)).data.data as Company,
+    mutationFn: async () => {
+      const problem = companyFieldsError(form);
+      if (problem) throw new Error(problem);
+      return (await platformApi.patch(`/companies/${id}`, form)).data.data as Company;
+    },
     onSuccess: (data) => { refresh(data); setEditing(false); setError(null); },
-    onError: (err) => setError(platformError(err, "Could not save.")),
+    onError: (err) => setError(err instanceof Error && !("response" in err) ? err.message : platformError(err, "Could not save.")),
   });
 
   const changeStatus = useMutation({
@@ -86,6 +114,20 @@ export default function CompanyDetailPage() {
     onError: (err) => { setError(platformError(err, "Could not apply the starter setup.")); setSetupOpen(false); },
   });
 
+  if (isError) {
+    const notFound = (loadError as { response?: { status?: number } })?.response?.status === 404;
+    return (
+      <div className="space-y-3">
+        <Link href="/platform/companies" className="inline-flex items-center gap-1 text-sm text-muted-foreground hover:underline">
+          <ArrowLeft className="w-4 h-4" /> Companies
+        </Link>
+        <p className="text-sm" role="alert">
+          {notFound ? "Company not found. It may have been removed, or the link is wrong." : platformError(loadError, "The company could not be loaded.")}
+          {!notFound && <button onClick={() => refetch()} className="ml-2 underline">Try again</button>}
+        </p>
+      </div>
+    );
+  }
   if (isLoading || !company) return <p className="text-sm text-muted-foreground">Loading…</p>;
 
   const suspended = company.status === "suspended";
@@ -109,10 +151,36 @@ export default function CompanyDetailPage() {
           <StatusBadge status={u.is_active ? "active" : "inactive"} />
           {u.is_owner && <StatusBadge status="approved" label="Company Admin" />}
           {u.must_change_password && <StatusBadge status="pending" label="Temporary password" />}
+          {u.locked && <StatusBadge status="cancelled" label="Locked" />}
+          {u.totp_enabled && <StatusBadge status="approved" label="2FA on" />}
         </div>
       ),
     },
     { key: "last_login_at", header: "Last sign-in", render: (u) => formatDateTime(u.last_login_at) },
+    {
+      key: "actions",
+      header: "",
+      render: (u) => (
+        <div className="flex gap-1 justify-end">
+          <button
+            onClick={() => setUserAction({ kind: "password", user: u })}
+            className="flex items-center gap-1 px-2 py-1 rounded-md border text-xs hover:bg-muted"
+            aria-label={`New temporary password for ${u.email}`}
+          >
+            <KeyRound className="w-3.5 h-3.5" /> New temporary password
+          </button>
+          {u.totp_enabled && (
+            <button
+              onClick={() => setUserAction({ kind: "2fa", user: u })}
+              className="flex items-center gap-1 px-2 py-1 rounded-md border text-xs hover:bg-muted"
+              aria-label={`Turn off 2FA for ${u.email}`}
+            >
+              <ShieldOff className="w-3.5 h-3.5" /> Turn off 2FA
+            </button>
+          )}
+        </div>
+      ),
+    },
   ];
 
   return (
@@ -178,12 +246,16 @@ export default function CompanyDetailPage() {
         <div className="grid grid-cols-2 gap-4">
           {COMPANY_FIELDS.map((f) => (
             <div key={f.key} className={`space-y-1 ${f.multiline ? "col-span-2" : ""}`}>
-              <div className="text-xs text-muted-foreground">{f.label}</div>
+              {editing ? (
+                <label htmlFor={`edit-${f.key}`} className="text-xs text-muted-foreground block">{f.label}</label>
+              ) : (
+                <div className="text-xs text-muted-foreground">{f.label}</div>
+              )}
               {editing ? (
                 f.multiline ? (
-                  <textarea rows={2} value={form[f.key] ?? ""} onChange={(e) => setForm({ ...form, [f.key]: e.target.value })} className={inputClass} />
+                  <textarea id={`edit-${f.key}`} rows={2} maxLength={FIELD_MAX[f.key]} value={form[f.key] ?? ""} onChange={(e) => setForm({ ...form, [f.key]: e.target.value })} className={inputClass} />
                 ) : (
-                  <input value={form[f.key] ?? ""} onChange={(e) => setForm({ ...form, [f.key]: e.target.value })} className={inputClass} />
+                  <input id={`edit-${f.key}`} maxLength={FIELD_MAX[f.key]} value={form[f.key] ?? ""} onChange={(e) => setForm({ ...form, [f.key]: e.target.value })} className={inputClass} />
                 )
               ) : (
                 <div className="text-sm whitespace-pre-line">{(company[f.key] as string | null) || "—"}</div>
@@ -235,6 +307,52 @@ export default function CompanyDetailPage() {
               >
                 {starterSetup.isPending ? "Working…" : "Re-apply"}
               </button>
+            </div>
+          </div>
+        </ModalShell>
+      )}
+
+      {userAction && (
+        <ModalShell maxWidth="max-w-md" onClose={() => setUserAction(null)}>
+          <div className="p-6 space-y-4">
+            <h3 className="text-lg font-semibold">
+              {userAction.kind === "password" ? `New temporary password for ${userAction.user.email}?` : `Turn off 2FA for ${userAction.user.email}?`}
+            </h3>
+            <p className="text-sm text-muted-foreground">
+              {userAction.kind === "password"
+                ? "Their current password stops working and they are signed out everywhere. Any lock is cleared. They must choose their own password when they sign in."
+                : "Use this when they have lost their authenticator. They can sign in with their password alone and set 2FA up again in Settings → Security."}
+            </p>
+            <div className="flex justify-end gap-2">
+              <button onClick={() => setUserAction(null)} className="px-3 py-2 rounded-md border text-sm">Cancel</button>
+              <button
+                onClick={() => helpUser.mutate(userAction)}
+                disabled={helpUser.isPending}
+                className="px-3 py-2 rounded-md bg-primary text-primary-foreground text-sm font-medium disabled:opacity-60"
+              >
+                {helpUser.isPending ? "Working…" : userAction.kind === "password" ? "Issue new password" : "Turn off 2FA"}
+              </button>
+            </div>
+          </div>
+        </ModalShell>
+      )}
+
+      {issued && (
+        <ModalShell maxWidth="max-w-md" onClose={() => setIssued(null)}>
+          <div className="p-6 space-y-4" role="dialog" aria-label="New temporary password">
+            <h3 className="text-lg font-semibold">Give this to {issued.email}</h3>
+            <div className="flex items-center gap-2">
+              <code className="px-3 py-2 rounded-md bg-muted font-mono text-base tracking-wide">{issued.password}</code>
+              <button
+                onClick={async () => { await navigator.clipboard.writeText(issued.password); setCopied(true); }}
+                className="flex items-center gap-1 px-3 py-2 rounded-md border text-sm hover:bg-muted"
+              >
+                {copied ? <Check className="w-4 h-4" /> : <Copy className="w-4 h-4" />} {copied ? "Copied" : "Copy"}
+              </button>
+            </div>
+            <p className="text-xs text-muted-foreground">Shown only once. They must choose their own password when they sign in.</p>
+            <div className="flex justify-end">
+              <button onClick={() => setIssued(null)} className="px-3 py-2 rounded-md bg-primary text-primary-foreground text-sm font-medium">Done</button>
             </div>
           </div>
         </ModalShell>

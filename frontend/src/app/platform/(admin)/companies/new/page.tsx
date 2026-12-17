@@ -4,7 +4,7 @@ import Link from "next/link";
 import { useQueryClient } from "@tanstack/react-query";
 import { ArrowLeft, Check, Copy, KeyRound } from "lucide-react";
 import platformApi, { platformError } from "@/lib/platform-api";
-import { COMPANY_FIELDS, inputClass } from "../shared";
+import { COMPANY_FIELDS, FIELD_MAX, companyFieldsError, inputClass } from "../shared";
 
 type Created = { company: { id: string; name: string }; admin_email: string; temporary_password: string };
 
@@ -22,8 +22,10 @@ export default function NewCompanyPage() {
   async function submit(e: React.FormEvent) {
     e.preventDefault();
     setError(null);
-    if (!form.name?.trim()) return setError("Company name is required.");
+    const fieldError = companyFieldsError(form);
+    if (fieldError) return setError(fieldError);
     if (!form.admin_email?.trim()) return setError("The Company Admin's email is required.");
+    if (!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(form.admin_email.trim())) return setError("The Company Admin's email isn't a valid email address.");
     setSaving(true);
     try {
       const body = Object.fromEntries(Object.entries(form).filter(([, v]) => v.trim() !== ""));
@@ -94,14 +96,14 @@ export default function NewCompanyPage() {
           <div className="grid grid-cols-2 gap-4">
             {COMPANY_FIELDS.map((f) => (
               <div key={f.key} className={`space-y-1 ${f.multiline || f.key === "name" ? "col-span-2" : ""}`}>
-                <label className="text-sm font-medium">
+                <label htmlFor={`co-${f.key}`} className="text-sm font-medium">
                   {f.label}
                   {f.required && <span className="text-violet-500"> *</span>}
                 </label>
                 {f.multiline ? (
-                  <textarea rows={2} value={form[f.key] ?? ""} onChange={set(f.key)} className={inputClass} />
+                  <textarea id={`co-${f.key}`} rows={2} maxLength={FIELD_MAX[f.key]} value={form[f.key] ?? ""} onChange={set(f.key)} className={inputClass} />
                 ) : (
-                  <input value={form[f.key] ?? ""} onChange={set(f.key)} className={inputClass} />
+                  <input id={`co-${f.key}`} maxLength={FIELD_MAX[f.key]} value={form[f.key] ?? ""} onChange={set(f.key)} className={inputClass} />
                 )}
               </div>
             ))}
@@ -116,12 +118,12 @@ export default function NewCompanyPage() {
           </div>
           <div className="grid grid-cols-2 gap-4">
             <div className="space-y-1">
-              <label className="text-sm font-medium">Email<span className="text-violet-500"> *</span></label>
-              <input type="email" value={form.admin_email} onChange={set("admin_email")} className={inputClass} />
+              <label htmlFor="co-admin-email" className="text-sm font-medium">Admin email<span className="text-violet-500"> *</span></label>
+              <input id="co-admin-email" type="email" maxLength={254} value={form.admin_email} onChange={set("admin_email")} className={inputClass} />
             </div>
             <div className="space-y-1">
-              <label className="text-sm font-medium">Full name</label>
-              <input value={form.admin_full_name} onChange={set("admin_full_name")} className={inputClass} />
+              <label htmlFor="co-admin-name" className="text-sm font-medium">Admin full name</label>
+              <input id="co-admin-name" maxLength={200} value={form.admin_full_name} onChange={set("admin_full_name")} className={inputClass} />
             </div>
           </div>
         </section>

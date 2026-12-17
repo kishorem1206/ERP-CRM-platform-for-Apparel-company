@@ -5,7 +5,7 @@ import { useParams, useRouter } from "next/navigation";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { CheckCircle2, Lock, PackageCheck, Pencil, Trash2, XCircle } from "lucide-react";
 import api from "@/lib/api";
-import { parseApiError } from "@/lib/api-error";
+import {errorStatus, parseApiError, retryUnlessClientError} from "@/lib/api-error";
 import { Can, usePermissions } from "@/lib/permissions";
 import { PdfDocumentPage, fmtDate, money } from "@/components/documents/pdf-document-page";
 import { PO_STATUS_LABEL, fmtQty, lineState, rangeText, type LineState } from "@/lib/po-tolerance";
@@ -207,7 +207,8 @@ export default function Page() {
   const [pdfVersion, setPdfVersion] = useState(0);
   const [editing, setEditing] = useState(false);
   const router = useRouter();
-  const { data, isLoading, isError } = useQuery({
+  const { data, isLoading, isError, error, refetch } = useQuery({
+    retry: retryUnlessClientError,
     queryKey: ["doc-purchase-order", id],
     queryFn: () => api.get(`/purchase/orders/${id}`).then((r) => r.data.data as PO),
   });
@@ -250,6 +251,8 @@ export default function Page() {
       downloadName={`PurchaseOrder_${data?.po_number ?? id}.pdf`}
       loading={isLoading}
       error={isError}
+      errorStatus={errorStatus(error)}
+      onRetry={() => refetch()}
       facts={[
         { label: "Vendor", value: data?.vendor_name },
         { label: "Order date", value: fmtDate(data?.order_date) },

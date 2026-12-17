@@ -238,32 +238,32 @@ The counts are taken from each page's own files (buttons, pickers, inputs or tex
 | 4 | `/change-password` | 1 | 0 | 3 | 0 | 0 | 0 | Passed | Passed | Passed | Fixed, retest passed (D-266–D-269) |
 | 5 | `/settings/security` | 7 | 0 | 3 | 0 | 0 | 0 | Passed | Passed | Passed | Fixed, retest passed (D-270–D-272) |
 | 6 | `/platform/login` | 2 | 0 | 3 | 0 | 0 | 0 | Passed | Passed | Passed | Fixed, retest passed (D-273–D-276) |
-| 7 | `/platform/companies` | 0 | 1 | 1 | 0 | 1 | 0 | Pending | Pending | Pending | Pending |
-| 8 | `/platform/companies/new` | 2 | 0 | 4 | 0 | 0 | 0 | Pending | Pending | Pending | Pending |
-| 9 | `/platform/companies/[id]` | 10 | 0 | 2 | 0 | 1 | 0 | Pending | Pending | Pending | Pending |
-| 10 | `/platform/account` | 3 | 0 | 2 | 0 | 0 | 0 | Pending | Pending | Pending | Pending |
+| 7 | `/platform/companies` | 0 | 1 | 1 | 0 | 1 | 0 | Passed | Passed | Passed | Fixed, retest passed (D-277–D-279) |
+| 8 | `/platform/companies/new` | 2 | 0 | 4 | 0 | 0 | 0 | Passed | Passed | Passed | Fixed, retest passed (D-280–D-282) |
+| 9 | `/platform/companies/[id]` | 10 | 0 | 2 | 0 | 1 | 0 | Passed | Passed | Passed | Fixed, retest passed (D-283–D-285) |
+| 10 | `/platform/account` | 3 | 0 | 2 | 0 | 0 | 0 | Passed | Passed | Passed | Fixed, retest passed (D-286–D-288) |
 
 **1. Company administration & masters**
 
 | # | Page | Buttons | Pickers | Inputs | Dates | Tables | Modals | UI Audit | Interaction | Backend | Overall |
 |---|---|---|---|---|---|---|---|---|---|---|---|
-| 11 | `/admin` | 0 | 0 | 0 | 0 | 0 | 0 | Pending | Pending | Pending | Pending |
-| 12 | `/admin/company` | 1 | 0 | 5 | 0 | 0 | 0 | Pending | Pending | Pending | Pending |
-| 13 | `/admin/users` | 9 | 0 | 3 | 0 | 1 | 3 | Pending | Pending | Pending | Pending |
-| 14 | `/admin/roles` | 5 | 0 | 2 | 0 | 1 | 1 | Pending | Pending | Pending | Pending |
-| 15 | `/admin/roles/[id]` | 1 | 0 | 2 | 0 | 0 | 0 | Pending | Pending | Pending | Pending |
-| 16 | `/admin/master-data` | 11 | 1 | 3 | 0 | 1 | 0 | Pending | Pending | Pending | Pending |
+| 11 | `/admin` | 0 | 0 | 0 | 0 | 0 | 0 | Passed | Passed | Passed | Fixed, retest passed (D-289–D-290) |
+| 12 | `/admin/company` | 1 | 0 | 5 | 0 | 0 | 0 | Passed | Passed | Passed | Fixed, retest passed (D-291–D-294) |
+| 13 | `/admin/users` | 9 | 0 | 3 | 0 | 1 | 3 | Passed | Passed | Passed | Fixed, retest passed (D-295–D-300) |
+| 14 | `/admin/roles` | 5 | 0 | 2 | 0 | 1 | 1 | Passed | Passed | Passed | Fixed, retest passed (D-301–D-304) |
+| 15 | `/admin/roles/[id]` | 1 | 0 | 2 | 0 | 0 | 0 | Passed | Passed | Passed | Fixed, retest passed (D-301–D-304) |
+| 16 | `/admin/master-data` | 11 | 1 | 3 | 0 | 1 | 0 | Passed | Passed | Passed | Fixed, retest passed (D-305–D-308) |
 
 **2. Product, partner & size masters**
 
 | # | Page | Buttons | Pickers | Inputs | Dates | Tables | Modals | UI Audit | Interaction | Backend | Overall |
 |---|---|---|---|---|---|---|---|---|---|---|---|
 | 17 | `/inventory/products` | 26 | 8 | 17 | 0 | 2 | 3 | Passed | Passed | Passed | Fixed, retest passed (was 1 High, 4 Medium, 7 Low) |
-| 18 | `/purchase/vendors` | 9 | 1 | 23 | 0 | 1 | 3 | Pending | Pending | Pending | Pending |
-| 19 | `/purchase/vendors/[id]` | 4 | 1 | 4 | 0 | 0 | 3 | Pending | Pending | Pending | Pending |
-| 20 | `/sales/customers` | 0 | 0 | 0 | 0 | 0 | 0 | Pending | Pending | Pending | Pending |
-| 21 | `/sales/customers/new` | 0 | 0 | 0 | 0 | 0 | 0 | Pending | Pending | Pending | Pending |
-| 22 | `/sales/customers/[id]` | 0 | 0 | 0 | 0 | 0 | 0 | Pending | Pending | Pending | Pending |
+| 18 | `/purchase/vendors` | 9 | 1 | 23 | 0 | 1 | 3 | Passed | Passed | Passed | Fixed, retest passed (D-309–D-312) |
+| 19 | `/purchase/vendors/[id]` | 4 | 1 | 4 | 0 | 0 | 3 | Passed | Passed | Passed | Fixed, retest passed (D-309–D-312) |
+| 20 | `/sales/customers` | 0 | 0 | 0 | 0 | 0 | 0 | Passed | Passed | Passed | Fixed, retest passed (D-313–D-316) |
+| 21 | `/sales/customers/new` | 0 | 0 | 0 | 0 | 0 | 0 | Passed | Passed | Passed | Fixed, retest passed (D-313–D-316) |
+| 22 | `/sales/customers/[id]` | 0 | 0 | 0 | 0 | 0 | 0 | Passed | Passed | Passed | Fixed, retest passed (D-313–D-316) |
 | 23 | `/production/size-charts` | 8 | 1 | 2 | 0 | 1 | 1 | Passed | Passed | Passed | Fixed, retest passed (was 6 Medium, 2 Low) |
 
 **3. Styles**
@@ -279,11 +279,11 @@ The counts are taken from each page's own files (buttons, pickers, inputs or tex
 
 | # | Page | Buttons | Pickers | Inputs | Dates | Tables | Modals | UI Audit | Interaction | Backend | Overall |
 |---|---|---|---|---|---|---|---|---|---|---|---|
-| 28 | `/purchase` | 0 | 0 | 0 | 0 | 0 | 0 | Pending | Pending | Pending | Pending |
-| 29 | `/purchase/orders` | 10 | 3 | 6 | 2 | 2 | 3 | Pending | Pending | Pending | Pending |
-| 30 | `/purchase/orders/[id]` | 7 | 0 | 2 | 0 | 1 | 0 | Pending | Pending | Pending | Pending |
-| 31 | `/purchase/grn` | 8 | 6 | 8 | 2 | 2 | 3 | Pending | Pending | Pending | Pending |
-| 32 | `/purchase/grn/[id]` | 4 | 0 | 5 | 2 | 1 | 2 | Pending | Pending | Pending | Pending |
+| 28 | `/purchase` | 0 | 0 | 0 | 0 | 0 | 0 | Passed | Passed | Passed | Passed (hub cards) |
+| 29 | `/purchase/orders` | 10 | 3 | 6 | 2 | 2 | 3 | Passed | Passed | Passed | Fixed, retest passed (D-317–D-320) |
+| 30 | `/purchase/orders/[id]` | 7 | 0 | 2 | 0 | 1 | 0 | Passed | Passed | Passed | Fixed, retest passed (D-317–D-320) |
+| 31 | `/purchase/grn` | 8 | 6 | 8 | 2 | 2 | 3 | Passed | Passed | Passed | Fixed, retest passed (D-317–D-320) |
+| 32 | `/purchase/grn/[id]` | 4 | 0 | 5 | 2 | 1 | 2 | Passed | Passed | Passed | Fixed, retest passed (D-317–D-320) |
 | 33 | `/inventory` | 0 (12 links) | 0 | 0 | 0 | 0 | 0 | Passed | Passed | Passed | Fixed, retest passed (was 1 Medium, 3 Low) |
 | 34 | `/inventory/lots` | 6 tabs + trim chips + pager | 1 | 1 | 0 | 1 | 0 | Passed | Passed | Passed | Fixed, retest passed (was 1 High, 4 Medium, 3 Low) |
 | 35 | `/inventory/lots/[id]` | 1 (back) | 1 | 0 | 0 | 2 | 0 | Passed | Passed | Passed | Fixed, retest passed (was 3 Medium, 2 Low) |
@@ -2530,6 +2530,260 @@ Finding for page 13: only a company owner made on the platform has to change the
 | D-275 | Medium | Platform login and 2FA API | An oversized password is refused | No length limit on platform passwords | `password: str` | 256 characters at most (422). |
 | D-276 | Low | Platform login page | Labels; a clear lock message; a way back from the code step; no form for a signed-in admin | <ul><li>The labels aren't tied to their inputs.</li><li>The lock message doesn't say how long.</li><li>The code step has no way back.</li><li>A signed-in admin sees the form again.</li></ul> | Markup and messages | Tie the labels; say "locked for 15 minutes"; add "Back to sign in"; go to Companies when the saved session works. |
 
+### 11.63 Page 7: Platform → Companies
+
+**Harness:** `qa-evidence/harness/platform-companies.mjs`, run locally and read-only, signed in as a throwaway platform admin. The ground truth is the local database: 3 companies, none suspended. Suspending is tested with page 9.
+
+| ID | Case | Result |
+|---|---|---|
+| PC01 | Every company listed, with active / total users and status matching the database | Pass |
+| PC02 | Search by name narrows the list; no match says so | Pass |
+| PC03 | `%` and `_` are searched literally | **Fail** (D-277: each matches all 3 companies) |
+| PC04 | Status dropdown: All statuses / Active / Suspended; picking filters; Clear shows all; an unknown status → 422 | Pass |
+| PC05 | Sort by name; a row opens the company | Pass |
+| PC06 | A failed load says so, with Try again | **Fail** (D-278: an empty table) |
+| PC07 | The search box is labelled | **Fail** (D-279) |
+| PC08 | No console errors | Pass |
+
+| ID | Severity | Area | Expected | Actual | Root cause | Recommended fix |
+|---|---|---|---|---|---|---|
+| D-277 | Low | Companies API | Search text is matched as typed | `%` or `_` matches every company | The LIKE pattern isn't escaped (the same issue as D-006) | Use `like_contains` with an escape. |
+| D-278 | Low | Companies page | A failed load is shown as an error | The table just looks empty | The query's error isn't used | Pass the error and Try again to the table. |
+| D-279 | Low | Companies page | The search box can be found by its label; typing doesn't send a request per key | No label; one request per keystroke | Markup | Add an aria-label; wait 300 ms after typing before searching. |
+
+### 11.64 Page 8: Platform → New company
+
+**Harness:** `qa-evidence/harness/platform-new-company.mjs`, run locally with a throwaway platform admin. The QA companies it creates ("QA Platform New …") are suspended afterwards. The first run crashed before its cleanup; its 8 companies (7 from the API checks, plus one the page created as "BAD-GSTIN") were suspended by hand.
+
+| ID | Case | Result |
+|---|---|---|
+| NC01 | A blank name → 422; an admin email already in use → 409 | Pass |
+| NC02 | Values longer than the database allows are refused | **Fail** (D-280: a 201-character name → 500) |
+| NC03 | GSTIN, PAN, pincode, phone and company email in the right format | **Fail** (D-280: "GST1800BGSJJ", "ABC123", "60AB01", "call me maybe" and "not-an-email" each created a company) |
+| NC04 | The same GSTIN can't be used by two companies | **Fail** (D-281: a second company with the same GSTIN was created) |
+| NC05 | A valid company: state code from the GSTIN (33); the Administrator role has all 84 permissions; the first admin is owner and must change the password; starter units and stores; the temporary password signs in and asks for a new one | Pass |
+| NC06 | Fields labelled; mistakes caught in the page before sending | **Fail** (D-282) |
+| NC07 | Success shows the admin email and the temporary password once; Copy | Pass (checked in the retest) |
+
+| ID | Severity | Area | Expected | Actual | Root cause | Recommended fix |
+|---|---|---|---|---|---|---|
+| D-280 | Medium | New company / edit company API | Company details are checked before saving | <ul><li>A value longer than its column is a 500: name 200, city and state 100, phone 20, pincode 10, PAN 10, GSTIN 15.</li><li>Formats aren't checked at all.</li><li>The GSTIN gives the state code, which decides intra-state (CGST + SGST) or inter-state (IGST) tax, so a wrong GSTIN means wrong tax.</li></ul> | `CompanyFields` are plain strings | Limit lengths, and check formats: <ul><li>GSTIN: 2 digits, 5 letters, 4 digits, a letter, a digit or letter, Z, a digit or letter (upper-cased);</li><li>PAN: 5 letters, 4 digits, a letter, and the same as the GSTIN's PAN part when both are given;</li><li>pincode: 6 digits;</li><li>phone: digits, spaces, + and -, 7–20 characters;</li><li>email: a valid address;</li><li>website: http(s).</li></ul>The same rules apply when editing (page 9). |
+| D-281 | Medium | New company / edit company API | One company per GSTIN | Two companies can have the same GSTIN | No check | 409 "Another company already has GSTIN …" when creating or editing. |
+| D-282 | Low | New company page | Labels belong to their fields; mistakes are shown before sending | The labels aren't tied to their inputs. Only the name and email are checked in the page. | Markup | Tie the labels ("Admin email" for the admin's); check formats in the page with the same rules; show the server's message. |
+
+### 11.65 Page 9: Platform → Company detail
+
+**Harness:** `qa-evidence/harness/platform-company-detail.mjs`, run locally with a throwaway platform admin, on a QA company made for the run ("QA Platform Detail …") and suspended at the end.
+
+| ID | Case | Result |
+|---|---|---|
+| CD01 | Shows the company, and its admin as Company Admin with Temporary password and the Administrator role | Pass. The harness first misread the badge's capital letter. |
+| CD02 | Re-applying starter setup on a complete company adds nothing | Pass |
+| CD03 | Suspend: the admin's open session stops at once (401); signing in → 403 "suspended"; Activate lets them back in | Pass |
+| CD04 | The platform owner can help a locked-out Company Admin: a new temporary password, or 2FA turned off | **Fail** (D-283: no action for any user) |
+| CD05 | An unknown company says so | **Fail** (D-284: stuck on "Loading…") |
+| CD06 | Edit fields labelled; mistakes caught with a message | **Fail** (D-285) |
+| CD07 | No console errors | Pass |
+
+| ID | Severity | Area | Expected | Actual | Root cause | Recommended fix |
+|---|---|---|---|---|---|---|
+| D-283 | Medium | Company detail | A Company Admin who forgot the password or lost the phone can be helped | <ul><li>The platform owner can only look at users.</li><li>Until SMTP is set up, a forgotten password can only be reset from the server log.</li><li>A lost 2FA phone has no way back at all: the company's own Admin → Users can't turn 2FA off either (page 13).</li></ul> | Not built | <ul><li>For each user: "New temporary password" (shown once; must be changed at sign-in; lock cleared; every session signed out) and "Turn off 2FA".</li><li>Both are confirmed first and audited.</li></ul> |
+| D-284 | Low | Company detail | An unknown company, or a failed load, says so | Stuck on "Loading…" for good | The query's error isn't shown | Show "Company not found", or the error with Try again. |
+| D-285 | Low | Company detail | Edit fields labelled; mistakes shown before saving | Labels are plain text, not tied to the inputs; nothing is checked before saving | Markup | Tie the labels; use the same checks as page 8 (`companyFieldsError`). |
+
+### 11.66 Page 10: Platform → Account
+
+**Harness:** `qa-evidence/harness/platform-account.mjs`, run locally with a throwaway platform admin per run, switched off afterwards. Authenticator codes are computed in the harness.
+
+| ID | Case | Result |
+|---|---|---|
+| PA01 | The platform admin can change their own password | **Fail** (D-286: there is no way to) |
+| PA02 | Setting up 2FA needs the password | **Fail** (D-287: 200 without one) |
+| PA03 | Turning 2FA off needs a current code; wrong passwords are limited | **Fail** (D-287: password only; 6 wrong all answered 400) |
+| PA04 | Setup shows a QR drawn on our server; the code box is labelled; each step says what happened | **Fail** (D-288: the secret text only, no label, no success message) |
+| PA05 | No console errors | Pass |
+
+| ID | Severity | Area | Expected | Actual | Root cause | Recommended fix |
+|---|---|---|---|---|---|---|
+| D-286 | Medium | Platform account | The Platform Owner can change their password | The password is only ever the one seeded from the environment. It can't be changed, and there is no way to reset it. | Not built | Change password on the Account page (current, new and confirm; at least 12 characters). Other platform sessions are signed out. Wrong current passwords are limited (5 in 15 minutes). |
+| D-287 | Medium | Platform 2FA | Only the Platform Owner can change their 2FA | Setup needs only an open session. Turning it off needs only the password, with unlimited guesses. | No re-check of the person; no limit (as D-271) | Setup needs the password; turning it off needs the password and a current code. Both share the limit above. |
+| D-288 | Low | Platform account page | A QR to scan; labelled fields; clear outcomes | <ul><li>The setup shows only the secret text.</li><li>The fields have no labels.</li><li>Nothing says 2FA is now on or off.</li></ul> | Page | A QR drawn on our server (as D-270); labels; "2FA is on" / "2FA is off" messages. |
+
+### 11.67 Page 11: Admin (hub)
+
+**Harness:** `qa-evidence/harness/admin-hub.mjs`, run locally with three users: the QA Co A owner, the QA viewer (master data rights, no admin rights), and a throwaway user whose only right is `admin.users` (its role is removed afterwards).
+
+| ID | Case | Result |
+|---|---|---|
+| AH01 | The owner sees the four areas, and each opens without an error | Pass |
+| AH02 | The cards describe what's there | **Fail** (D-290) |
+| AH03 | Each user sees only the areas they can open, on the page and in the menu | **Fail** (D-289: a users-only admin sees all four, and three answer "Permission required") |
+| AH04 | Someone with master data rights but no admin rights can reach Master Data | **Fail** (D-289: there is no Admin menu for them, so Master Data can't be reached) |
+| AH05 | No console errors | Pass |
+
+| ID | Severity | Area | Expected | Actual | Root cause | Recommended fix |
+|---|---|---|---|---|---|---|
+| D-289 | Medium | Admin hub and menu | Show each area only to users who can open it; master data reachable with `master_data.view` | <ul><li>The hub's cards and the menu's Admin items are shown to anyone with any admin right, so three of four lead to "Permission required" for a users-only admin.</li><li>The Admin menu needs `admin.*`, so a store keeper with `master_data.view` has no way to reach Master Data.</li></ul> | No permission on the cards or menu items | Per item: Company Settings `admin.settings`, Master Data `master_data.view`, User Management `admin.users`, Roles `admin.roles`. The Admin menu shows for any of them. The hub shows only those cards, or a "no admin areas" message. |
+| D-290 | Low | Admin hub | Cards say what each area holds | <ul><li>"Invite … user accounts": users are created with a password, not invited.</li><li>Master Data lists "units, categories, colours, sizes, warehouses, and HSN codes" but also holds brands, style parts and processes.</li></ul> | Copy | Correct the descriptions. |
+
+### 11.68 Page 12: Admin → Company Settings
+
+**Harness:** `qa-evidence/harness/admin-company.mjs`, run locally as the QA Co A owner. It saves QA Co A's settings first and restores them at the end (checked afterwards in the database).
+
+| ID | Case | Result |
+|---|---|---|
+| CS01 | A 201-character name is refused | **Fail** (D-292: 500) |
+| CS02 | Bad GSTIN, PAN, pincode, phone and email are refused | **Fail** (D-292: all saved, 200) |
+| CS03 | The state code follows the GSTIN, and a state code that disagrees is refused | **Fail** (D-292: GSTIN 33… saved with state code 29) |
+| CS04 | Another company's GSTIN is refused | **Fail** (D-292: saved) |
+| CS05 | Fabric variance is limited (0–20%) and is used as the default wastage on a lot's cost | **Fail** (D-291: −5% and 500% saved; lots still apply a fixed 3%) |
+| CS06 | No switch that does nothing | **Fail** (D-291: "Allow Negative Stock" is never read) |
+| CS07 | Labels; a refused save says why | **Fail** (D-294: "Failed to save settings.") |
+| CS08 | No console errors | Pass |
+
+| ID | Severity | Area | Expected | Actual | Root cause | Recommended fix |
+|---|---|---|---|---|---|---|
+| D-291 | Medium | Company settings | Each setting changes what it says | <ul><li>**Fabric Variance %** is never read: a lot's cost applies a fixed 3% wastage (`DEFAULT_WASTAGE_PCT`), and stages with no tolerance use 3% too.</li><li>**Allow Negative Stock** is never read: stock issues always refuse to go below zero.</li></ul>Both look like they work. | Saved but never used | <ul><li>Fabric variance (0–20%) becomes the company's default wastage: on a lot's cost when its style has no fabric excess %, and on new lots' stages whose process has no tolerance.</li><li>Remove the Negative Stock switch from the page. Letting stock go negative would break FIFO costing; if it is wanted later it needs its own change.</li></ul> |
+| D-292 | Medium | Company settings API | The same checks as the platform's company form (D-280 / D-281) | <ul><li>Lengths are unchecked (500), and so are the GSTIN, PAN, pincode, phone and email formats.</li><li>The State Code can disagree with the GSTIN, and it decides IGST vs CGST + SGST.</li><li>Another company's GSTIN is accepted.</li></ul> | `CompanyUpdate` is plain strings | Use the same field rules as page 8. The state code comes from the GSTIN, and a different one is refused. One company per GSTIN. |
+| D-293 | Low | Bill alert job | "Bill pending for N days" counts business days in IST | It uses the database's `CURRENT_DATE` (UTC), so before 05:30 IST it counts from yesterday | Date source | Use the business date. |
+| D-294 | Low | Company settings page | Labels; a refused save says why | The labels aren't tied to their inputs. Every refusal says "Failed to save settings." | Markup; fixed message | Tie the labels; check in the page with the same rules; show the server's message; show the state code as following the GSTIN. |
+
+### 11.69 Page 13: Admin → Users
+
+**Harness:** `qa-evidence/harness/admin-users.mjs`, run locally on QA Co A. It uses the owner, plus a throwaway users-only admin (a role with only `admin.users`). Every user it creates is switched off afterwards, and the role is deleted. Cleanup runs even if the harness fails.
+
+**Incident during testing:** the first run checked that the owner's roles can't be changed by sending an empty list. The API accepted it and emptied the QA Co A owner's roles, and the run crashed before its cleanup. The Administrator role was restored by hand, and the check now sends the owner's current role unchanged. This is D-295 happening for real.
+
+| ID | Case | Result |
+|---|---|---|
+| AU01 | A one-character password is refused; a new user must change the password the admin set | **Fail** (D-296) |
+| AU02 | A users-only admin can't make themselves or anyone Administrator, or create one | **Fail** (D-295: all 200 / 201) |
+| AU03 | The owner's roles can't be changed here | **Fail** (D-295) |
+| AU04 | An admin can't switch themselves off | **Fail** (D-298) |
+| AU05 | A switched-off user's open session stops at once | Pass |
+| AU06 | The Company Admin can give a locked-out user a new temporary password, or turn off their 2FA; a users-only admin can't reset the owner | **Fail** (D-297: no such actions) |
+| AU07 | Another company's role → refused; an unknown role, a 300-character name, a phone with letters → refused | Another company's role is refused (404). The rest **fail** (D-299: 500, 500, 201). |
+| AU08 | "Add user" (no invitations exist); labelled form; server reasons shown | **Fail** (D-300) |
+
+| ID | Severity | Area | Expected | Actual | Root cause | Recommended fix |
+|---|---|---|---|---|---|---|
+| D-295 | High | Users API | Managing users can't be used to gain more access | <ul><li>Anyone with `admin.users` can give any role to anyone, including Administrator (every permission) to themselves.</li><li>They can create new Administrators.</li><li>They can change or empty the owner's roles.</li></ul>This is privilege escalation, and it applies in production too. | Role assignment checks only `admin.users` | <ul><li>A user may give only roles whose permissions they hold themselves. The owner may give any.</li><li>The same rule applies to creating, switching off and resetting a user: only users whose access is within yours.</li><li>The owner's roles are never changed here; the owner always keeps Administrator.</li><li>Every role must belong to this company.</li></ul> |
+| D-296 | Medium | New user | A new user chooses their own password | The password the admin typed stays theirs forever, so the admin knows it. Any length is accepted, even 1 character. | `must_change_password` not set; no minimum | The admin's password is a temporary one (at least 8 characters, 256 at most); the user must change it at first sign-in. |
+| D-297 | Medium | Users | A Company Admin can help a user who can't sign in | No new temporary password and no way to turn 2FA off. Until SMTP is set up, a forgotten password can only be fixed from the server log; a lost phone, never. | Not built (also flagged under pages 4 and 5) | "New temporary password" (shown once; must change; lock cleared; sessions ended) and "Turn off 2FA", within the D-295 rule. |
+| D-298 | Medium | Users API | An admin can't lock themselves out | An admin can switch off their own account | No check | Refuse switching off yourself. |
+| D-299 | Low | Users API | Bad input is refused | An unknown role id → 500; a name of 300 characters → 500; any text accepted as a phone | No limits; a foreign-key error isn't caught | Name at most 200; phone digits, spaces, + and - (7–20); role ids checked first (422). |
+| D-300 | Low | Users page | Clear words and messages | <ul><li>The button says "Invite User", but no invitation is sent.</li><li>The form's labels aren't tied to their inputs.</li><li>Errors are read from `.detail`, which this API doesn't use, so every failure says "Failed to create user." / "Failed to update roles."</li><li>Switching a user on or off fails silently.</li></ul> | Copy and error parsing | "Add user"; tie the labels; `parseApiError`; show switch errors; say the password is temporary. |
+
+### 11.70 Pages 14–15: Admin → Roles, Role permissions
+
+**Harness:** `qa-evidence/harness/admin-roles.mjs`, run locally on QA Co A. It uses the owner, plus a throwaway roles-only admin (a role with only `admin.roles` and `sales.view`). Every role and user it makes is removed or switched off at the end, even after a failure, and it then checks the owner's Administrator role is untouched.
+
+| ID | Case | Result |
+|---|---|---|
+| RL01 | A blank name and a 101-character name are refused; the same name in another case is refused | **Fail** (D-302: blank → 201; 101 characters → 500; "qa role …" accepted next to "QA Role …") |
+| RL02 | A role that users have isn't deleted silently | **Fail** (D-303: deleted; its holder lost it, through the cascade) |
+| RL03 | Delete asks first | **Fail** (D-303: one click deletes) |
+| RL04 | A roles-only admin can't give their own role, or any role, permissions they don't have, and can't edit a role holding more than they do | **Fail** (D-301: they gave their own role every permission, 200) |
+| RL05 | An unknown permission is refused; renaming to another role's name is refused | Not reached in the first run, because the role had already been deleted (RL02). Checked in the retest. |
+| RL06 | The Administrator (system) role can't be changed, and is shown read-only | Pass |
+| RL07 | Labelled form; saving says it saved | **Fail** (D-304) |
+
+| ID | Severity | Area | Expected | Actual | Root cause | Recommended fix |
+|---|---|---|---|---|---|---|
+| D-301 | High | Role permissions API | Editing roles can't be used to gain more access | Anyone with `admin.roles` can put any permission on any custom role, including their own, and so give themselves every permission. This is the same kind of escalation as D-295, and it applies in production. | Only `admin.roles` is checked | <ul><li>A user may put only permissions they hold themselves on a role, and may edit only roles whose permissions are all within theirs.</li><li>The Company Admin (owner) may do anything.</li><li>Unknown permission ids → 422.</li></ul> |
+| D-302 | Medium | Roles API | Role names are real and unique | <ul><li>A blank name is saved.</li><li>Over 100 characters → 500.</li><li>Names differing only in case are both saved.</li><li>A duplicate in the same case → 500, from the unique index.</li></ul> | No validation | Name 1–100 characters (trimmed), description up to 500; unique per company ignoring case (409), on create and rename. |
+| D-303 | Medium | Delete role | Deleting a role in use doesn't silently take access away | One click deletes. Everyone with the role loses it without warning, through the `user_roles` cascade. Delete errors aren't shown. | No check; no confirmation | Refuse while users have the role (409 "N user(s) have this role…"); confirm before deleting; show errors. |
+| D-304 | Low | Roles pages | Labelled forms; clear outcomes | The new-role form's labels aren't tied to their inputs, and saving permissions shows nothing | Markup | Tie the labels; "Permissions saved"; show errors; show permissions the user can't give as locked. |
+
+### 11.71 Page 16: Admin → Master Data
+
+**Harness:** `qa-evidence/harness/admin-master-data.mjs`, run locally on QA Co A. It sends each master's API bad input, then checks the page. Every row it creates is "QA MD …" and is removed at the end (checked in the database).
+
+| ID | Case | Result |
+|---|---|---|
+| MD01 | A 300-character name is a clear 4xx in every master | **Fail** (D-305: 500 in all 8) |
+| MD02 | A colour hex code that isn't one is refused | **Fail** (D-305: 500) |
+| MD03 | Unit type, warehouse material type, process band (min ≤ max, not negative, tolerance ≤ 100%) and size sort order are checked | **Fail** (D-306: all saved) |
+| MD04 | An HSN code is 2, 4, 6 or 8 digits, and its GST rate is a real slab | **Fail** (D-306: "abc", 7% and −1% saved) |
+| MD05 | Unit abbreviation and warehouse code are unique ignoring case | **Fail** (D-307: both saved twice) |
+| MD06 | Deleting a colour that products use → 409 with a reason; duplicate names refused (already handled) | Pass |
+| MD07 | Every section is reachable; no console errors | Pass |
+| MD08 | The add and edit inputs are labelled | **Fail** (D-308: none) |
+
+| ID | Severity | Area | Expected | Actual | Root cause | Recommended fix |
+|---|---|---|---|---|---|---|
+| D-305 | Medium | Master data API | Values too long for the database are refused | A long value → 500 in every master: names of 20–200 characters by table, codes, a hex code of 7 | No length limits on the request models | Limit each field to its column (sizes 20, units 50, abbreviation 10, warehouse name 200 and code 20, others 100, HSN description 500); hex must be `#RRGGBB`. |
+| D-306 | Medium | Master data API | Only real values are saved | <ul><li>Unit types other than weight / length / piece.</li><li>Warehouse material types that don't exist.</li><li>A process with min above max, a negative rate, or a tolerance of 250%.</li><li>A negative size sort order.</li><li>HSN "abc", and GST 7% or −1%.</li></ul> | No checks | Allowed lists for unit type and material type. Process rates ≥ 0, min ≤ max ≤ …, planned within the band, tolerance 0–100. Sort order ≥ 0. HSN as 2/4/6/8 digits. GST from the slabs 0, 0.1, 0.25, 1, 1.5, 3, 5, 6, 7.5, 12, 18, 28 and 40; cess 0–100. |
+| D-307 | Medium | Units, warehouses | One unit per abbreviation; one warehouse per code | The same abbreviation or code twice, in another case, is accepted. Stock and SKU screens then show two "kg" units or two "WH-YARN" stores. | No check ignoring case | 409 for a duplicate, ignoring case and spaces at the ends. |
+| D-308 | Low | Master data page | Add and edit inputs labelled | The inputs have placeholders only | Markup | `aria-label` from each field's label. |
+
+### 11.72 Pages 18–19: Purchasing → Vendors, Vendor detail
+
+**Harness:** `qa-evidence/harness/vendors.mjs`, run locally on QA Co A. The vendors it creates are "QA Vend …"; they are switched off at the end and marked "(QA)".
+
+| ID | Case | Result |
+|---|---|---|
+| VN01 | Too-long code (50+) and name (300) are refused | **Fail** (D-309: 500) |
+| VN02 | Blank code, bad GSTIN / PAN / pincode, negative payment terms, a contact phone or email that isn't one, and a bad IFSC are refused | **Fail** (D-309: all saved) |
+| VN03 | Editing to a bad GSTIN, or payment terms of 400 days, is refused | **Fail** (D-309) |
+| VN04 | The same code in another case is refused | **Fail** (D-310) |
+| VN05 | `%` and `_` searched literally; page size capped | **Fail** (D-311: `%` matched all 48) |
+| VN06 | A valid vendor is created; its page opens; no console errors | Pass |
+| VN07 | Search box and form fields labelled; an unknown vendor says so | **Fail** (D-312) |
+
+| ID | Severity | Area | Expected | Actual | Root cause | Recommended fix |
+|---|---|---|---|---|---|---|
+| D-309 | Medium | Vendor API | Vendor details are checked | <ul><li>A long code or name → 500.</li><li>A blank code is saved.</li><li>GSTIN, PAN, pincode, contact phone and email, and IFSC formats aren't checked.</li><li>Payment terms can be negative or 400 days.</li></ul>The vendor's GSTIN (its state) decides intra- or inter-state GST on its GRNs. | `VendorCreate` / `VendorUpdate` check only some lengths | The same GSTIN, PAN and pincode rules as company details (PAN matching the GSTIN). Code 1–50 characters; name up to 200. Phone digits, spaces, + and - (7–20). A real email. IFSC as 4 letters, 0, then 6 letters or digits. Payment terms 0–365 days. |
+| D-310 | Medium | Vendor API | One vendor per code | Codes differing only in case are both saved ("QV558E" / "qv558e"). Codes can't be changed after creation, so only creation matters | Exact-match check | Unique ignoring case and spaces at the ends (409). |
+| D-311 | Low | Vendor list API | Search matches what is typed; pages are bounded | `%` and `_` match everything; `page_size` has no limit | No escaping; no bound | `like_contains` with an escape; `page_size` 1–200. |
+| D-312 | Low | Vendor pages | Labelled fields; an unknown vendor says so | The search box and form fields aren't labelled (the shared `Field` puts the label beside the input, not around it). An unknown vendor shows an empty page. | Markup | Label the search; have `Field` wrap its input; show "Vendor not found". |
+
+### 11.73 Pages 20–22: Sales → Customers, New customer, Customer detail
+
+These three routes show the CRM customer pages (`/crm/customers…`) for the same Sales customer records that quotations, orders and invoices use. They are tested here; the fixes also apply to the deferred CRM customer rows.
+
+**Harness:** `qa-evidence/harness/customers.mjs`, run locally on QA Co A. The customers it creates are "QA Cust …"; they are switched off at the end and marked "(QA)".
+
+| ID | Case | Result |
+|---|---|---|
+| CU01 | A too-long code (31) or legal name (301) is refused | **Fail** (D-313: 500) |
+| CU02 | A blank code or legal name; bad PAN, mobile, email or address pincode; negative credit limit or days; discount 150%; negative TDS; rating 9 are all refused | **Fail** (D-313: all saved) |
+| CU03 | An address state code that disagrees with the GSTIN is refused | **Fail** (D-313) |
+| CU04 | Editing to an unknown customer type ("martian"), or a 500% discount, is refused | **Fail** (D-313: saved; the type decides how GST applies) |
+| CU05 | The same code in another case is refused | **Fail** (D-314) |
+| CU06 | `%` searched literally; page size capped | **Fail** (D-315: `%` matched all 80) |
+| CU07 | A valid customer (GSTIN upper-cased) is created; its page opens; an unknown customer says "Customer not found"; no console errors | Pass |
+| CU08 | The list's search box and the new-customer form's fields are labelled | **Fail** (D-316) |
+
+| ID | Severity | Area | Expected | Actual | Root cause | Recommended fix |
+|---|---|---|---|---|---|---|
+| D-313 | Medium | Customer API | Customer details are checked on create and edit | Only the GSTIN format (and the type on create) is checked. Long values → 500. Blank code or name, bad PAN, phones, emails and pincodes, and out-of-range money, days, percentages and rating are all saved. Editing accepts any customer type. | Plain fields in `CustomerCreate` / `CustomerUpdate` | <ul><li>Lengths limited to the columns.</li><li>Code and legal name not blank.</li><li>PAN, pincode, mobile, WhatsApp and landline, and email checked with the shared rules; PAN matching the GSTIN.</li><li>Credit limit and opening balances ≥ 0; credit and due days 0–365; discount, TDS and commission 0–100%; rating 0–5.</li><li>Customer type domestic, export or SEZ on edit too.</li><li>An address state code must match the GSTIN.</li></ul> |
+| D-314 | Medium | Customer API | One customer per code | Codes differing only in case are both saved | Exact-match check | Unique ignoring case and spaces at the ends (409). |
+| D-315 | Low | Customer list API | Search matches what is typed; pages bounded | `%` and `_` match everything; `page_size` has no limit | No escaping; no bound | `like_contains` with an escape; `page_size` 1–200. |
+| D-316 | Low | Customer pages | Search box and form fields labelled | Neither is labelled | Markup | Label the search; tie the form's labels to their inputs. |
+
+### 11.74 Pages 28–32: Purchasing hub, Purchase orders, PO detail, GRNs, GRN detail
+
+**Harness:** `qa-evidence/harness/purchase-pages.mjs`, run locally on QA Co A. It makes one QA PO to open its page and deletes it at the end; GRNs are only read.
+
+| ID | Case | Result |
+|---|---|---|
+| PP01 | The hub links Vendors, Purchase Orders and Goods Receipt | Pass |
+| PP02 | Status tabs show only that status | Pass |
+| PP03 | An unknown status is refused; page size is capped (PO and GRN lists) | **Fail** (D-317: 200 with an empty list; any page size) |
+| PP04 | POs can be searched by number or vendor, and filtered by vendor; GRNs searched by GRN number, invoice or vendor | **Fail** (D-318: status tabs only; the API ignores `search`) |
+| PP05 | A failed PO list load says so | **Fail** (D-319: an empty table) |
+| PP06 | A PO opens with its number, vendor and lines; a GRN opens | Pass |
+| PP07 | An unknown PO or GRN says "not found" | **Fail** (D-319: "could not be loaded", with a Download PDF button for nothing) |
+| PP08 | No console errors | Pass |
+
+| ID | Severity | Area | Expected | Actual | Root cause | Recommended fix |
+|---|---|---|---|---|---|---|
+| D-317 | Low | PO and GRN list API | Unknown statuses refused; pages bounded | `status=banana` → 200 with nothing; any `page_size` | Plain `str` / `int` params | Allowed statuses (422 otherwise); `page` ≥ 1, `page_size` 1–200. |
+| D-318 | Medium | PO and GRN lists | A PO or GRN can be found without paging through everything | Only status tabs, 50 to a page, newest first. A PO can't be found by number or vendor, nor a GRN by its number, the vendor's invoice number or the vendor. | No search or vendor filter | `search` on PO number or vendor name (POs), and on GRN number, invoice number or vendor name (GRNs), with `%` and `_` literal. A vendor filter on both. A search box and a Vendor dropdown on both pages. |
+| D-319 | Low | PO and GRN pages | Clear states | A failed PO list load looks empty. An unknown PO or GRN says "could not be loaded" and still offers Download PDF. | Error state unused; 404 not told apart | The table's error with Try again; "Purchase order not found" / "GRN not found" for a 404 (not retried), with no PDF button. |
+| D-320 | Low | GRN form and GRN edit | Every product can be picked | The product pickers load the first 200 products only | `page_size=200` | Load up to 1,000, as the stock-movement page does. |
+
 ## 12. Fixes for pages 1–3 (approved 14 Dec 2026)
 
 All 22 defects from pages 1–3 are fixed. Each was retested in the browser (`qa-evidence/fix-verification/`, 18 of 18 checks; D-012 is checked by the tests below), and the backend suite passes (120 of 120, including 8 new tests in `backend/tests/test_qa_fixes.py`). Not yet committed or deployed.
@@ -3648,3 +3902,160 @@ Backend test `tests/test_platform_login_qa.py::test_platform_login_rules` fails 
   - closed lots;
   - the stage-rate lock;
   - clearing the last rate.
+
+## 60. Fixes for page 7: Platform → Companies (17 Dec 2026)
+
+| Defect | Fix |
+|---|---|
+| D-277 | The company search uses `like_contains` with an escape, so `%` and `_` are matched as typed (name, city, admin email, GSTIN). |
+| D-278 | A failed load shows the server's message with Try again in the table. |
+| D-279 | The search box is labelled "Search companies" and searches 300 ms after typing stops. |
+
+**Retest (17 Dec 2026):** `platform-companies.mjs` 16 of 16, run twice. Backend test `tests/test_platform_qa.py::test_company_search_is_literal` fails with the unescaped pattern.
+
+## 61. Fixes for page 8: Platform → New company (17 Dec 2026)
+
+| Defect | Fix |
+|---|---|
+| D-280 | `CompanyFields`, used for both new and edit, now checks every field before it reaches the database: <ul><li>lengths fit the columns (name 200, address 500, city and state 100, phone 20, pincode 10, website and email 200; admin full name 200);</li><li>GSTIN is upper-cased and must look like 33ABCDE1234F1Z5;</li><li>PAN like ABCDE1234F, and the same as the GSTIN's PAN part when both are given;</li><li>pincode is 6 digits;</li><li>phone is digits, spaces, + and -, 7–20 characters;</li><li>email is an email address;</li><li>website starts with http(s)://.</li></ul>Each mistake is a 422 naming the field, never a 500. |
+| D-281 | One company per GSTIN: creating, or editing to, a GSTIN another company has → 409 "Another company (…) already has GSTIN …". |
+| D-282 | The labels are tied to their inputs; the admin's fields read "Admin email" and "Admin full name". The page makes the same checks before sending (`companyFieldsError` in `shared.tsx`, reused by page 9). `platformError` now reads field-validation messages too, using the shared `parseApiError`. |
+
+**Note:** the local copy of PERFECT APPAREL has the GSTIN "GST1800BGSJJ", which isn't valid. Editing that company will ask for a correct GSTIN before other changes can be saved.
+
+**Retest (17 Dec 2026):** `platform-new-company.mjs` 23 of 23, run twice. Each run suspends the 2 QA companies it creates. Backend test `tests/test_platform_qa.py::test_company_details_are_checked` fails with each of seven parts removed in turn: the GSTIN format, the name length, the pincode check, the PAN/GSTIN match, the duplicate GSTIN check on create and on edit, and upper-casing.
+
+## 62. Fixes for page 9: Platform → Company detail (17 Dec 2026)
+
+| Defect | Fix |
+|---|---|
+| D-283 | Each user on the company page has two actions, both confirmed first and written to the platform audit log: <ul><li>**New temporary password**: `POST /platform/companies/{id}/users/{user_id}/temporary-password` issues a new password, shown once with Copy. The old one stops working, any lock is cleared, every session is signed out, and they must choose their own at sign-in.</li><li>**Turn off 2FA**: shown when 2FA is on; `POST …/turn-off-2fa` clears the secret.</li></ul>The users table also shows "Locked" and "2FA on" badges. A user of another company, or an unknown company or user → 404. Company sessions can't call these. |
+| D-284 | An unknown company says "Company not found…" (a 404 isn't retried). Any other failed load shows the error with Try again. |
+| D-285 | Edit labels are tied to their inputs, with the same length limits and checks as page 8 before saving (`companyFieldsError`). |
+
+**Retest (17 Dec 2026):** `platform-company-detail.mjs` 16 of 16, run twice, on a QA company made for each run (suspended afterwards). It covered:
+- details and badges;
+- an edit refused for a bad pincode, then saved;
+- starter setup;
+- suspend signing the admin out at once, then activate;
+- a locked-out admin given a new temporary password that signs in and must be changed, with the old password refused;
+- 2FA turned off;
+- the unknown company message.
+
+Backend test `tests/test_platform_qa.py::test_platform_owner_can_help_a_locked_out_user` fails with each of five parts removed in turn: the lock not cleared, sessions not ended, not must-change, another company's user allowed, and the 2FA secret kept.
+
+This also covers the 2FA recovery noted under page 5. A company's own Admin → Users gets the same actions with page 13.
+
+## 63. Fixes for page 10: Platform → Account (17 Dec 2026)
+
+| Defect | Fix |
+|---|---|
+| D-286 | The Account page has a Password section: current, new (at least 12 characters) and confirm. `POST /platform/auth/change-password` refuses the same password again and signs out every other platform session (this one stays), and it is audited. |
+| D-287 | One check, `_confirm_password`, guards change password, 2FA setup and 2FA off, with a limit of 5 wrong in 15 minutes → 429. Setup needs the password; turning 2FA off needs the password and a current code. |
+| D-288 | Setup shows a QR drawn on our server (`segno`, a data URI), with the key underneath for typing by hand. Every field is labelled. Each step says what happened: "2FA is on…" / "2FA is off." / "Password changed. Other sessions have been signed out." |
+
+**Retest (17 Dec 2026):** `platform-account.mjs` 12 of 12, run twice, with a throwaway admin per run. Backend test `tests/test_platform_qa.py::test_platform_account_password_and_2fa` fails with each of five parts removed in turn: other sessions kept, setup without the password, turning off without a code, no limit, and a short password allowed.
+
+## 64. Fixes for page 11: Admin hub (17 Dec 2026)
+
+| Defect | Fix |
+|---|---|
+| D-289 | Each admin area has its own permission in the menu and on the hub: Company Settings `admin.settings`, Master Data `master_data.view`, User Management `admin.users`, Roles & Permissions `admin.roles`. The Admin menu shows for any of them, so a store keeper with master data rights now reaches Master Data. The hub shows only the cards the user can open, or "Your role doesn't include any admin areas". |
+| D-290 | The card descriptions match the pages: company details and defaults; the full master data list; users added with a temporary password. |
+
+**Retest (17 Dec 2026):** `admin-hub.mjs` 11 of 11, run twice:
+- the owner sees all four, and each opens;
+- the viewer sees only Master Data, on the hub and in the menu;
+- a users-only admin sees only User Management;
+- no console errors.
+
+The fix is frontend only; the API already refused each area without its right, so no backend test was needed.
+
+## 65. Fixes for page 12: Admin → Company Settings (17 Dec 2026)
+
+| Defect | Fix |
+|---|---|
+| D-291 | **Fabric Variance %** (0–20%) is now the company's default wastage. It applies on a lot's cost when the style gives no fabric excess %, with the note "company default — N% fabric variance", and as the tolerance on new lots' stages whose process has none. It is read through `ProductionService.default_wastage_pct` in all five cost-summary callers. The **Allow Negative Stock** switch is removed from the page; the API ignores it (the column stays). It was never read, and letting stock go negative would need its own change. |
+| D-292 | **Shared rules:** the company field rules moved to `app/schemas/company_details.py`. The platform's company form and Company Settings both use them: lengths, GSTIN, PAN, pincode, phone, email, website, and PAN matching the GSTIN. **State code:** taken from the GSTIN; a different one is refused, and it can be entered by hand only when there is no GSTIN. **GSTIN:** one company per GSTIN (409). Fields sent as blank are cleared, except the name (required) and the operational defaults (kept). |
+| D-293 | The scheduled jobs (bill alert, overdue invoices, late lots) count from the business date (IST), not the database's UTC `CURRENT_DATE`. |
+| D-294 | **Page:** labels are tied to their inputs, and the same checks run in the page (`lib/company-fields.ts`, shared with the platform pages). **Messages:** a refused save shows the server's reason. **State code:** shown as "(from the GSTIN)" when there is one. The page saves and redisplays what the server stored. |
+
+**Retest (17 Dec 2026):** `admin-company.mjs` 17 of 17, run twice; it restores QA Co A's settings afterwards (checked). After moving the rules, the platform company tests (4) and the `platform-new-company` (23 of 23) and `platform-company-detail` (16 of 16) harnesses still pass. Backend test `tests/test_admin_qa.py::test_company_settings_are_checked_and_used` fails with each of eight parts removed in turn: plain fields, a free state code, the state code not derived, the duplicate GSTIN check, an unbounded variance, negative stock changeable, stage tolerance not defaulted, and the cost ignoring the variance.
+
+## 66. Fixes for page 13: Admin → Users (17 Dec 2026)
+
+| Defect | Fix |
+|---|---|
+| D-295 | **Giving roles:** a user may give only roles whose permissions they hold themselves (`_may_grant`). This applies when creating a user and when changing roles; the Company Admin (owner) may give any. **Managing users:** switching off, changing roles and resetting a password or 2FA are allowed only for users whose access is within the actor's own (`_may_manage`). **The owner:** their roles can't be changed here (they always keep Administrator), and only the platform owner manages their account. **Roles:** every role must belong to this company (422). |
+| D-296 | A new user's password is a temporary one: at least 8 characters, and must be changed at first sign-in. The form calls it "Temporary password". |
+| D-297 | **New temporary password:** `POST /admin/users/{id}/temporary-password` issues one, shown once with Copy. The user must change it, any lock is cleared and their sessions are signed out. **Turn off 2FA:** `POST …/turn-off-2fa`, shown when 2FA is on. Both are confirmed first and follow D-295; nobody can use them on themselves (that's Settings → Security). The table shows Company Admin / Temporary password / Locked / 2FA on badges. |
+| D-298 | An admin can't switch off their own account (403). |
+| D-299 | Name at most 200 characters; phone as digits, spaces, + and -, 7–20 characters; blank means none. Unknown role ids → 422, not 500. |
+| D-300 | <ul><li>"Add user" instead of "Invite User".</li><li>The labels are tied to their inputs.</li><li>Every error shows the server's reason (`parseApiError`), including switching a user on or off.</li><li>The role dialog starts from the user's role ids.</li></ul> |
+
+**Retest (17 Dec 2026):** `admin-users.mjs` 20 of 20, run three times. Its cleanup now runs even when a check fails, and afterwards the owner still has Administrator, with no throwaway roles or users left active. Backend test `tests/test_admin_qa.py::test_user_management_cannot_gain_access` fails with each of eight parts removed in turn: the grant rule, the manage rule, the owner's roles changeable, switching yourself off, not must-change, no minimum password, an unknown role causing a 500, and the lock not cleared.
+
+## 67. Fixes for pages 14–15: Admin → Roles, Role permissions (17 Dec 2026)
+
+| Defect | Fix |
+|---|---|
+| D-301 | `_may_edit_role`: a user may edit only roles whose permissions are all within their own, and add only permissions they hold. This covers permissions, renaming and deleting. The Company Admin (owner) may do anything. Unknown permission ids → 422. In the page, permissions the user doesn't hold are locked, with a tooltip saying why. |
+| D-302 | Role names are 1–100 characters (trimmed) and descriptions up to 500. Names are unique per company ignoring case (409 "A role called … already exists"), on create and rename. |
+| D-303 | A role that users still have can't be deleted: 409 "N user(s) have this role. Give them another role first…". Delete asks first ("Keep" / "Delete"), and errors are shown. |
+| D-304 | The new-role form's labels are tied to their inputs. Each permission checkbox is labelled with its code. Saving shows "Permissions saved" or the server's reason. |
+
+**Retest (17 Dec 2026):** `admin-roles.mjs` 22 of 22, run twice. Its cleanup checks afterwards that the owner still has Administrator with every permission. Backend test `tests/test_admin_qa.py::test_roles_cannot_be_used_to_gain_access` fails with each of six parts removed in turn: the new-permission rule, the edit-within-your-own rule, case-sensitive names, deleting a role in use, blank names, and unknown permissions.
+
+**Known limit (not changed):** permissions travel in the sign-in token, so taking a permission away takes effect at the user's next token refresh, within 15 minutes. Switching a user off takes effect at once.
+
+## 68. Fixes for page 16: Admin → Master Data (17 Dec 2026)
+
+| Defect | Fix |
+|---|---|
+| D-305 | Every master request model is limited to its column: categories, brands, style parts, colours and processes 100; sizes 20; units 50 with abbreviation 10; warehouse name 200, code 20 and address 500; HSN description 500. The hex code must be `#RRGGBB` or blank. Too long is a 422, never a 500. |
+| D-306 | <ul><li>Unit type: weight, length or piece.</li><li>Warehouse material type: from the product kinds, or blank.</li><li>Process defaults (`_ProcessBand`): rates ≥ 0, min ≤ max, planned within the band, tolerance 0–100%.</li><li>Sort order ≥ 0.</li><li>HSN / SAC: 2, 4, 6 or 8 digits.</li><li>GST rate: one of the slabs 0, 0.1, 0.25, 1, 1.5, 3, 5, 6, 7.5, 12, 18, 28 or 40%; cess 0–100.</li></ul> |
+| D-307 | Unit abbreviations and warehouse codes are unique per company, ignoring case and spaces at the ends (409), on create and edit. |
+| D-308 | The add and edit inputs carry `aria-label`s from their field labels, and number inputs start at 0. |
+
+**Retest (17 Dec 2026):** `admin-master-data.mjs` 25 of 25, run twice. Everything it creates is removed (checked). Backend test `tests/test_admin_qa.py::test_master_data_rules` fails with each of seven parts removed in turn: the hex check, abbreviation case, warehouse code case, the GST slab (checked on an unused HSN code, so a duplicate can't hide it), the process band, unit type, and HSN digits.
+
+The older test `test_qa_fixes.py::test_shared_hsn_codes_are_read_only_for_companies` used a 7-digit HSN code, which isn't a real HSN length. It now uses 8 digits, and the full suite passes (187 of 187).
+
+## 69. Fixes for pages 18–19: Purchasing → Vendors, Vendor detail (17 Dec 2026)
+
+| Defect | Fix |
+|---|---|
+| D-309 | Vendors are checked with the same field rules as company details (`clean_gstin`, `clean_pan`, `clean_pincode` and the PAN/GSTIN match, now in `app/schemas/company_details.py` for reuse): <ul><li>code 1–30 characters, trimmed, not blank;</li><li>name up to 300;</li><li>payment terms 0–365 days;</li><li>contact phone digits, spaces, + and - (7–20), and email a real address;</li><li>IFSC like SBIN0001234 (upper-cased).</li></ul>Each is a 422 naming the problem, never a 500. |
+| D-310 | Vendor codes are unique ignoring case and spaces at the ends (409). |
+| D-311 | The vendor search uses `like_contains` with an escape. `page` ≥ 1 and `page_size` 1–1,000; pickers such as dyeing and yarn-to-fabric ask for up to 500 vendors. |
+| D-312 | The search box is labelled "Search vendors". The shared `Field` now wraps its input in the `<label>`, so contact, bank and address fields are named. The create and edit forms' other inputs carry `aria-label`s, and payment terms are capped at 365 in the page. An unknown vendor says "Vendor not found…" at once (a 404 isn't retried). |
+
+**Retest (17 Dec 2026):** `vendors.mjs` 22 of 22, run twice; the vendors it creates are switched off afterwards. Backend test `tests/test_partners_qa.py::test_vendor_details_are_checked` fails with each of seven parts removed in turn: the GSTIN check, open payment terms, case-sensitive codes, search wildcards, unbounded pages, the contact phone check, and IFSC.
+
+**Note:** vendors already saved with bad data (for example from earlier QA runs) keep it until they are edited. An edit that sends a bad GSTIN is then refused, with the reason.
+
+## 70. Fixes for pages 20–22: Sales → Customers (17 Dec 2026)
+
+| Defect | Fix |
+|---|---|
+| D-313 | `_CustomerRules` checks create and edit alike: <ul><li>lengths limited to the columns; code and legal name not blank (trimmed);</li><li>PAN, mobile, WhatsApp, landline, email and address pincode with the shared rules, and PAN matching the GSTIN;</li><li>credit limit and opening balances ≥ 0; credit and due days 0–365; discount, TDS and agent commission 0–100%; rating 0–5;</li><li>customer type domestic, export or SEZ (now also on edit);</li><li>an address state code must match the GSTIN;</li><li>contacts and extra details limited too.</li></ul> |
+| D-314 | Customer codes are unique ignoring case and spaces at the ends (409). |
+| D-315 | The customer search uses `like_contains` with an escape. `page` ≥ 1 and `page_size` 1–1,000, for pickers. |
+| D-316 | The search box is labelled "Search customers". The customer forms' `Field` wraps its input in the `<label>`, on both the new and the detail page. |
+
+**Retest (17 Dec 2026):** `customers.mjs` 25 of 25, run twice; the customers it creates are switched off afterwards. Backend test `tests/test_partners_qa.py::test_customer_details_are_checked` fails with each of seven parts removed in turn: the type unchecked on edit, a free address state code, an unbounded discount, case-sensitive codes, search wildcards, unchecked phones, and a blank name.
+
+## 71. Fixes for pages 28–32: Purchasing hub, POs, PO detail, GRNs, GRN detail (17 Dec 2026)
+
+| Defect | Fix |
+|---|---|
+| D-317 | The PO and GRN lists accept only real statuses (PO: draft, approved, partial, received, close_requested, closed, cancelled; GRN: draft, confirmed, posted, cancelled), else 422. `page` ≥ 1 and `page_size` 1–200. |
+| D-318 | `search` on POs matches the PO number or vendor name; on GRNs, the GRN number, the vendor's invoice number or vendor name. `%` and `_` are literal. Both pages have a search box and a Vendor dropdown (all vendors, active or not), in the shared `PurchaseListFilters`. The search waits 300 ms after typing; a search that matches nothing says so. |
+| D-319 | **Lists:** a failed load shows the error with Try again. **Detail pages:** an unknown PO or GRN says "…was not found. It may have been deleted, or it belongs to another company." at once (a 404 isn't retried). **PDF button:** `PdfDocumentPage` hides Download PDF when the document couldn't be loaded. |
+| D-320 | The GRN form and GRN edit load up to 1,000 products for their pickers. |
+
+**Retest (17 Dec 2026):** `purchase-pages.mjs` 19 of 19, run twice; the QA PO it makes is deleted afterwards. Backend test `tests/test_partners_qa.py::test_purchase_lists_search_and_bounds` fails with each of five parts removed in turn: a free status, the PO search ignored, the GRN invoice search, an unbounded GRN page, and wildcards.
+
+**Caught in the full suite:** an older test asked for 500 POs a page, and two pages (dyeing, yarn to fabric) ask for 500 vendors. POs and GRNs stay at a maximum of 200 (the test now asks for 200). Vendors and customers allow up to 1,000, so the pickers keep working.
+
+**Open, wider than these pages:** other pickers still load the first 200 products: styles, price lists, CRM quotes and leads, retail coupons, and Add Yarn. A searchable picker that asks the server as you type would remove the limit everywhere. Today no company has more than 56 active products locally.

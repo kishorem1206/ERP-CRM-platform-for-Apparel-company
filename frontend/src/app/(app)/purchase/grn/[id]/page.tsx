@@ -4,7 +4,7 @@ import { useParams, useRouter } from "next/navigation";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Pencil, Trash2, X } from "lucide-react";
 import api from "@/lib/api";
-import { parseApiError } from "@/lib/api-error";
+import {errorStatus, parseApiError, retryUnlessClientError} from "@/lib/api-error";
 import { Can } from "@/lib/permissions";
 import { ModalPortal } from "@/components/shared/modal-portal";
 import { DatePicker } from "@/components/shared/date-picker";
@@ -64,7 +64,7 @@ function EditGRNModal({ grn, onClose, onSaved }: { grn: GRN; onClose: () => void
 
   const { data: products } = useQuery({
     queryKey: ["products-list"],
-    queryFn: async () => (await api.get("/products?page_size=200")).data.data as { id: string; name: string }[],
+    queryFn: async () => (await api.get("/products?page_size=1000")).data.data as { id: string; name: string }[],
   });
   const { data: units } = useQuery({
     queryKey: ["units-list"],
@@ -216,7 +216,8 @@ export default function Page() {
     },
     onError: (e: unknown) => setActionError(parseApiError(e, "Could not delete this GRN.")),
   });
-  const { data, isLoading, isError } = useQuery({
+  const { data, isLoading, isError, error, refetch } = useQuery({
+    retry: retryUnlessClientError,
     queryKey: ["doc-grn", id],
     queryFn: () => api.get(`/purchase/entries/${id}`).then((r) => r.data.data as GRN),
   });
@@ -245,6 +246,8 @@ export default function Page() {
         downloadName={`GoodsReceipt_${data?.entry_number ?? id}.pdf`}
         loading={isLoading}
         error={isError}
+      errorStatus={errorStatus(error)}
+      onRetry={() => refetch()}
         facts={[
           { label: "Vendor", value: data?.vendor_name },
           { label: "Receipt date", value: fmtDate(data?.entry_date) },

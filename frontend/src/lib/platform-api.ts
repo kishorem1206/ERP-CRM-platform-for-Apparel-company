@@ -1,4 +1,5 @@
 import axios, { AxiosError } from "axios";
+import { parseApiError } from "@/lib/api-error";
 
 // The Platform Owner's API client. Its token is kept under its own key and is
 // never sent to company endpoints (and the company token never comes here).
@@ -27,11 +28,9 @@ platformApi.interceptors.response.use(
   }
 );
 
+// The same reading as the company app: {"error": …} or a field-validation list.
 export function platformError(err: unknown, fallback = "Something went wrong."): string {
-  const detail = (err as { response?: { data?: { error?: unknown } } })?.response?.data?.error;
-  if (typeof detail === "string") return detail;
-  if (detail && typeof detail === "object" && "message" in detail) return String((detail as { message: unknown }).message);
-  return fallback;
+  return parseApiError(err, fallback);
 }
 
 export default platformApi;

@@ -11,6 +11,7 @@ from uuid import UUID
 from sqlalchemy import case, func, or_, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.utils.search import like_contains
 from app.core.security import hash_password, normalize_email
 from app.models.company import Company
 from app.models.platform import PlatformAuditLog
@@ -75,9 +76,9 @@ class PlatformService:
             .outerjoin(owner, owner.c.cid == Company.id)
         )
         if search and search.strip():
-            like = f"%{search.strip().lower()}%"
-            q = q.where(or_(func.lower(Company.name).like(like), func.lower(Company.city).like(like),
-                            func.lower(owner.c.admin_email).like(like), func.lower(Company.gstin).like(like)))
+            like = like_contains(search.strip())   # % and _ taken literally
+            q = q.where(or_(*(col.ilike(like, escape="\\") for col in (
+                Company.name, Company.city, owner.c.admin_email, Company.gstin))))
         if status:
             q = q.where(Company.status == status)
         # Companies with users first, newest first; empty ones last.
@@ -110,6 +111,8 @@ class PlatformService:
             "users": [{
                 "id": str(u.id), "email": u.email, "full_name": u.full_name, "is_active": u.is_active,
                 "is_owner": u.is_owner, "must_change_password": u.must_change_password,
+                "totp_enabled": bool(u.totp_enabled),
+                "locked": bool(u.locked_until and u.locked_until > datetime.now(timezone.utc)),
                 "last_login_at": u.last_login_at.isoformat() if u.last_login_at else None,
                 "roles": sorted(r or []),
             } for u, r in users],
@@ -122,6 +125,7 @@ class PlatformService:
         if not name:
             raise PlatformError(422, "VALIDATION", "Company name is required")
         email = normalize_email(admin_email)
+        await self._gstin_free(data.get("gstin"))
         if (await self.db.execute(select(User.id).where(func.lower(User.email) == email))).first():
             raise PlatformError(409, "EMAIL_IN_USE", "That admin email is already used by another login")
 
@@ -167,8 +171,22 @@ class PlatformService:
                     added={k: v for k, v in added.items() if v})
         return added
 
+    async def _gstin_free(self, gstin: str | None, except_id: UUID | None = None) -> None:
+        """One company per GSTIN."""
+        g = _clean(gstin)
+        if not g:
+            return
+        q = select(Company.name).where(func.upper(Company.gstin) == g.upper())
+        if except_id:
+            q = q.where(Company.id != except_id)
+        other = (await self.db.execute(q)).scalars().first()
+        if other:
+            raise PlatformError(409, "GSTIN_IN_USE", f"Another company ({other}) already has GSTIN {g}")
+
     async def update_company(self, company_id: UUID, data: dict, by_admin) -> dict:
         c = await self._company(company_id)
+        if "gstin" in data:
+            await self._gstin_free(data["gstin"], company_id)
         changed = {}
         for k in EDITABLE:
             if k in data:
@@ -183,6 +201,42 @@ class PlatformService:
         if changed:
             c.updated_at = datetime.now(timezone.utc)
             await audit(self.db, by_admin, "company.updated", c.id, fields=sorted(changed))
+        await self.db.flush()
+        return await self.get_company(company_id)
+
+    async def _company_user(self, company_id: UUID, user_id: UUID) -> User:
+        await self._company(company_id)
+        u = (await self.db.execute(
+            select(User).where(User.id == user_id, User.company_id == company_id))).scalar_one_or_none()
+        if not u:
+            raise PlatformError(404, "NOT_FOUND", "User not found in this company")
+        return u
+
+    async def issue_temporary_password(self, company_id: UUID, user_id: UUID, by_admin) -> str:
+        """A new temporary password for a user who can't sign in: they must change it at
+        sign-in, any lock is cleared and every session of theirs ends. Returned once."""
+        u = await self._company_user(company_id, user_id)
+        password = temporary_password()
+        now = datetime.now(timezone.utc)
+        u.hashed_password = hash_password(password)
+        u.must_change_password = True
+        u.failed_login_count = 0
+        u.locked_until = None
+        u.updated_at = now
+        await self.db.execute(update(RefreshToken).where(RefreshToken.user_id == u.id, RefreshToken.revoked_at.is_(None))
+                              .values(revoked_at=now))
+        await audit(self.db, by_admin, "user.temporary_password", company_id, user_id=str(u.id), email=u.email)
+        await self.db.flush()
+        return password
+
+    async def turn_off_2fa(self, company_id: UUID, user_id: UUID, by_admin) -> dict:
+        """For a user who lost their authenticator: 2FA off, so they can sign in and set it up again."""
+        u = await self._company_user(company_id, user_id)
+        if u.totp_enabled or u.totp_secret:
+            u.totp_enabled = False
+            u.totp_secret = None
+            u.updated_at = datetime.now(timezone.utc)
+            await audit(self.db, by_admin, "user.2fa_turned_off", company_id, user_id=str(u.id), email=u.email)
         await self.db.flush()
         return await self.get_company(company_id)
 

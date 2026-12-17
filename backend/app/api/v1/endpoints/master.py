@@ -4,7 +4,7 @@ from decimal import Decimal
 from uuid import UUID
 
 from fastapi import APIRouter, HTTPException
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, field_validator
 from sqlalchemy import func, select, text
 from sqlalchemy.exc import IntegrityError
 
@@ -44,11 +44,11 @@ async def _existing_by_name(db, model, company_id, name: str):
 # ── Brands ──────────────────────────────────────────────────────────────────
 
 class BrandCreate(BaseModel):
-    name: str
+    name: str = Field(max_length=100)
 
 
 class BrandUpdate(BaseModel):
-    name: str | None = None
+    name: str | None = Field(None, max_length=100)
 
 
 @router.get("/brands")
@@ -127,7 +127,7 @@ async def delete_brand(brand_id: UUID, db: DBSession, user: AuthUser):
 # creation with inline "+ Add New Style Part", same pattern as Brands.
 
 class StylePartUpdate(BaseModel):
-    name: str | None = None
+    name: str | None = Field(None, max_length=100)
     is_active: bool | None = None
 
 
@@ -202,12 +202,12 @@ _KIND = "^(yarn|fabric|trim|packing|raw_material|finished_good)$"
 
 
 class CategoryCreate(BaseModel):
-    name: str
+    name: str = Field(max_length=100)
     product_type: str | None = Field(None, pattern=_KIND)
 
 
 class CategoryUpdate(BaseModel):
-    name: str | None = None
+    name: str | None = Field(None, max_length=100)
     product_type: str | None = Field(None, pattern=_KIND)
 
 
@@ -286,13 +286,13 @@ async def delete_category(category_id: UUID, db: DBSession, user: AuthUser):
 # ── Sizes ───────────────────────────────────────────────────────────────────
 
 class SizeCreate(BaseModel):
-    name: str
-    sort_order: int = 0
+    name: str = Field(max_length=20)
+    sort_order: int = Field(0, ge=0, le=10000)
 
 
 class SizeUpdate(BaseModel):
-    name: str | None = None
-    sort_order: int | None = None
+    name: str | None = Field(None, max_length=20)
+    sort_order: int | None = Field(None, ge=0, le=10000)
 
 
 @router.get("/sizes")
@@ -370,14 +370,17 @@ async def delete_size(size_id: UUID, db: DBSession, user: AuthUser):
 
 # ── Colours ─────────────────────────────────────────────────────────────────
 
+_HEX = r"^(#[0-9A-Fa-f]{6})?$"   # #RRGGBB, or empty for none
+
+
 class ColourCreate(BaseModel):
-    name: str
-    hex_code: str | None = None
+    name: str = Field(max_length=100)
+    hex_code: str | None = Field(None, pattern=_HEX)
 
 
 class ColourUpdate(BaseModel):
-    name: str | None = None
-    hex_code: str | None = None
+    name: str | None = Field(None, max_length=100)
+    hex_code: str | None = Field(None, pattern=_HEX)
 
 
 @router.get("/colours")
@@ -551,16 +554,28 @@ async def delete_process(process_id: UUID, db: DBSession, user: AuthUser):
 
 # ── Units ───────────────────────────────────────────────────────────────────
 
+_UNIT_TYPE = "^(weight|length|piece)$"
+
+
 class UnitCreate(BaseModel):
-    name: str
-    abbreviation: str
-    unit_type: str = "piece"
+    name: str = Field(max_length=50)
+    abbreviation: str = Field(max_length=10)
+    unit_type: str = Field("piece", pattern=_UNIT_TYPE)
 
 
 class UnitUpdate(BaseModel):
-    name: str | None = None
-    abbreviation: str | None = None
-    unit_type: str | None = None
+    name: str | None = Field(None, max_length=50)
+    abbreviation: str | None = Field(None, max_length=10)
+    unit_type: str | None = Field(None, pattern=_UNIT_TYPE)
+
+
+async def _unit_abbr_free(db, company_id, abbr: str, except_id=None) -> None:
+    """One unit per abbreviation in a company, ignoring case."""
+    q = select(Unit.id).where(Unit.company_id == company_id, func.lower(func.trim(Unit.abbreviation)) == abbr.lower())
+    if except_id:
+        q = q.where(Unit.id != except_id)
+    if (await db.execute(q)).first():
+        raise HTTPException(409, f"A unit with the abbreviation “{abbr}” already exists")
 
 
 @router.get("/units")
@@ -580,6 +595,7 @@ async def create_unit(body: UnitCreate, db: DBSession, user: AuthUser):
     abbr = body.abbreviation.strip()
     if not name or not abbr:
         raise HTTPException(400, "Unit name and abbreviation are required")
+    await _unit_abbr_free(db, user.company_id, abbr)
     unit = Unit(company_id=user.company_id, name=name, abbreviation=abbr, unit_type=body.unit_type)
     db.add(unit)
     try:
@@ -609,6 +625,7 @@ async def update_unit(unit_id: UUID, body: UnitUpdate, db: DBSession, user: Auth
         abbr = body.abbreviation.strip()
         if not abbr:
             raise HTTPException(400, "Unit abbreviation is required")
+        await _unit_abbr_free(db, user.company_id, abbr, unit.id)
         unit.abbreviation = abbr
     if body.unit_type is not None:
         unit.unit_type = body.unit_type
@@ -644,19 +661,34 @@ async def delete_unit(unit_id: UUID, db: DBSession, user: AuthUser):
 # so "removing" one means deactivating it (is_active=False) via PATCH, matching
 # the is_active filter already used by list_warehouses.
 
+_WH_KIND = "^(|yarn|fabric|trim|packing|raw_material|finished_good)$"
+
+
 class WarehouseCreate(BaseModel):
-    name: str
-    code: str | None = None
-    address: str | None = None
-    material_type: str | None = None
+    name: str = Field(max_length=200)
+    code: str | None = Field(None, max_length=20)
+    address: str | None = Field(None, max_length=500)
+    material_type: str | None = Field(None, pattern=_WH_KIND)
 
 
 class WarehouseUpdate(BaseModel):
-    name: str | None = None
-    code: str | None = None
-    address: str | None = None
+    name: str | None = Field(None, max_length=200)
+    code: str | None = Field(None, max_length=20)
+    address: str | None = Field(None, max_length=500)
     is_active: bool | None = None
-    material_type: str | None = None
+    material_type: str | None = Field(None, pattern=_WH_KIND)
+
+
+async def _wh_code_free(db, company_id, code: str | None, except_id=None) -> None:
+    """One warehouse per code in a company, ignoring case."""
+    if not code or not code.strip():
+        return
+    q = select(Warehouse.id).where(Warehouse.company_id == company_id,
+                                   func.lower(func.trim(Warehouse.code)) == code.strip().lower())
+    if except_id:
+        q = q.where(Warehouse.id != except_id)
+    if (await db.execute(q)).first():
+        raise HTTPException(409, f"A warehouse with the code “{code.strip()}” already exists")
 
 
 @router.get("/warehouses")
@@ -676,6 +708,7 @@ async def create_warehouse(body: WarehouseCreate, db: DBSession, user: AuthUser)
     name = body.name.strip()
     if not name:
         raise HTTPException(400, "Warehouse name is required")
+    await _wh_code_free(db, user.company_id, body.code)
     wh = Warehouse(
         company_id=user.company_id, name=name, code=body.code or None, address=body.address or None,
         material_type=body.material_type or None,
@@ -705,7 +738,8 @@ async def update_warehouse(warehouse_id: UUID, body: WarehouseUpdate, db: DBSess
             raise HTTPException(400, "Warehouse name is required")
         wh.name = name
     if body.code is not None:
-        wh.code = body.code or None
+        await _wh_code_free(db, user.company_id, body.code, wh.id)
+        wh.code = body.code.strip() or None
     if body.address is not None:
         wh.address = body.address or None
     if body.is_active is not None:
@@ -725,18 +759,38 @@ async def update_warehouse(warehouse_id: UUID, body: WarehouseUpdate, db: DBSess
 # HSN codes have no company_id — they're a shared national tax classification,
 # not scoped per company.
 
+_HSN = r"^\s*(\d{2}|\d{4}|\d{6}|\d{8})\s*$"   # HSN / SAC: 2, 4, 6 or 8 digits
+GST_SLABS = {Decimal(x) for x in ("0", "0.1", "0.25", "1", "1.5", "3", "5", "6", "7.5", "12", "18", "28", "40")}
+
+
+def _gst_slab(v: Decimal | None) -> Decimal | None:
+    if v is not None and Decimal(v) not in GST_SLABS:
+        raise ValueError("GST rate should be one of 0, 0.1, 0.25, 1, 1.5, 3, 5, 6, 7.5, 12, 18, 28 or 40%")
+    return v
+
+
 class HsnCreate(BaseModel):
-    hsn: str
-    description: str | None = None
+    hsn: str = Field(pattern=_HSN)
+    description: str | None = Field(None, max_length=500)
     gst_rate: Decimal = Decimal("5")
-    cess_rate: Decimal = Decimal("0")
+    cess_rate: Decimal = Field(Decimal("0"), ge=0, le=100)
+
+    @field_validator("gst_rate")
+    @classmethod
+    def _slab(cls, v):
+        return _gst_slab(v)
 
 
 class HsnUpdate(BaseModel):
-    hsn: str | None = None
-    description: str | None = None
+    hsn: str | None = Field(None, pattern=_HSN)
+    description: str | None = Field(None, max_length=500)
     gst_rate: Decimal | None = None
-    cess_rate: Decimal | None = None
+    cess_rate: Decimal | None = Field(None, ge=0, le=100)
+
+    @field_validator("gst_rate")
+    @classmethod
+    def _slab(cls, v):
+        return _gst_slab(v)
 
 
 # HSN codes are one list shared by every company. Any company may add a

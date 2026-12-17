@@ -1,13 +1,14 @@
 "use client";
 import { useRouter } from "next/navigation";
-import { useState } from "react";
+import { useCallback, useState } from "react";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { CheckCircle2, Pencil, Plus, Trash2 } from "lucide-react";
 import api from "@/lib/api";
+import { PurchaseListFilters } from "@/components/purchase/list-filters";
 import { DataTable, Column } from "@/components/shared/data-table";
 import { StatusBadge } from "@/components/shared/status-badge";
 import { Can, usePermissions } from "@/lib/permissions";
-import { parseApiError } from "@/lib/api-error";
+import { parseApiError, retryUnlessClientError } from "@/lib/api-error";
 import { PO_STATUS_LABEL } from "@/lib/po-tolerance";
 import { POFormModal, poDeletable, poEditable } from "@/components/purchase/po-form-modal";
 
@@ -58,6 +59,9 @@ export default function PurchaseOrdersPage() {
   const router = useRouter();
   const [statusFilter, setStatusFilter] = useState("");
   const [page, setPage] = useState(1);
+  const [search, setSearch] = useState("");
+  const [vendorId, setVendorId] = useState("");
+  const onSearch = useCallback((t: string) => { setSearch(t); setPage(1); }, []);
   const [showAdd, setShowAdd] = useState(false);
   const [editId, setEditId] = useState<string | null>(null);
   const [approveError, setApproveError] = useState("");
@@ -119,11 +123,14 @@ export default function PurchaseOrdersPage() {
       ]
     : baseColumns;
 
-  const { data, isLoading } = useQuery({
-    queryKey: ["purchase-orders", statusFilter, page],
+  const { data, isLoading, isError, error, refetch } = useQuery({
+    queryKey: ["purchase-orders", statusFilter, page, search, vendorId],
+    retry: retryUnlessClientError,
     queryFn: async () => {
       const params = new URLSearchParams({ page: String(page), page_size: "50" });
       if (statusFilter) params.set("status", statusFilter);
+      if (search) params.set("search", search);
+      if (vendorId) params.set("vendor_id", vendorId);
       const res = await api.get(`/purchase/orders?${params}`);
       return res.data;
     },
@@ -154,6 +161,9 @@ export default function PurchaseOrdersPage() {
       </div>
 
       {/* Filter tab strip */}
+      <PurchaseListFilters label="Search purchase orders" placeholder="Search PO number or vendor…" onSearch={onSearch}
+        vendorId={vendorId} onVendor={(v) => { setVendorId(v); setPage(1); }} />
+
       <div className="flex items-center gap-1 p-1 bg-muted/50 rounded-xl w-fit flex-wrap">
         {STATUS_FILTERS.map((f) => (
           <button
@@ -184,7 +194,9 @@ export default function PurchaseOrdersPage() {
           data={orders as unknown as Record<string, unknown>[]}
           loading={isLoading}
           onRowClick={(row) => router.push(`/purchase/orders/${row.id as string}`)}
-          emptyMessage="No purchase orders found"
+          emptyMessage={search || vendorId ? "Nothing matches the search or vendor." : "No purchase orders found"}
+          error={isError ? parseApiError(error, "The purchase orders could not be loaded.") : null}
+          onRetry={() => refetch()}
         />
       </div>
     </div>

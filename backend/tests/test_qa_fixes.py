@@ -19,7 +19,7 @@ async def _product(c, h, code, kind="trim", **extra):
 def test_shared_hsn_codes_are_read_only_for_companies():
     """D-013: one company can't change or delete an HSN code another company relies on."""
     async def check(c, conn, w):
-        code = f"9{uuid4().int % 10**6:06d}"[:7]
+        code = f"9{uuid4().int % 10**7:07d}"   # 8 digits: a real HSN length (2/4/6/8, D-306)
         r = await c.post(f"{API}/master/hsn", headers=w.A, json={"hsn": code, "description": "QA", "gst_rate": 5})
         assert r.status_code == 201, r.text
         hsn = r.json()["data"]

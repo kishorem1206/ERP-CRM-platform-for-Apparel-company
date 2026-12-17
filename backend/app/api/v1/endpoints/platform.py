@@ -8,14 +8,19 @@ from datetime import datetime, timedelta, timezone
 from uuid import UUID
 
 from fastapi import APIRouter, HTTPException, Query, Request
+
+import segno
 from pydantic import BaseModel, EmailStr, Field
 from sqlalchemy import func, select, update
 
 from app.api.v1.deps import DBSession
-from app.api.v1.endpoints.auth import LOCKED_MESSAGE, MAX_PASSWORD, _spend_password_check
+from app.api.v1.endpoints.auth import LOCKED_MESSAGE, MAX_PASSWORD, TOO_MANY_WRONG, _spend_password_check
 from app.api.v1.platform_deps import PlatformAdminUser
 from app.core.config import settings
 from app.core.security import (
+    failure_count,
+    hash_password,
+    record_failure,
     PENDING_2FA_MAX_FAILURES,
     check_rate_limit,
     clear_pending_2fa,
@@ -31,6 +36,7 @@ from app.core.security import (
 )
 from app.models.platform import PlatformAdmin, PlatformSession
 from app.schemas.base import ApiResponse
+from app.schemas.company_details import CompanyDetails
 from app.services.identity import COMPANY_ACTIVE, COMPANY_SUSPENDED
 from app.services.platform import PlatformError, PlatformService, audit
 
@@ -67,6 +73,28 @@ class CodeBody(BaseModel):
 
 class PasswordBody(BaseModel):
     password: str = Field(max_length=MAX_PASSWORD)
+
+
+class Disable2FABody(BaseModel):
+    password: str = Field(max_length=MAX_PASSWORD)
+    code: str = Field(pattern=r"^\d{6}$")
+
+
+class ChangePasswordBody(BaseModel):
+    current_password: str = Field(max_length=MAX_PASSWORD)
+    new_password: str = Field(min_length=12, max_length=MAX_PASSWORD)
+
+
+async def _confirm_password(admin: PlatformAdmin, password: str) -> None:
+    """Re-check the Platform Owner's password before a sensitive change. Wrong ones are
+    limited (5 in 15 minutes → 429), so an open session can't be used to guess it."""
+    key = f"platform-password:{admin.id}"
+    if await failure_count(key) >= MAX_FAILED_ATTEMPTS:
+        raise HTTPException(status_code=429, detail=TOO_MANY_WRONG)
+    if not verify_password(password, admin.hashed_password):
+        if await record_failure(key, LOCKOUT_MINUTES * 60) >= MAX_FAILED_ATTEMPTS:
+            raise HTTPException(status_code=429, detail=TOO_MANY_WRONG)
+        raise HTTPException(status_code=400, detail="Current password is incorrect.")
 
 
 async def _start_session(db, admin: PlatformAdmin) -> dict:
@@ -149,9 +177,28 @@ async def platform_me(me: PlatformAdminUser, db: DBSession):
     return ApiResponse(success=True, data={"email": me.email, "full_name": me.full_name, "totp_enabled": bool(totp)})
 
 
-@router.post("/auth/2fa/setup")
-async def platform_2fa_setup(me: PlatformAdminUser, db: DBSession):
+@router.post("/auth/change-password")
+async def platform_change_password(body: ChangePasswordBody, me: PlatformAdminUser, db: DBSession):
+    """The Platform Owner's own password. Every other platform session is signed out."""
     admin = (await db.execute(select(PlatformAdmin).where(PlatformAdmin.id == me.admin_id))).scalar_one()
+    await _confirm_password(admin, body.current_password)
+    if verify_password(body.new_password, admin.hashed_password):
+        raise HTTPException(status_code=400, detail="Choose a password different from the current one.")
+    now = datetime.now(timezone.utc)
+    admin.hashed_password = hash_password(body.new_password)
+    admin.updated_at = now
+    await db.execute(update(PlatformSession).where(
+        PlatformSession.admin_id == admin.id, PlatformSession.id != me.session_id, PlatformSession.revoked_at.is_(None),
+    ).values(revoked_at=now))
+    await audit(db, admin.id, "platform.password_changed")
+    await db.commit()
+    return ApiResponse(success=True, message="Password changed. Other sessions have been signed out.")
+
+
+@router.post("/auth/2fa/setup")
+async def platform_2fa_setup(body: PasswordBody, me: PlatformAdminUser, db: DBSession):
+    admin = (await db.execute(select(PlatformAdmin).where(PlatformAdmin.id == me.admin_id))).scalar_one()
+    await _confirm_password(admin, body.password)
     if admin.totp_enabled:
         raise HTTPException(status_code=400, detail="2FA is already enabled.")
     admin.totp_secret = generate_totp_secret()
@@ -159,6 +206,9 @@ async def platform_2fa_setup(me: PlatformAdminUser, db: DBSession):
     return ApiResponse(success=True, data={
         "secret": admin.totp_secret,
         "uri": get_totp_provisioning_uri(admin.totp_secret, f"platform:{admin.email}"),
+        # Drawn here: the secret never goes to an outside service.
+        "qr": segno.make(get_totp_provisioning_uri(admin.totp_secret, f"platform:{admin.email}"), error="m")
+              .svg_data_uri(scale=5, border=2),
     })
 
 
@@ -174,10 +224,13 @@ async def platform_2fa_enable(body: CodeBody, me: PlatformAdminUser, db: DBSessi
 
 
 @router.post("/auth/2fa/disable")
-async def platform_2fa_disable(body: PasswordBody, me: PlatformAdminUser, db: DBSession):
+async def platform_2fa_disable(body: Disable2FABody, me: PlatformAdminUser, db: DBSession):
     admin = (await db.execute(select(PlatformAdmin).where(PlatformAdmin.id == me.admin_id))).scalar_one()
-    if not verify_password(body.password, admin.hashed_password):
-        raise HTTPException(status_code=400, detail="Password incorrect.")
+    await _confirm_password(admin, body.password)
+    if not admin.totp_enabled or not admin.totp_secret:
+        raise HTTPException(status_code=400, detail="2FA is not turned on.")
+    if not verify_totp(admin.totp_secret, body.code):
+        raise HTTPException(status_code=400, detail="That code is wrong. Use the current code from your authenticator app.")
     admin.totp_enabled = False
     admin.totp_secret = None
     await audit(db, admin.id, "platform.2fa_disabled")
@@ -187,23 +240,14 @@ async def platform_2fa_disable(body: PasswordBody, me: PlatformAdminUser, db: DB
 
 # ─── Companies ───────────────────────────────────────────────────────────────
 
-class CompanyFields(BaseModel):
-    name: str | None = None
-    gstin: str | None = None
-    pan: str | None = None
-    address: str | None = None
-    city: str | None = None
-    state: str | None = None
-    pincode: str | None = None
-    phone: str | None = None
-    email: str | None = None
-    website: str | None = None
+# Shared with the company's own Company Settings (admin): one set of rules.
+CompanyFields = CompanyDetails
 
 
 class CompanyCreate(CompanyFields):
-    name: str
+    name: str = Field(max_length=200)
     admin_email: EmailStr
-    admin_full_name: str | None = None
+    admin_full_name: str | None = Field(None, max_length=200)
 
 
 @router.get("/companies")
@@ -259,6 +303,31 @@ async def apply_starter_setup(company_id: UUID, me: PlatformAdminUser, db: DBSes
     total = sum(added.values())
     return ApiResponse(success=True, data={"added": added, "total_added": total},
                        message="Starter setup already complete" if total == 0 else f"Added {total} missing setup rows")
+
+
+@router.post("/companies/{company_id}/users/{user_id}/temporary-password")
+async def issue_temporary_password(company_id: UUID, user_id: UUID, me: PlatformAdminUser, db: DBSession):
+    """A new temporary password for a company user who can't sign in (shown once)."""
+    try:
+        password = await PlatformService(db).issue_temporary_password(company_id, user_id, me.admin_id)
+        data = await PlatformService(db).get_company(company_id)
+    except PlatformError as e:
+        await db.rollback()
+        _raise(e)
+    await db.commit()
+    return ApiResponse(success=True, data={"company": data, "temporary_password": password},
+                       message="New temporary password issued")
+
+
+@router.post("/companies/{company_id}/users/{user_id}/turn-off-2fa")
+async def turn_off_user_2fa(company_id: UUID, user_id: UUID, me: PlatformAdminUser, db: DBSession):
+    try:
+        data = await PlatformService(db).turn_off_2fa(company_id, user_id, me.admin_id)
+    except PlatformError as e:
+        await db.rollback()
+        _raise(e)
+    await db.commit()
+    return ApiResponse(success=True, data=data, message="2FA turned off")
 
 
 @router.post("/companies/{company_id}/suspend")

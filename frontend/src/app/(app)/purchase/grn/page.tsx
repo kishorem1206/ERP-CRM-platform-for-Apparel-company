@@ -1,16 +1,17 @@
 "use client";
 import { useRouter } from "next/navigation";
-import { useState, useEffect, Fragment } from "react";
+import { Fragment, useCallback, useEffect, useState } from "react";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { Pencil, Plus, Trash2, X } from "lucide-react";
 import api from "@/lib/api";
+import { PurchaseListFilters } from "@/components/purchase/list-filters";
 import { DataTable, Column } from "@/components/shared/data-table";
 import { StatusBadge } from "@/components/shared/status-badge";
 import { ModalPortal } from "@/components/shared/modal-portal";
 import { SearchableSelect } from "@/components/shared/searchable-select";
 import { DatePicker, todayString } from "@/components/shared/date-picker";
 import { Can, usePermissions } from "@/lib/permissions";
-import { parseApiError } from "@/lib/api-error";
+import { parseApiError, retryUnlessClientError } from "@/lib/api-error";
 import { formatRupees as formatINR } from "@/lib/format";
 import { fetchLastRate, lastRateNote } from "@/lib/last-rate";
 import { fmtQty, rangeText, toleranceRange } from "@/lib/po-tolerance";
@@ -188,7 +189,7 @@ function AddGRNModal({ onClose }: { onClose: () => void }) {
   });
   const { data: products } = useQuery({
     queryKey: ["products-list"],
-    queryFn: async () => ((await api.get("/products?page_size=200")).data.data ?? []) as (ProductWithSkus & { unit_id?: string | null; gst_rate?: number | string | null })[],
+    queryFn: async () => ((await api.get("/products?page_size=1000")).data.data ?? []) as (ProductWithSkus & { unit_id?: string | null; gst_rate?: number | string | null })[],
   });
   const { data: units } = useQuery({
     queryKey: ["units-list"],
@@ -587,6 +588,9 @@ export default function GRNPage() {
   const router = useRouter();
   const [statusFilter, setStatusFilter] = useState("");
   const [page, setPage] = useState(1);
+  const [search, setSearch] = useState("");
+  const [vendorId, setVendorId] = useState("");
+  const onSearch = useCallback((t: string) => { setSearch(t); setPage(1); }, []);
   const [showAdd, setShowAdd] = useState(false);
   const [rowError, setRowError] = useState("");
   const qc = useQueryClient();
@@ -635,11 +639,14 @@ export default function GRNPage() {
       ]
     : columns;
 
-  const { data, isLoading } = useQuery({
-    queryKey: ["purchase-entries", statusFilter, page],
+  const { data, isLoading, isError, error, refetch } = useQuery({
+    queryKey: ["purchase-entries", statusFilter, page, search, vendorId],
+    retry: retryUnlessClientError,
     queryFn: async () => {
       const params = new URLSearchParams({ page: String(page), page_size: "50" });
       if (statusFilter) params.set("status", statusFilter);
+      if (search) params.set("search", search);
+      if (vendorId) params.set("vendor_id", vendorId);
       const res = await api.get(`/purchase/entries?${params}`);
       return res.data;
     },
@@ -669,6 +676,9 @@ export default function GRNPage() {
       </div>
 
       {/* Filter tab strip */}
+      <PurchaseListFilters label="Search GRNs" placeholder="Search GRN, invoice number or vendor…" onSearch={onSearch}
+        vendorId={vendorId} onVendor={(v) => { setVendorId(v); setPage(1); }} />
+
       <div className="flex items-center gap-1 p-1 bg-muted/50 rounded-xl w-fit flex-wrap">
         {STATUS_FILTERS.map((f) => (
           <button
@@ -699,7 +709,9 @@ export default function GRNPage() {
           data={entries as unknown as Record<string, unknown>[]}
           loading={isLoading}
           onRowClick={(row) => router.push(`/purchase/grn/${row.id as string}`)}
-          emptyMessage="No GRNs found"
+          emptyMessage={search || vendorId ? "Nothing matches the search or vendor." : "No GRNs found"}
+          error={isError ? parseApiError(error, "The GRNs could not be loaded.") : null}
+          onRetry={() => refetch()}
         />
       </div>
     </div>

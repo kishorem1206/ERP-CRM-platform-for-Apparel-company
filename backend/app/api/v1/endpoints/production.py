@@ -197,7 +197,7 @@ async def _lot_out(lot: ProductionLot, svc: ProductionService) -> ProductionLotO
         boxes_required=boxes_required,
         fabric_blockers=await svc.fabric_blockers(lot),
         fabric_processing=[FabricProcessingOut.model_validate(f) for f in sorted(lot.fabric_processing, key=lambda f: f.created_at)],
-        cost_summary=compute_lot_cost_summary(lot, selling_prices),
+        cost_summary=compute_lot_cost_summary(lot, selling_prices, await svc.default_wastage_pct(lot.company_id)),
     )
 
 
