@@ -5,22 +5,33 @@ drift from what the screen shows.
 """
 import re
 from decimal import Decimal
+from types import SimpleNamespace
+from typing import Literal
 from uuid import UUID
 
 from fastapi import APIRouter, HTTPException
 from fastapi.responses import Response
 from sqlalchemy import select
+from sqlalchemy.orm import selectinload
 
 from app.services.sku import line_sku
 from app.api.v1.deps import AuthUser, DBSession
 from app.api.v1.endpoints.purchase import get_purchase_entry, get_purchase_order
 from app.api.v1.endpoints.finance import get_credit_note, get_debit_note, get_payment, get_vendor_payment
-from app.api.v1.endpoints.sales import get_delivery, get_invoice, get_quotation, get_sales_order, get_sales_return
-from app.models.company import Company
+from app.api.v1.endpoints.sales import (
+    _print_lines, get_delivery, get_invoice, get_proforma, get_quotation, get_sales_order, get_sales_return,
+)
+from app.models.company import Company, CompanyBankAccount
 from app.models.master import Product, ProductVariant, Unit
 from app.models.purchase import PurchaseEntry, PurchaseOrder
-from app.models.sales import CustomerAddress, Invoice, SalesOrder, SalesOrderItem
+from app.models.sales import Customer, CustomerAddress, Invoice, SalesOrder, SalesOrderItem
+from app.models.user import User
 from app.services.business_document import date_text, document_filename, inr, qty, render_business_document_pdf
+from app.services.sales import SalesService, address_text
+from app.services.eway_bill import EwayBillService, print_data as ewb_print_data
+from app.services.tax_invoice import (
+    amount_in_words, gst_summary, invoice_groups, render_eway_bill_pdf, render_tax_invoice_pdf,
+)
 
 router = APIRouter(prefix="/documents", tags=["documents"])
 
@@ -227,85 +238,311 @@ async def sales_return_pdf(return_id: UUID, db: DBSession, user: AuthUser, hide:
         db, {i.product_id for i in r.items}, {i.variant_id for i in r.items if i.variant_id},
         {i.unit_id for i in r.items},
     )
-    items = [
-        {
-            "description": _item_name(i, products, variants)[0], "sub": _item_name(i, products, variants)[1],
-            "hsn": None, "qty": qty(i.quantity), "unit": units.get(i.unit_id),
-            "rate": inr(i.unit_cost) if i.unit_cost else None, "discount": None,
-            "amount": inr(i.total_cost) if i.total_cost else None,
-        }
-        for i in r.items
-    ]
+    def line(i):
+        name, sub = _item_name(i, products, variants)
+        if i.taxable_amount is not None:
+            # Against an invoice: the value credited for it, as invoiced.
+            rate = (i.taxable_amount / i.quantity).quantize(Decimal("0.01")) if i.quantity else None
+            return {"description": name, "sub": sub, "hsn": None, "qty": qty(i.quantity), "unit": units.get(i.unit_id),
+                    "rate": inr(rate) if rate is not None else None, "discount": None, "amount": inr(i.taxable_amount)}
+        return {"description": name, "sub": sub, "hsn": None, "qty": qty(i.quantity), "unit": units.get(i.unit_id),
+                "rate": inr(i.unit_cost) if i.unit_cost else None, "discount": None,
+                "amount": inr(i.total_cost) if i.total_cost else None}
+    items = [line(i) for i in r.items]
     meta = [("Disposition", ", ".join(sorted({i.disposition.replace("_", " ") for i in r.items})))]
     if r.delivery_number:
         meta.insert(0, ("Against challan", r.delivery_number))
+    if r.invoice_number:
+        meta.insert(0, ("Against invoice", r.invoice_number))
+    totals, grand = [], None
+    cn = r.credit_note
+    if cn is not None:
+        meta.append(("Credit note", cn.credit_note_number))
+        totals = _tax_totals(cn.taxable_amount, cn.cgst_amount, cn.sgst_amount, cn.igst_amount, cn.total_amount)
+        if cn.round_off:
+            totals.append(("Round off", inr(cn.round_off)))
+        grand = inr(cn.total_amount)
     doc = {
         "title": "Sales return", "number": r.return_number, "date": date_text(r.return_date),
         "status": r.status, "meta": meta,
         "parties": [{"label": "Customer", "name": r.customer_name, "lines": await _customer_lines(db, r.customer_id)}],
-        "lines": items, "totals": [], "grand_total": None, "notes": r.reason,
+        "lines": items, "totals": totals, "grand_total": grand, "notes": r.reason,
     }
     return _pdf(await _company(db, user.company_id), doc, "SalesReturn", r.return_number, hide=hide)
 
 
 @router.get("/invoices/{invoice_id}/pdf")
-async def invoice_pdf(invoice_id: UUID, db: DBSession, user: AuthUser, hide: str | None = None):
+async def invoice_pdf(invoice_id: UUID, db: DBSession, user: AuthUser, hide: str | None = None,
+                      format: Literal["tax", "transport"] = "tax"):
+    """The printed invoice. `tax` is the copy that goes in the package, with
+    the bank details for payment; `transport` is the transporter's copy,
+    without them."""
+    user.require("sales.view")
+    args = await tax_invoice_args(db, user, invoice_id, format, hide)
+    title = "Invoice" if format == "tax" else "Invoice_Transport"
+    return Response(
+        content=render_tax_invoice_pdf(**args), media_type="application/pdf",
+        headers={"Content-Disposition": f'inline; filename="{document_filename(title, args["invoice"]["invoice_number"])}"'},
+    )
+
+
+@router.get("/proformas/{proforma_id}/pdf")
+async def proforma_pdf(proforma_id: UUID, db: DBSession, user: AuthUser, hide: str | None = None):
+    """The printed proforma: the order form's goods and totals, the bank
+    details for the advance, marked "not a tax invoice"."""
+    user.require("sales.view")
+    args = await proforma_args(db, user, proforma_id, hide)
+    return Response(
+        content=render_tax_invoice_pdf(**args), media_type="application/pdf",
+        headers={"Content-Disposition": f'inline; filename="{document_filename("Proforma", args["invoice"]["invoice_number"])}"'},
+    )
+
+
+@router.get("/invoices/{invoice_id}/eway-bill/pdf")
+async def eway_bill_pdf(invoice_id: UUID, db: DBSession, user: AuthUser):
+    """The printed e-way bill of the invoice: its live one, else its latest."""
     user.require("sales.view")
     inv = (await get_invoice(invoice_id, db, user)).data
-    items: list[dict] = []
-    if inv.delivery_id:
-        d = (await get_delivery(inv.delivery_id, db, user)).data
-        products, variants, units = await _product_names(
-            db, {i.product_id for i in d.items}, {i.variant_id for i in d.items if i.variant_id},
-            {i.unit_id for i in d.items},
-        )
-        # The invoice bills at the order line's price, discount and HSN, so the
-        # lines must too, or they won't add up to the taxable amount.
-        so_lines = {
-            si.id: si for si in (await db.execute(
-                select(SalesOrderItem).where(SalesOrderItem.id.in_({i.so_item_id for i in d.items}))
-            )).scalars().all()
-        }
+    bills = await EwayBillService(db).bills(inv.id)
+    bill = next((b for b in bills if b.status == "generated"), bills[0] if bills else None)
+    if bill is None:
+        raise HTTPException(404, "This invoice has no e-way bill")
+    pdf = render_eway_bill_pdf(ewb_print_data(bill, bill.request_json))
+    return Response(content=pdf, media_type="application/pdf", headers={
+        "Content-Disposition": f'inline; filename="{document_filename("EwayBill", bill.ewb_no)}"'})
 
-        def _line(i):
+
+def _party(name, gstin, phone, a) -> dict:
+    return {"name": name, "gstin": gstin, "phone": phone, "address": address_text(a) if a else None,
+            "state": a.state if a else None,
+            "state_code": f"{a.state_code:02d}" if a is not None and a.state_code is not None else None}
+
+
+async def _invoice_bank(db, company_id) -> dict | None:
+    """The bank account printed on invoices: the default one shown on invoices first."""
+    acct = (await db.execute(select(CompanyBankAccount).where(
+        CompanyBankAccount.company_id == company_id, CompanyBankAccount.kind == "bank",
+        CompanyBankAccount.is_active.is_(True), CompanyBankAccount.show_on_invoice.is_(True))
+        .order_by(CompanyBankAccount.is_default.desc(), CompanyBankAccount.name).limit(1))).scalar_one_or_none()
+    if acct is None:
+        return None
+    return {"bank_name": acct.bank_name, "branch": acct.branch, "account_number": acct.account_number,
+            "ifsc": acct.ifsc, "account_holder": acct.account_holder}
+
+
+def _company_block(company) -> dict:
+    return {
+        "name": company.name, "gstin": company.gstin, "pan": company.pan, "phone": company.phone,
+        "email": company.email, "state": company.state, "state_code": company.state_code,
+        "address": ", ".join(x for x in (company.address, company.city, company.pincode) if x) or None,
+    }
+
+
+def _billed_shipped(customer, ship_id):
+    """Billed-to and shipped-to blocks and the place of supply."""
+    addrs = list(customer.addresses)
+    bill = (next((a for a in addrs if a.address_type == "billing" and a.is_default), None)
+            or next((a for a in addrs if a.address_type == "billing"), None)
+            or next((a for a in addrs if a.is_default), None) or (addrs[0] if addrs else None))
+    ship = next((a for a in addrs if a.id == ship_id), None) if ship_id else None
+    billed_to = _party(customer.legal_name, customer.gstin, customer.mobile, bill)
+    shipped_to = _party(customer.legal_name, customer.gstin, None, ship) if ship and (not bill or ship.id != bill.id) else None
+    supply = ship or bill
+    place = (f"{supply.state}{f' ({supply.state_code:02d})' if supply.state_code is not None else ''}"
+             if supply is not None and supply.state else None)
+    return billed_to, shipped_to, place
+
+
+async def proforma_args(db, user, proforma_id: UUID, hide: str | None = None) -> dict:
+    """Everything the printed proforma shows: the order form's lines and the
+    proforma's totals, with the bank details to pay the advance into."""
+    pf = (await get_proforma(proforma_id, db, user)).data
+    hidden = {h.strip() for h in (hide or "").split(",") if h.strip()}
+    company = (await db.execute(select(Company).where(Company.id == user.company_id))).scalar_one()
+    customer = (await db.execute(select(Customer).options(selectinload(Customer.addresses))
+                                 .where(Customer.id == pf.customer_id))).scalar_one()
+    so = (await db.execute(select(SalesOrder).options(selectinload(SalesOrder.items), selectinload(SalesOrder.charges))
+                           .where(SalesOrder.id == pf.sales_order_id))).scalar_one()
+    rows = [{"product_id": i.product_id, "variant_id": i.variant_id, "unit_id": i.unit_id, "qty": i.quantity,
+             "is_free": bool(i.is_free), "rate": i.unit_price, "discount_pct": i.discount_pct or 0, "hsn": i.hsn_code,
+             "gst_rate": i.gst_rate, "taxable": i.taxable_amount, "cgst": i.cgst_amount, "sgst": i.sgst_amount,
+             "igst": i.igst_amount,
+             "gross": Decimal("0") if i.is_free else (i.quantity * i.unit_price).quantize(Decimal("0.01"))}
+            for i in sorted(so.items, key=lambda x: (x.line_no or 0))]
+    named = await _print_lines(db, rows)
+    lines = [{**r, **n} for r, n in zip(rows, named)]
+    groups = invoice_groups(lines)
+    gross_total = sum((g["gross"] for g in groups), Decimal("0"))
+
+    charges = sorted(so.charges, key=lambda c: c.seq)
+    own_disc = sum((c.applied_amount for c in charges if c.kind == "discount"), Decimal("0"))
+    own_chg = sum((c.applied_amount for c in charges if c.kind != "discount"), Decimal("0"))
+    value = pf.subtotal or gross_total
+    totals = [("Total value", inr(value))]
+    rest = value - own_disc + own_chg - pf.taxable_amount
+    if rest > 0:
+        totals.append(("Less: Discount", inr(-rest)))
+    elif rest < 0:
+        totals.append(("Add: Order charges", inr(-rest)))
+    for c in charges:
+        label = f"{c.name}{f' ({qty(c.pct)}%)' if c.pct is not None else ''}"
+        totals.append((f"Less: {label}" if c.kind == "discount" else f"Add: {label}",
+                       inr(-c.applied_amount if c.kind == "discount" else c.applied_amount)))
+    totals.append(("Taxable value", inr(pf.taxable_amount)))
+    for label, amount in (("CGST", pf.cgst_amount), ("SGST", pf.sgst_amount), ("IGST", pf.igst_amount)):
+        if amount:
+            totals.append((label, inr(amount)))
+    if pf.round_off:
+        totals.append(("Round off", inr(pf.round_off)))
+
+    billed_to, shipped_to, place = _billed_shipped(customer, so.ship_to_address_id)
+    agent = None
+    if so.agent_id:
+        a = (await db.execute(select(User.full_name, User.email).where(User.id == so.agent_id))).first()
+        agent = (a.full_name or a.email) if a else None
+    return {
+        "company": _company_block(company),
+        "invoice": {
+            "invoice_number": pf.proforma_number, "invoice_date": date_text(pf.proforma_date),
+            "due_date": None if "valid_until" in hidden or not pf.valid_until else date_text(pf.valid_until),
+            "place_of_supply": place,
+            "order_numbers": so.order_number, "order_dates": date_text(so.order_date),
+            "buyer_pos": so.customer_po_number, "agent": agent,
+            "transport_name": so.transport_name, "destination": so.destination,
+            "total_qty": qty(sum((Decimal(l["qty"]) for l in lines), Decimal("0"))),
+            "gross_total": inr(gross_total),
+            "net": inr(pf.total_amount), "amount_words": amount_in_words(pf.total_amount),
+            "advance_requested": inr(pf.advance_requested) if pf.advance_requested else None,
+            "received": inr(pf.received_on_order) if pf.received_on_order else None,
+            "cancelled": pf.status == "cancelled",
+            "terms": company.invoice_terms, "notes": pf.notes,
+        },
+        "billed_to": billed_to, "shipped_to": shipped_to,
+        "groups": groups, "totals": totals, "gst": gst_summary(lines),
+        "bank": await _invoice_bank(db, user.company_id), "copy": "proforma",
+    }
+
+
+async def tax_invoice_args(db, user, invoice_id: UUID, copy: str = "tax", hide: str | None = None) -> dict:
+    """Everything the printed invoice shows, ready for the template."""
+    inv = (await get_invoice(invoice_id, db, user)).data
+    hidden = {h.strip() for h in (hide or "").split(",") if h.strip()}
+    company = (await db.execute(select(Company).where(Company.id == user.company_id))).scalar_one()
+    customer = (await db.execute(select(Customer).options(selectinload(Customer.addresses))
+                                 .where(Customer.id == inv.customer_id))).scalar_one()
+
+    # The goods: the invoice's own lines, or for an older invoice its
+    # challan's or order form's lines at the order's rates.
+    rows: list[dict] = []
+    own_lines = bool(inv.items)
+    if own_lines:
+        rows = [{"product_id": i.product_id, "variant_id": i.variant_id, "unit_id": i.unit_id, "qty": i.quantity,
+                 "is_free": i.is_free, "rate": i.unit_price, "discount_pct": i.discount_pct, "hsn": i.hsn_code,
+                 "gst_rate": i.gst_rate, "gross": i.gross_amount, "taxable": i.taxable_amount,
+                 "cgst": i.cgst_amount, "sgst": i.sgst_amount, "igst": i.igst_amount} for i in inv.items]
+    elif inv.delivery_id:
+        d = (await get_delivery(inv.delivery_id, db, user)).data
+        so_lines = {si.id: si for si in (await db.execute(
+            select(SalesOrderItem).where(SalesOrderItem.id.in_({i.so_item_id for i in d.items})))).scalars()}
+        for i in d.items:
             si = so_lines.get(i.so_item_id)
             rate = si.unit_price if si else i.unit_price
-            disc = (si.discount_pct or Decimal("0")) if si else Decimal("0")
-            return {
-                "description": _item_name(i, products, variants)[0], "sub": _item_name(i, products, variants)[1],
-                "hsn": si.hsn_code if si else None, "qty": qty(i.quantity), "unit": units.get(i.unit_id),
-                "rate": inr(rate), "discount": qty(disc) if disc else None,
-                "amount": inr(i.quantity * rate * (Decimal("100") - disc) / Decimal("100")),
-            }
-        items = [_line(i) for i in d.items]
+            free = bool(si and si.is_free)
+            rows.append({"product_id": i.product_id, "variant_id": i.variant_id, "unit_id": i.unit_id,
+                         "qty": i.quantity, "is_free": free, "rate": rate,
+                         "discount_pct": (si.discount_pct or 0) if si else 0, "hsn": si.hsn_code if si else None,
+                         "gst_rate": si.gst_rate if si else 0,
+                         "gross": Decimal("0") if free else (i.quantity * rate).quantize(Decimal("0.01"))})
     elif inv.sales_order_id:
         so = (await get_sales_order(inv.sales_order_id, db, user)).data
-        products, variants, units = await _product_names(
-            db, {i.product_id for i in so.items}, {i.variant_id for i in so.items if i.variant_id},
-            {i.unit_id for i in so.items},
-        )
-        items = [
-            {
-                "description": _item_name(i, products, variants)[0], "sub": _item_name(i, products, variants)[1],
-                "hsn": i.hsn_code, "qty": qty(i.quantity), "unit": units.get(i.unit_id),
-                "rate": inr(i.unit_price), "discount": qty(i.discount_pct) if i.discount_pct else None,
-                "amount": inr(i.taxable_amount),
-            }
-            for i in so.items
-        ]
-    doc = {
-        "title": "Tax invoice", "number": inv.invoice_number, "date": date_text(inv.invoice_date),
-        "status": inv.status,
-        "meta": [("Due date", date_text(inv.due_date))],
-        "parties": [{"label": "Bill to", "name": inv.customer_name, "lines": await _customer_lines(db, inv.customer_id)}],
-        "lines": items,
-        "totals": _tax_totals(inv.taxable_amount, inv.cgst_amount, inv.sgst_amount, inv.igst_amount, inv.total_amount)
-        + ([("Round off", inr(inv.round_off))] if inv.round_off else [])
-        + ([("Credit notes", inr(inv.credited_amount))] if inv.credited_amount > 0 else [])
-        + [("Paid", inr(inv.paid_amount)), ("Balance due", inr(inv.balance_amount))],
-        "grand_total": inr(inv.total_amount), "notes": inv.notes,
+        rows = [{"product_id": i.product_id, "variant_id": i.variant_id, "unit_id": i.unit_id, "qty": i.quantity,
+                 "is_free": bool(getattr(i, "is_free", False)), "rate": i.unit_price,
+                 "discount_pct": i.discount_pct or 0, "hsn": i.hsn_code, "gst_rate": i.gst_rate,
+                 "gross": Decimal("0") if getattr(i, "is_free", False) else (i.quantity * i.unit_price).quantize(Decimal("0.01"))}
+                for i in so.items]
+    named = await _print_lines(db, rows)
+    lines = [{**r, **n} for r, n in zip(rows, named)]
+    groups = invoice_groups(lines)
+    gross_total = sum((g["gross"] for g in groups), Decimal("0"))
+
+    # Totals: the goods' value, the discounts, each other entry, taxable, tax,
+    # round off. The invoice's own discount entries print by name.
+    # The discounts row is what lies between the goods' value and the
+    # taxable value once this invoice's own entries are taken out, so the
+    # rows always add up - also for older invoices, whose stored discount
+    # can leave out the order line's discounts.
+    own_disc = sum((c.applied_amount for c in inv.charges if c.kind == "discount"), Decimal("0"))
+    own_chg = sum((c.applied_amount for c in inv.charges if c.kind != "discount"), Decimal("0"))
+    value = inv.subtotal or gross_total
+    totals = [("Total value", inr(value))]
+    rest = value - own_disc + own_chg - inv.taxable_amount
+    if rest > 0:
+        totals.append(("Less: Discount", inr(-rest)))
+    elif rest < 0:
+        totals.append(("Add: Order charges", inr(-rest)))
+    for c in inv.charges:
+        label = f"{c.name}{f' ({qty(c.pct)}%)' if c.pct is not None else ''}"
+        totals.append((f"Less: {label}" if c.kind == "discount" else f"Add: {label}",
+                       inr(-c.applied_amount if c.kind == "discount" else c.applied_amount)))
+    totals.append(("Taxable value", inr(inv.taxable_amount)))
+    for label, amount in (("CGST", inv.cgst_amount), ("SGST", inv.sgst_amount), ("IGST", inv.igst_amount)):
+        if amount:
+            totals.append((label, inr(amount)))
+    if inv.round_off:
+        totals.append(("Round off", inr(inv.round_off)))
+
+    # Who it is billed and shipped to.
+    ship_id = inv.ship_to_address_id
+    order_ids = list(dict.fromkeys([p.sales_order_id for p in inv.packing_lists]
+                                   + ([inv.sales_order_id] if inv.sales_order_id else [])))
+    orders = (await db.execute(select(SalesOrder).where(SalesOrder.id.in_(order_ids))
+                               .order_by(SalesOrder.order_date, SalesOrder.order_number))).scalars().all() if order_ids else []
+    if ship_id is None and orders:
+        ship_id = orders[0].ship_to_address_id
+    billed_to, shipped_to, place = _billed_shipped(customer, ship_id)
+
+    # Packing lists, their weights and the order forms behind them.
+    pls = list(inv.packing_lists)
+    if not pls and inv.delivery_id:
+        pls = [SimpleNamespace(delivery_number=inv.delivery_number, bundle_weight_kg=None)]
+    weights = [p.bundle_weight_kg for p in pls if p.bundle_weight_kg is not None]
+    if len(weights) > 1:
+        weight_text = f"{' + '.join(qty(w) for w in weights)} = {qty(sum(weights))} kg"
+    elif inv.total_weight_kg is not None or weights:
+        weight_text = f"{qty(inv.total_weight_kg if inv.total_weight_kg is not None else weights[0])} kg"
+    else:
+        weight_text = None
+
+    bank = await _invoice_bank(db, user.company_id) if copy == "tax" else None
+
+    return {
+        "company": _company_block(company),
+        "invoice": {
+            "invoice_number": inv.invoice_number, "invoice_date": date_text(inv.invoice_date),
+            "due_date": None if "due_date" in hidden or not inv.due_date else date_text(inv.due_date),
+            "place_of_supply": place,
+            "order_numbers": ", ".join(o.order_number for o in orders) or inv.sales_order_number,
+            "order_dates": ", ".join(dict.fromkeys(date_text(o.order_date) for o in orders)) or None,
+            "buyer_pos": ", ".join(inv.buyer_pos) or None,
+            "packing_lists": ", ".join(p.delivery_number for p in pls if p.delivery_number) or None,
+            "agent": inv.agent_name,
+            "transport_name": inv.transport_name, "destination": inv.destination,
+            "lr_number": inv.lr_number, "lr_date": date_text(inv.lr_date) if inv.lr_date else None,
+            "vehicle_number": inv.vehicle_number,
+            "bundles": inv.bundles if inv.bundles is not None else (len(pls) or None),
+            "weights": weight_text,
+            "eway_bill": inv.eway_bill.ewb_no if inv.eway_bill else None,
+            "eway_bill_sample": bool(inv.eway_bill and inv.eway_bill.provider == "sample"),
+            "total_qty": qty(sum((Decimal(l["qty"]) for l in lines), Decimal("0"))),
+            "gross_total": inr(gross_total),
+            "net": inr(inv.total_amount), "amount_words": amount_in_words(inv.total_amount),
+            "terms": company.invoice_terms, "notes": inv.notes,
+        },
+        "billed_to": billed_to, "shipped_to": shipped_to,
+        "groups": groups, "totals": totals,
+        "gst": gst_summary(lines) if own_lines else [],
+        "bank": bank, "copy": copy,
     }
-    return _pdf(await _company(db, user.company_id), doc, "Invoice", inv.invoice_number, hide=hide)
 
 
 @router.get("/purchase-orders/{po_id}/pdf")
@@ -376,43 +613,47 @@ async def goods_receipt_pdf(entry_id: UUID, db: DBSession, user: AuthUser, hide:
     return _pdf(await _company(db, user.company_id), doc, "GoodsReceipt", e.entry_number, hide=hide)
 
 
-def _allocation_lines(allocations, labels: dict, prefix: str) -> list[dict]:
-    return [
-        {
-            "description": f"{prefix} {labels.get(a.get('ref_id'), '—')}" if labels.get(a.get("ref_id")) else f"{prefix} —",
-            "sub": None, "hsn": None, "qty": "", "unit": None, "rate": "", "discount": None,
-            "amount": inr(a["allocated_amount"]),
-        }
-        for a in allocations
-    ]
+def _allocation_lines(allocations, prefix: str) -> list[dict]:
+    """A receipt's or voucher's lines: each bill it paid (with any settlement
+    discount), and the opening balance."""
+    out = []
+    for a in allocations:
+        number = getattr(a, "invoice_number", None) or getattr(a, "entry_number", None)
+        disc = a.discount_amount or 0
+        out.append({
+            "description": "Against opening balance" if a.kind == "opening" else f"{prefix} {number or '—'}",
+            "sub": f"Settlement discount {inr(disc)} (credit note)" if disc and prefix == "Against invoice"
+                   else f"Settlement discount {inr(disc)} (debit note)" if disc else None,
+            "hsn": None, "qty": "", "unit": None, "rate": "", "discount": None,
+            "amount": inr(a.allocated_amount),
+        })
+    return out
+
+
+def _money_totals(p, received: str, applied_to: str) -> list:
+    totals = [(received, inr(p.amount))]
+    if p.advance_amount > 0:
+        totals += [(applied_to, inr(p.applied_amount)), ("Advance (not applied)", inr(p.advance_amount))]
+    if p.discount_amount > 0:
+        totals.append(("Settlement discount", inr(p.discount_amount)))
+    return totals
 
 
 @router.get("/payments/{payment_id}/pdf")
 async def payment_receipt_pdf(payment_id: UUID, db: DBSession, user: AuthUser, hide: str | None = None):
     user.require("finance.view")
     p = (await get_payment(payment_id, db, user)).data
-    invoice_ids = [a.invoice_id for a in p.allocations]
-    numbers = {}
-    if invoice_ids:
-        rows = await db.execute(select(Invoice.id, Invoice.invoice_number).where(Invoice.id.in_(invoice_ids)))
-        numbers = {r.id: r.invoice_number for r in rows}
-    lines = _allocation_lines(
-        [{"ref_id": a.invoice_id, "allocated_amount": a.allocated_amount} for a in p.allocations],
-        numbers, "Against invoice",
-    )
     meta = [("Payment mode", str(p.payment_mode).upper())]
     if p.reference:
         meta.append(("Reference", p.reference))
     if p.bank_account:
-        meta.append(("Bank account", p.bank_account))
+        meta.append(("Received into", p.bank_account))
     doc = {
         "title": "Payment receipt", "number": p.payment_number, "date": date_text(p.payment_date), "status": p.status,
         "meta": meta,
         "parties": [{"label": "Received from", "name": p.customer_name, "lines": await _customer_lines(db, p.customer_id)}],
-        "lines": lines,
-        "totals": [("Amount received", inr(p.amount))]
-        + ([("Applied to invoices", inr(p.applied_amount)), ("Advance (not applied)", inr(p.advance_amount))]
-           if p.advance_amount > 0 else []),
+        "lines": _allocation_lines(p.allocations, "Against invoice"),
+        "totals": _money_totals(p, "Amount received", "Applied"),
         "grand_total": inr(p.amount), "notes": p.notes,
     }
     return _pdf(await _company(db, user.company_id), doc, "PaymentReceipt", p.payment_number, hide=hide)
@@ -422,28 +663,17 @@ async def payment_receipt_pdf(payment_id: UUID, db: DBSession, user: AuthUser, h
 async def vendor_payment_voucher_pdf(payment_id: UUID, db: DBSession, user: AuthUser, hide: str | None = None):
     user.require("finance.view")
     p = (await get_vendor_payment(payment_id, db, user)).data
-    entry_ids = [a.purchase_entry_id for a in p.allocations]
-    numbers = {}
-    if entry_ids:
-        rows = await db.execute(select(PurchaseEntry.id, PurchaseEntry.entry_number).where(PurchaseEntry.id.in_(entry_ids)))
-        numbers = {r.id: r.entry_number for r in rows}
-    lines = _allocation_lines(
-        [{"ref_id": a.purchase_entry_id, "allocated_amount": a.allocated_amount} for a in p.allocations],
-        numbers, "Against goods receipt",
-    )
     meta = [("Payment mode", str(p.payment_mode).upper())]
     if p.reference:
         meta.append(("Reference", p.reference))
     if p.bank_account:
-        meta.append(("Bank account", p.bank_account))
+        meta.append(("Paid from", p.bank_account))
     doc = {
         "title": "Payment voucher", "number": p.payment_number, "date": date_text(p.payment_date), "status": p.status,
         "meta": meta,
         "parties": [{"label": "Paid to", "name": p.vendor_name, "lines": []}],
-        "lines": lines,
-        "totals": [("Amount paid", inr(p.amount))]
-        + ([("Applied to GRNs", inr(p.applied_amount)), ("Advance (not applied)", inr(p.advance_amount))]
-           if p.advance_amount > 0 else []),
+        "lines": _allocation_lines(p.allocations, "Against goods receipt"),
+        "totals": _money_totals(p, "Amount paid", "Applied"),
         "grand_total": inr(p.amount), "notes": p.notes,
     }
     return _pdf(await _company(db, user.company_id), doc, "PaymentVoucher", p.payment_number, hide=hide)
@@ -454,14 +684,39 @@ async def credit_note_pdf(cn_id: UUID, db: DBSession, user: AuthUser, hide: str 
     user.require("finance.view")
     cn = (await get_credit_note(cn_id, db, user)).data
     invoice_number = cn.invoice_number
+    meta = [("Against invoice", invoice_number or "None — credit on account")]
+    lines = [{"description": cn.reason or "Sales return / adjustment", "sub": None, "hsn": None, "qty": "",
+              "unit": None, "rate": "", "discount": None, "amount": inr(cn.taxable_amount)}]
+    if cn.sales_return_id:
+        # Raised with a return: the goods that came back, at their credited value.
+        meta.append(("Sales return", cn.sales_return_number))
+        # Read directly: a finance user may print the note without sales access.
+        r = await SalesService(db).get_sales_return(cn.sales_return_id, user.company_id)
+        r_items = r.items if r else []
+        products, variants, units = await _product_names(
+            db, {i.product_id for i in r_items}, {i.variant_id for i in r_items if i.variant_id},
+            {i.unit_id for i in r_items})
+        lines = []
+        for i in r_items:
+            if not i.taxable_amount:
+                continue
+            name, sub = _item_name(i, products, variants)
+            rate = (i.taxable_amount / i.quantity).quantize(Decimal("0.01")) if i.quantity else None
+            lines.append({"description": name, "sub": sub, "hsn": None, "qty": qty(i.quantity),
+                          "unit": units.get(i.unit_id), "rate": inr(rate) if rate is not None else "",
+                          "discount": None, "amount": inr(i.taxable_amount)})
+    totals = _tax_totals(cn.taxable_amount, cn.cgst_amount, cn.sgst_amount, cn.igst_amount, cn.total_amount)
+    if cn.round_off:
+        totals.append(("Round off", inr(cn.round_off)))
+    if cn.invoice_id and cn.applied_amount is not None and cn.applied_amount < cn.total_amount:
+        meta.append(("Settles on the invoice", inr(cn.applied_amount)))
+        meta.append(("Credit on account", inr(cn.total_amount - cn.applied_amount)))
     doc = {
         "title": "Credit note", "number": cn.credit_note_number, "date": date_text(cn.credit_note_date),
-        "status": cn.status,
-        "meta": [("Against invoice", invoice_number or "None — credit on account")],
+        "status": cn.status, "meta": meta,
         "parties": [{"label": "Customer", "name": cn.customer_name, "lines": await _customer_lines(db, cn.customer_id)}],
-        "lines": [{"description": cn.reason or "Sales return / adjustment", "sub": None, "hsn": None, "qty": "",
-                   "unit": None, "rate": "", "discount": None, "amount": inr(cn.taxable_amount)}],
-        "totals": _tax_totals(cn.taxable_amount, cn.cgst_amount, cn.sgst_amount, cn.igst_amount, cn.total_amount),
+        "lines": lines,
+        "totals": totals,
         "grand_total": inr(cn.total_amount), "notes": cn.notes,
     }
     return _pdf(await _company(db, user.company_id), doc, "CreditNote", cn.credit_note_number, hide=hide)

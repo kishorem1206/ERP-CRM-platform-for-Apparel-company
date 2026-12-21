@@ -5,22 +5,17 @@ import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { Plus, X, Printer } from "lucide-react";
 import api from "@/lib/api";
 import { parseApiError } from "@/lib/api-error";
-import { formatDate } from "@/lib/format";
+import { formatDate, formatRupees } from "@/lib/format";
 import { DataTable, Column } from "@/components/shared/data-table";
 import { ModalShell } from "@/components/shared/modal-shell";
 import { SearchableSelect } from "@/components/shared/searchable-select";
 import { fetchAll, localToday } from "@/components/sales/sales-lines";
 import { DatePicker } from "@/components/shared/date-picker";
 import { Can } from "@/lib/permissions";
+import { DISPOSITION_OPTIONS, InvoiceReturnForm } from "@/components/sales/invoice-return-form";
 
 const TEAL = "#8174F5";
 
-const DISPOSITION_OPTIONS = [
-  { value: "usable_stock", label: "Usable stock", meta: "back to sellable stock" },
-  { value: "resale_stock", label: "Resale stock", meta: "back to stock, secondary" },
-  { value: "scrap", label: "Scrap", meta: "no stock value" },
-  { value: "wastage", label: "Wastage", meta: "no stock value" },
-];
 const DISPOSITION_LABEL: Record<string, string> = Object.fromEntries(DISPOSITION_OPTIONS.map((o) => [o.value, o.label]));
 
 type SalesReturn = {
@@ -28,6 +23,9 @@ type SalesReturn = {
   return_number: string;
   delivery_id: string | null;
   delivery_number: string | null;
+  invoice_id: string | null;
+  invoice_number: string | null;
+  credit_note: { id: string; credit_note_number: string; total_amount: string } | null;
   customer_name: string | null;
   return_date: string;
   status: string;
@@ -94,15 +92,46 @@ function PdfButton({ row }: { row: Row }) {
 const columns: Column<Row>[] = [
   { key: "return_number", header: "Return #", sortable: true },
   { key: "customer_name", header: "Customer", sortable: true, render: (row) => row.customer_name || "—" },
+  { key: "invoice_number", header: "Invoice", sortable: true, render: (row) => row.invoice_number || "—" },
   { key: "delivery_number", header: "Challan", sortable: true, render: (row) => row.delivery_number || "—" },
   { key: "return_date", header: "Date", sortable: true, render: (row) => formatDate(row.return_date) },
   { key: "pieces", header: "Qty", sortable: true, className: "text-right", render: (row) => qty(row.pieces) },
   { key: "dispositions", header: "Disposition", sortable: true },
+  { key: "credit_note", header: "Credit note", render: (row) => row.credit_note
+      ? <span className="whitespace-nowrap">{row.credit_note.credit_note_number} · {formatRupees(row.credit_note.total_amount)}</span> : "—" },
   { key: "reason", header: "Reason", render: (row) => row.reason || "—" },
   { key: "id", header: "", className: "w-10", render: (row) => <PdfButton row={row} /> },
 ];
 
 function AddReturnModal({ returns, onClose }: { returns: SalesReturn[]; onClose: () => void }) {
+  const [mode, setMode] = useState<"invoice" | "challan">("invoice");
+  const modes = [
+    { value: "invoice" as const, label: "Invoice", hint: "credit note raised with it" },
+    { value: "challan" as const, label: "Packing list", hint: "older invoices; no credit note" },
+  ];
+  return (
+    <ModalShell onClose={onClose} maxWidth="max-w-4xl">
+      <div className="flex items-center justify-between px-5 py-4 border-b">
+        <h2 className="font-semibold text-base">New Sales Return</h2>
+        <button onClick={onClose} aria-label="Close" className="text-muted-foreground hover:text-foreground"><X className="h-4 w-4" /></button>
+      </div>
+      <div className="px-5 pt-4">
+        <div role="radiogroup" aria-label="Return against" className="inline-flex rounded-lg border border-input p-0.5 text-sm">
+          {modes.map((m) => (
+            <button key={m.value} type="button" role="radio" aria-checked={mode === m.value}
+              onClick={() => setMode(m.value)}
+              className={`px-3 py-1 rounded-md ${mode === m.value ? "bg-primary text-primary-foreground" : "text-muted-foreground hover:bg-muted"}`}>
+              {m.label} <span className="text-[11px] opacity-80">· {m.hint}</span>
+            </button>
+          ))}
+        </div>
+      </div>
+      {mode === "invoice" ? <InvoiceReturnForm onClose={onClose} /> : <ChallanReturnForm returns={returns} onClose={onClose} />}
+    </ModalShell>
+  );
+}
+
+function ChallanReturnForm({ returns, onClose }: { returns: SalesReturn[]; onClose: () => void }) {
   const qc = useQueryClient();
   const router = useRouter();
   const [deliveryId, setDeliveryId] = useState("");
@@ -187,12 +216,8 @@ function AddReturnModal({ returns, onClose }: { returns: SalesReturn[]; onClose:
   });
 
   return (
-    <ModalShell onClose={onClose} maxWidth="max-w-3xl">
-      <div className="flex items-center justify-between px-5 py-4 border-b">
-        <h2 className="font-semibold text-base">New Sales Return</h2>
-        <button onClick={onClose} aria-label="Close" className="text-muted-foreground hover:text-foreground"><X className="h-4 w-4" /></button>
-      </div>
       <form
+        aria-label="Return against a packing list"
         className="p-5 space-y-4"
         onSubmit={(e) => { e.preventDefault(); setError(""); if (!problem) mut.mutate(); }}
       >
@@ -205,6 +230,7 @@ function AddReturnModal({ returns, onClose }: { returns: SalesReturn[]; onClose:
               placeholder="Select packing list…"
               accent={TEAL}
               options={options}
+              clearable
             />
             {challans && options.length === 0 && (
               <p className="mt-1 text-xs text-muted-foreground">No packing lists have anything left to return.</p>
@@ -316,7 +342,6 @@ function AddReturnModal({ returns, onClose }: { returns: SalesReturn[]; onClose:
           </button>
         </div>
       </form>
-    </ModalShell>
   );
 }
 
@@ -333,7 +358,7 @@ export default function SalesReturnsPage() {
   const rows = useMemo<Row[]>(() => {
     const s = search.trim().toLowerCase();
     return (data ?? [])
-      .filter((r) => !s || [r.return_number, r.customer_name, r.delivery_number, r.reason]
+      .filter((r) => !s || [r.return_number, r.customer_name, r.delivery_number, r.invoice_number, r.credit_note?.credit_note_number, r.reason]
         .some((v) => (v ?? "").toLowerCase().includes(s)))
       .map((r) => ({
         ...r,
@@ -350,7 +375,7 @@ export default function SalesReturnsPage() {
         <div>
           <p className="text-[11px] font-semibold uppercase tracking-widest text-muted-foreground mb-1">SALES / RETURNS</p>
           <h1 className="text-2xl font-bold tracking-tight">Sales Returns</h1>
-          <p className="text-sm text-muted-foreground mt-1">Customer returns of finished goods, classified as usable stock, resale stock, scrap, or wastage.</p>
+          <p className="text-sm text-muted-foreground mt-1">Goods coming back against an invoice, with their credit note, or against a packing list. Each line goes to usable stock, resale stock, scrap or wastage.</p>
         </div>
         <Can perm="sales.create"><button
           onClick={() => setShowAdd(true)}
@@ -370,7 +395,7 @@ export default function SalesReturnsPage() {
           <input
             type="search"
             className="w-full max-w-xs rounded-xl border border-input bg-background px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-ring"
-            placeholder="Search return, customer, challan, reason"
+            placeholder="Search return, customer, invoice, challan, credit note"
             aria-label="Search sales returns"
             value={search}
             onChange={(e) => setSearch(e.target.value)}
@@ -383,7 +408,7 @@ export default function SalesReturnsPage() {
             loading={isLoading}
             rowKey={(row) => row.id}
             onRowClick={(row) => router.push(`/sales/returns/${row.id}`)}
-            emptyMessage={search.trim() ? `No returns match "${search.trim()}".` : "No sales returns yet. Use New Return when goods come back against a challan."}
+            emptyMessage={search.trim() ? `No returns match "${search.trim()}".` : "No sales returns yet. Use New Return when goods come back against an invoice."}
             error={isError ? parseApiError(error, "The sales returns could not be loaded.") : null}
             onRetry={() => refetch()}
           />

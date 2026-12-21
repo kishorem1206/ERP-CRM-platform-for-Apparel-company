@@ -15,6 +15,7 @@ import { ModalShell } from "@/components/shared/modal-shell";
 import { DatePicker } from "@/components/shared/date-picker";
 import { SearchableSelect } from "@/components/shared/searchable-select";
 import { PdfDocumentPage, fmtDate } from "@/components/documents/pdf-document-page";
+import { OrderProformas } from "@/components/sales/proformas";
 
 interface SOLine {
   id: string; product_id: string; product_name: string | null; sku: string | null; quantity: string; delivered_qty: string;
@@ -403,6 +404,7 @@ export default function Page() {
             </ul>
           )}
       </div>
+      <OrderProformas orderId={id} orderStatus={data.status} orderDate={data.order_date} total={data.total_amount} />
       <div className="rounded-2xl border border-border bg-card px-4 py-3 text-sm">
         <p className="text-[11px] font-semibold uppercase tracking-wider text-muted-foreground mb-1.5">Buyer&apos;s order</p>
         {attachError && (

@@ -22,6 +22,8 @@ class Vendor(Base):
     pan: Mapped[Optional[str]] = mapped_column(String(10))
     vendor_type: Mapped[str] = mapped_column(String(20), nullable=False, default="supplier")
     payment_terms: Mapped[int] = mapped_column(SmallInteger, default=30)
+    # Owed to the vendor when the books were started here (102).
+    payable_opening_balance: Mapped[Decimal] = mapped_column(Numeric(15, 2), default=Decimal("0"))
     supplies_product_types: Mapped[Optional[list[str]]] = mapped_column(ARRAY(String(30)))
     address_line1: Mapped[Optional[str]] = mapped_column(String(200))
     address_line2: Mapped[Optional[str]] = mapped_column(String(200))

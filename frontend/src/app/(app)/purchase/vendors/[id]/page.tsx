@@ -26,6 +26,7 @@ interface VendorDetail {
   pan: string | null;
   vendor_type: string;
   payment_terms: number;
+  payable_opening_balance?: string;
   is_active: boolean;
   supplies_product_types: string[] | null;
   address_line1: string | null;
@@ -45,6 +46,7 @@ function EditVendorModal({ id, vendor, onClose }: { id: string; vendor: VendorDe
     pan: vendor.pan ?? "",
     vendor_type: vendor.vendor_type,
     payment_terms: String(vendor.payment_terms),
+    opening: String(Number(vendor.payable_opening_balance ?? 0)),
     is_active: vendor.is_active,
     supplies: vendor.supplies_product_types ?? ([] as string[]),
   });
@@ -61,6 +63,7 @@ function EditVendorModal({ id, vendor, onClose }: { id: string; vendor: VendorDe
         pan: form.pan || null,
         vendor_type: form.vendor_type,
         payment_terms: parseInt(form.payment_terms) || 30,
+        payable_opening_balance: Number(form.opening) || 0,
         is_active: form.is_active,
         supplies_product_types: form.supplies.length ? form.supplies : null,
         ...addressPayload(address),
@@ -137,10 +140,17 @@ function EditVendorModal({ id, vendor, onClose }: { id: string; vendor: VendorDe
                   placeholder="AAAAA0000A" />
               </div>
             </div>
-            <div>
-              <label className="text-xs font-medium text-muted-foreground">Payment Terms (days)</label>
-              <input aria-label="Payment Terms (days)" type="number" min="0" value={form.payment_terms} onChange={set("payment_terms")}
-                className="mt-1 w-full rounded border border-input bg-background px-3 py-1.5 text-sm focus:outline-none focus:ring-2 focus:ring-ring" />
+            <div className="grid grid-cols-2 gap-3">
+              <div>
+                <label className="text-xs font-medium text-muted-foreground">Payment Terms (days)</label>
+                <input aria-label="Payment Terms (days)" type="number" min="0" value={form.payment_terms} onChange={set("payment_terms")}
+                  className="mt-1 w-full rounded border border-input bg-background px-3 py-1.5 text-sm focus:outline-none focus:ring-2 focus:ring-ring" />
+              </div>
+              <div>
+                <label className="text-xs font-medium text-muted-foreground">Opening balance we owe (₹)</label>
+                <input aria-label="Opening balance we owe" type="number" min="0" step="0.01" value={form.opening} onChange={set("opening")}
+                  className="mt-1 w-full rounded border border-input bg-background px-3 py-1.5 text-sm text-right focus:outline-none focus:ring-2 focus:ring-ring" />
+              </div>
             </div>
             <SuppliesPicker value={form.supplies} onChange={(v) => setForm((f) => ({ ...f, supplies: v }))} />
             <div className="border-t border-border pt-3"><AddressFields value={address} onChange={setAddress} /></div>
@@ -210,10 +220,11 @@ export default function VendorDetailPage() {
         </div>
       ) : data && (
         <>
-          <div className="grid grid-cols-2 gap-3 md:grid-cols-5">
+          <div className="grid grid-cols-2 gap-3 md:grid-cols-6">
             {[
               ["Code", data.code], ["Type", typeLabel(data.vendor_type)], ["GSTIN", data.gstin], ["PAN", data.pan],
               ["Payment terms", `${data.payment_terms} days`],
+              ["Opening balance", Number(data.payable_opening_balance ?? 0) ? `₹${Number(data.payable_opening_balance).toLocaleString("en-IN", { minimumFractionDigits: 2 })}` : "—"],
             ].map(([k, v]) => (
               <div key={k as string} className={card + " min-w-0"}>
                 <p className={label}>{k}</p>

@@ -5,7 +5,7 @@ from decimal import Decimal
 from typing import Optional
 
 from sqlalchemy import Boolean, Date, DateTime, ForeignKey, Integer, Numeric, SmallInteger, String, Text
-from sqlalchemy.dialects.postgresql import UUID
+from sqlalchemy.dialects.postgresql import JSONB, UUID
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from app.db.base import Base
@@ -351,6 +351,9 @@ class Delivery(Base):
     packing_marks: Mapped[Optional[str]] = mapped_column(Text)
     gross_weight: Mapped[Optional[Decimal]] = mapped_column(Numeric(10, 3))
     net_weight: Mapped[Optional[Decimal]] = mapped_column(Numeric(10, 3))
+    # The invoice that bills this packing list with others (097). Only counts
+    # while that invoice isn't cancelled.
+    invoice_id: Mapped[Optional[uuid.UUID]] = mapped_column(UUID(as_uuid=True), ForeignKey("invoices.id", ondelete="SET NULL"))
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
     created_by: Mapped[Optional[uuid.UUID]] = mapped_column(UUID(as_uuid=True), ForeignKey("users.id"))
@@ -358,7 +361,7 @@ class Delivery(Base):
     sales_order: Mapped["SalesOrder"] = relationship(back_populates="deliveries")
     customer: Mapped["Customer"] = relationship()
     items: Mapped[list["DeliveryItem"]] = relationship(back_populates="delivery", cascade="all, delete-orphan")
-    invoices: Mapped[list["Invoice"]] = relationship(back_populates="delivery")
+    invoices: Mapped[list["Invoice"]] = relationship(back_populates="delivery", foreign_keys="Invoice.delivery_id")
 
 
 class DeliveryItem(Base):
@@ -405,12 +408,152 @@ class Invoice(Base):
     paid_amount: Mapped[Decimal] = mapped_column(Numeric(15, 2), default=Decimal("0"))
     balance_amount: Mapped[Decimal] = mapped_column(Numeric(15, 2), default=Decimal("0"))
     notes: Mapped[Optional[str]] = mapped_column(Text)
+    # 'order' (a whole order), 'challan' (one challan) or 'packing_lists'
+    # (several packing lists, linked by deliveries.invoice_id; such an invoice
+    # has no sales_order_id or delivery_id of its own) - 097.
+    source: Mapped[Optional[str]] = mapped_column(String(20))
+    ship_to_address_id: Mapped[Optional[uuid.UUID]] = mapped_column(UUID(as_uuid=True), ForeignKey("customer_addresses.id", ondelete="SET NULL"))
+    agent_id: Mapped[Optional[uuid.UUID]] = mapped_column(UUID(as_uuid=True), ForeignKey("users.id"))
+    transport_name: Mapped[Optional[str]] = mapped_column(String(150))
+    destination: Mapped[Optional[str]] = mapped_column(String(150))
+    intrastate: Mapped[Optional[bool]] = mapped_column(Boolean)
+    lr_number: Mapped[Optional[str]] = mapped_column(String(100))
+    lr_date: Mapped[Optional[date]] = mapped_column(Date)
+    lr_amount: Mapped[Optional[Decimal]] = mapped_column(Numeric(15, 2))
+    vehicle_number: Mapped[Optional[str]] = mapped_column(String(30))
+    bundles: Mapped[Optional[int]] = mapped_column(Integer)
+    total_weight_kg: Mapped[Optional[Decimal]] = mapped_column(Numeric(10, 3))
+    total_qty: Mapped[Optional[Decimal]] = mapped_column(Numeric(15, 4))
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
     created_by: Mapped[Optional[uuid.UUID]] = mapped_column(UUID(as_uuid=True), ForeignKey("users.id"))
 
     sales_order: Mapped[Optional["SalesOrder"]] = relationship(back_populates="invoices")
-    delivery: Mapped[Optional["Delivery"]] = relationship(back_populates="invoices")
+    delivery: Mapped[Optional["Delivery"]] = relationship(back_populates="invoices", foreign_keys=[delivery_id])
+    customer: Mapped["Customer"] = relationship()
+    items: Mapped[list["InvoiceItem"]] = relationship(
+        back_populates="invoice", cascade="all, delete-orphan", order_by="InvoiceItem.line_no")
+    charges: Mapped[list["InvoiceCharge"]] = relationship(
+        back_populates="invoice", cascade="all, delete-orphan", order_by="InvoiceCharge.seq")
+
+
+class InvoiceItem(Base):
+    """One billed line of an invoice made from packing lists (097)."""
+    __tablename__ = "invoice_items"
+
+    id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
+    company_id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), ForeignKey("companies.id"), nullable=False)
+    invoice_id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), ForeignKey("invoices.id", ondelete="CASCADE"), nullable=False)
+    line_no: Mapped[int] = mapped_column(SmallInteger, nullable=False, default=0)
+    delivery_id: Mapped[Optional[uuid.UUID]] = mapped_column(UUID(as_uuid=True), ForeignKey("deliveries.id"))
+    delivery_item_id: Mapped[Optional[uuid.UUID]] = mapped_column(UUID(as_uuid=True), ForeignKey("delivery_items.id"))
+    so_item_id: Mapped[Optional[uuid.UUID]] = mapped_column(UUID(as_uuid=True), ForeignKey("sales_order_items.id"))
+    product_id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), ForeignKey("products.id"), nullable=False)
+    variant_id: Mapped[Optional[uuid.UUID]] = mapped_column(UUID(as_uuid=True), ForeignKey("product_variants.id"))
+    unit_id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), ForeignKey("units.id"), nullable=False)
+    hsn_code: Mapped[Optional[str]] = mapped_column(String(8))
+    quantity: Mapped[Decimal] = mapped_column(Numeric(15, 4), nullable=False)
+    unit_price: Mapped[Decimal] = mapped_column(Numeric(15, 2), nullable=False)
+    gross_amount: Mapped[Decimal] = mapped_column(Numeric(15, 2), default=Decimal("0"))
+    order_discount_amount: Mapped[Decimal] = mapped_column(Numeric(15, 2), default=Decimal("0"))
+    discount_pct: Mapped[Decimal] = mapped_column(Numeric(5, 2), default=Decimal("0"))
+    discount_amount: Mapped[Decimal] = mapped_column(Numeric(15, 2), default=Decimal("0"))
+    charge_share_amount: Mapped[Decimal] = mapped_column(Numeric(15, 2), default=Decimal("0"))
+    taxable_amount: Mapped[Decimal] = mapped_column(Numeric(15, 2), default=Decimal("0"))
+    gst_rate: Mapped[Decimal] = mapped_column(Numeric(5, 2), default=Decimal("0"))
+    cgst_amount: Mapped[Decimal] = mapped_column(Numeric(15, 2), default=Decimal("0"))
+    sgst_amount: Mapped[Decimal] = mapped_column(Numeric(15, 2), default=Decimal("0"))
+    igst_amount: Mapped[Decimal] = mapped_column(Numeric(15, 2), default=Decimal("0"))
+    total_amount: Mapped[Decimal] = mapped_column(Numeric(15, 2), default=Decimal("0"))
+    is_free: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
+
+    invoice: Mapped["Invoice"] = relationship(back_populates="items")
+
+
+class InvoiceCharge(Base):
+    """An invoice's other entry: a named % or fixed discount or charge on its
+    paid lines, spread over them before tax (097)."""
+    __tablename__ = "invoice_charges"
+
+    id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
+    company_id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), ForeignKey("companies.id"), nullable=False)
+    invoice_id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), ForeignKey("invoices.id", ondelete="CASCADE"), nullable=False)
+    seq: Mapped[int] = mapped_column(SmallInteger, nullable=False, default=0)
+    name: Mapped[str] = mapped_column(String(100), nullable=False)
+    kind: Mapped[str] = mapped_column(String(10), nullable=False, default="discount")
+    pct: Mapped[Optional[Decimal]] = mapped_column(Numeric(5, 2))
+    amount: Mapped[Optional[Decimal]] = mapped_column(Numeric(15, 2))
+    applied_amount: Mapped[Decimal] = mapped_column(Numeric(15, 2), nullable=False, default=Decimal("0"))
+    created_at: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True))
+
+    invoice: Mapped["Invoice"] = relationship(back_populates="charges")
+
+
+class EwayBill(Base):
+    """An e-way bill made for an invoice (099): its number and validity, the
+    provider that made it ('sample' or 'nic'), the transport details sent,
+    and the request and response kept as sent and received. An invoice has
+    at most one live (generated) e-way bill."""
+    __tablename__ = "eway_bills"
+
+    id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
+    company_id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), ForeignKey("companies.id"), nullable=False)
+    invoice_id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), ForeignKey("invoices.id", ondelete="CASCADE"), nullable=False)
+    ewb_no: Mapped[str] = mapped_column(String(12), nullable=False)
+    ewb_date: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    valid_upto: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True))
+    status: Mapped[str] = mapped_column(String(12), nullable=False, default="generated")
+    provider: Mapped[str] = mapped_column(String(10), nullable=False)
+    distance_km: Mapped[int] = mapped_column(Integer, nullable=False)
+    trans_mode: Mapped[str] = mapped_column(String(5), nullable=False, default="road")
+    vehicle_no: Mapped[Optional[str]] = mapped_column(String(20))
+    vehicle_type: Mapped[Optional[str]] = mapped_column(String(10))
+    transporter_id: Mapped[Optional[str]] = mapped_column(String(15))
+    transporter_name: Mapped[Optional[str]] = mapped_column(String(100))
+    trans_doc_no: Mapped[Optional[str]] = mapped_column(String(15))
+    trans_doc_date: Mapped[Optional[date]] = mapped_column(Date)
+    request_json: Mapped[Optional[dict]] = mapped_column(JSONB)
+    response_json: Mapped[Optional[dict]] = mapped_column(JSONB)
+    cancelled_at: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True))
+    cancel_reason: Mapped[Optional[str]] = mapped_column(String(30))
+    cancel_remark: Mapped[Optional[str]] = mapped_column(String(50))
+    created_by: Mapped[Optional[uuid.UUID]] = mapped_column(UUID(as_uuid=True), ForeignKey("users.id"))
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+
+
+class ProformaInvoice(Base):
+    """An estimate sent after the order form to collect an advance (101).
+    Its totals are the order form's at issue; it holds no money itself -
+    advances recorded against it are receipts on the order form."""
+    __tablename__ = "proforma_invoices"
+
+    id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
+    company_id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), ForeignKey("companies.id"), nullable=False)
+    proforma_number: Mapped[str] = mapped_column(String(50), nullable=False)
+    sales_order_id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), ForeignKey("sales_orders.id"), nullable=False)
+    customer_id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), ForeignKey("customers.id"), nullable=False)
+    proforma_date: Mapped[date] = mapped_column(Date, nullable=False)
+    valid_until: Mapped[Optional[date]] = mapped_column(Date)
+    subtotal: Mapped[Decimal] = mapped_column(Numeric(15, 2), default=Decimal("0"))
+    discount_amount: Mapped[Decimal] = mapped_column(Numeric(15, 2), default=Decimal("0"))
+    taxable_amount: Mapped[Decimal] = mapped_column(Numeric(15, 2), default=Decimal("0"))
+    cgst_amount: Mapped[Decimal] = mapped_column(Numeric(15, 2), default=Decimal("0"))
+    sgst_amount: Mapped[Decimal] = mapped_column(Numeric(15, 2), default=Decimal("0"))
+    igst_amount: Mapped[Decimal] = mapped_column(Numeric(15, 2), default=Decimal("0"))
+    round_off: Mapped[Decimal] = mapped_column(Numeric(15, 2), default=Decimal("0"))
+    total_amount: Mapped[Decimal] = mapped_column(Numeric(15, 2), default=Decimal("0"))
+    total_qty: Mapped[Decimal] = mapped_column(Numeric(15, 4), default=Decimal("0"))
+    advance_requested: Mapped[Optional[Decimal]] = mapped_column(Numeric(15, 2))
+    notes: Mapped[Optional[str]] = mapped_column(Text)
+    status: Mapped[str] = mapped_column(String(12), nullable=False, default="issued")
+    cancelled_at: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True))
+    cancel_reason: Mapped[Optional[str]] = mapped_column(String(500))
+    created_by: Mapped[Optional[uuid.UUID]] = mapped_column(UUID(as_uuid=True), ForeignKey("users.id"))
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+
+    sales_order: Mapped["SalesOrder"] = relationship()
     customer: Mapped["Customer"] = relationship()
 
 
@@ -429,6 +572,7 @@ class SalesReturn(Base):
     company_id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), ForeignKey("companies.id"), nullable=False)
     return_number: Mapped[str] = mapped_column(String(50), nullable=False)
     delivery_id: Mapped[Optional[uuid.UUID]] = mapped_column(UUID(as_uuid=True), ForeignKey("deliveries.id"))
+    invoice_id: Mapped[Optional[uuid.UUID]] = mapped_column(UUID(as_uuid=True), ForeignKey("invoices.id"))
     customer_id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), ForeignKey("customers.id"), nullable=False)
     return_date: Mapped[date] = mapped_column(Date, nullable=False)
     reason: Mapped[Optional[str]] = mapped_column(Text)
@@ -439,8 +583,13 @@ class SalesReturn(Base):
     created_by: Mapped[Optional[uuid.UUID]] = mapped_column(UUID(as_uuid=True), ForeignKey("users.id"))
 
     delivery: Mapped[Optional["Delivery"]] = relationship()
+    invoice: Mapped[Optional["Invoice"]] = relationship(foreign_keys=[invoice_id])
     customer: Mapped["Customer"] = relationship()
     items: Mapped[list["SalesReturnItem"]] = relationship(back_populates="sales_return", cascade="all, delete-orphan")
+    # The credit note raised with a return against an invoice.
+    credit_note: Mapped[Optional["CreditNote"]] = relationship(  # type: ignore[name-defined]
+        "CreditNote", primaryjoin="SalesReturn.id == foreign(CreditNote.sales_return_id)",
+        uselist=False, viewonly=True)
 
 
 class SalesReturnItem(Base):
@@ -449,6 +598,12 @@ class SalesReturnItem(Base):
     id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
     sales_return_id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), ForeignKey("sales_returns.id", ondelete="CASCADE"), nullable=False)
     delivery_item_id: Mapped[Optional[uuid.UUID]] = mapped_column(UUID(as_uuid=True), ForeignKey("delivery_items.id"))
+    # Against an invoice: its line, and the value credited for this return (100).
+    invoice_item_id: Mapped[Optional[uuid.UUID]] = mapped_column(UUID(as_uuid=True), ForeignKey("invoice_items.id"))
+    taxable_amount: Mapped[Optional[Decimal]] = mapped_column(Numeric(15, 2))
+    cgst_amount: Mapped[Optional[Decimal]] = mapped_column(Numeric(15, 2))
+    sgst_amount: Mapped[Optional[Decimal]] = mapped_column(Numeric(15, 2))
+    igst_amount: Mapped[Optional[Decimal]] = mapped_column(Numeric(15, 2))
     product_id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), ForeignKey("products.id"), nullable=False)
     variant_id: Mapped[Optional[uuid.UUID]] = mapped_column(UUID(as_uuid=True), ForeignKey("product_variants.id"))
     quantity: Mapped[Decimal] = mapped_column(Numeric(15, 4), nullable=False)

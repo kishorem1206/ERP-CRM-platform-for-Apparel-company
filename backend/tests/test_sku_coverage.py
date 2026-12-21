@@ -31,7 +31,7 @@ D = __import__("decimal").Decimal
 # Line schemas that reach a screen. Each must be able to carry the name and SKU.
 LINE_SCHEMAS = {
     "app.schemas.purchase": ["POItemOut", "GRNItemOut"],
-    "app.schemas.sales": ["QuotationItemOut", "SOItemOut", "DeliveryItemOut", "SalesReturnItemOut", "PriceHistoryOut"],
+    "app.schemas.sales": ["QuotationItemOut", "SOItemOut", "DeliveryItemOut", "SalesReturnItemOut", "PriceHistoryOut", "InvoiceItemOut", "ReturnableLineOut"],
     "app.schemas.production": ["MISItemOut", "ProductionOutputOut", "LotDispatchLineOut", "LotSkuProgressOut"],
     "app.schemas.inventory": ["TransactionOut", "StockBalanceRow"],
 }

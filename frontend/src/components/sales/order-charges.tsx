@@ -37,13 +37,16 @@ export function chargeProblem(c: ChargeRow, n: number): string {
 const cell = "rounded border border-input bg-background px-1.5 py-1 text-xs focus:outline-none focus:ring-1 focus:ring-ring";
 
 export function OrderCharges({
-  charges, setCharges, applied, accent,
+  charges, setCharges, applied, accent, allowCoupons = true, scope = "order",
 }: {
   charges: ChargeRow[];
   setCharges: (fn: (prev: ChargeRow[]) => ChargeRow[]) => void;
   /** What each entry came to, in order, from the server (when known). */
   applied?: (string | number)[] | null;
   accent: string;
+  /** Coupons go on the order form only. */
+  allowCoupons?: boolean;
+  scope?: "order" | "invoice";
 }) {
   const [coupon, setCoupon] = useState("");
   const [couponNote, setCouponNote] = useState("");
@@ -65,7 +68,7 @@ export function OrderCharges({
   return (
     <div className="space-y-3">
       <p className="text-xs text-muted-foreground">
-        Discounts and charges on the whole order (e.g. a trade discount or freight). Each is shared out over the priced
+        Discounts and charges on the whole {scope === "invoice" ? "invoice (e.g. an open discount or freight)" : "order (e.g. a trade discount or freight)"}. Each is shared out over the priced
         items in proportion to their value, before tax. Free items aren&apos;t affected.
       </p>
       <div className="border rounded overflow-auto">
@@ -138,6 +141,7 @@ export function OrderCharges({
       <div className="flex flex-wrap items-center gap-3">
         <button type="button" onClick={() => setCharges((p) => [...p, emptyCharge()])} disabled={charges.length >= 20}
           className="text-xs text-primary hover:underline disabled:opacity-50">+ Add discount / charge</button>
+        {allowCoupons && <>
         <span className="text-muted-foreground text-xs">or</span>
         <input value={coupon} maxLength={50} aria-label="Coupon code" placeholder="Coupon code"
           onChange={(e) => { setCoupon(e.target.value); setCouponNote(""); }}
@@ -146,6 +150,7 @@ export function OrderCharges({
         <button type="button" onClick={addCoupon} disabled={!coupon.trim() || charges.length >= 20}
           className="text-xs font-semibold px-2.5 py-1 rounded border border-input hover:bg-muted disabled:opacity-50">Apply coupon</button>
         {couponNote && <span role="alert" className="text-xs text-destructive">{couponNote}</span>}
+        </>}
       </div>
     </div>
   );

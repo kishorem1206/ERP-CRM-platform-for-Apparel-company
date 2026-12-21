@@ -1,6 +1,7 @@
 """Sales module endpoints: customers, quotations, sales orders, deliveries, invoices."""
 from datetime import date, datetime, timezone
 from decimal import Decimal
+from typing import Literal
 from uuid import UUID
 
 from fastapi import APIRouter, File, Form, HTTPException, Query, Response, UploadFile
@@ -16,8 +17,9 @@ from app.models.user import User
 from app.schemas.base import ApiResponse, PaginatedMeta
 from app.schemas.sales import (
     CustomerCreate, CustomerListOut, CustomerOut, CustomerUpdate,
-    DeliveryCreate, DeliveryItemOut, DeliveryOut,
-    InvoiceCreate, InvoiceOut, OpenOrderForPacking, OrderChargeOut, OrderCloseIn, OrderTotalsIn, OrderTotalsOut,
+    DeliveryCreate, DeliveryItemOut, DeliveryOut, EwayBillCancelIn, EwayBillGenerateIn, EwayBillOut, EwayBillPartB,
+    InvoiceChargeOut, InvoiceCreate, InvoiceFromPackingListsIn, InvoiceItemOut, InvoiceOut,
+    InvoicePackingListOut, InvoicePreviewOut, PendingPackingListOut, OpenOrderForPacking, OrderChargeOut, OrderCloseIn, OrderTotalsIn, OrderTotalsOut,
     NatureOfBusinessOut,
     PriceHistoryOut, PriceListCreate, PriceListItemCreate, PriceListItemOut,
     PriceListItemUpdate, PriceListOut, PriceListUpdate, PriceResolveOut,
@@ -25,10 +27,13 @@ from app.schemas.sales import (
     OrderFormContextOut, OrderFormCreate, SalesOrderOut, SalesOrderUpdate, SOItemOut, StockCheckOut,
     SkuPickerOut, SkuPickerQuery, SkuRatesQuery,
     SalesReturnCreate, SalesReturnOut, SalesReturnItemOut,
+    InvoiceReturnCreate, InvoiceReturnableOut, ReturnCreditNoteOut,
+    ProformaAdvanceIn, ProformaAdvanceOut, ProformaCancelIn, ProformaCreate, ProformaOut,
 )
 from app.services.inventory import InventoryService
 from app.services.packing_slip import packing_slip_filename, render_packing_slip_pdf
 from app.services.pricing import PricingService
+from app.services.eway_bill import EwayBillService
 from app.services.finance import FinanceService
 from app.services.sales import SalesService, QuantityValidationError, address_text
 from app.services.sku import attach_skus
@@ -112,6 +117,15 @@ async def _with_invoiced(db, outs: list[SalesOrderOut]) -> list[SalesOrderOut]:
         .group_by(func.coalesce(Invoice.sales_order_id, challan_so.c.sales_order_id))
     )).all()
     billed = {so_id: amt for so_id, amt in rows}
+    from app.models.sales import InvoiceItem, SalesOrderItem
+    for so_id, amt in (await db.execute(
+        select(SalesOrderItem.sales_order_id, func.sum(InvoiceItem.total_amount))
+        .join(SalesOrderItem, SalesOrderItem.id == InvoiceItem.so_item_id)
+        .join(Invoice, Invoice.id == InvoiceItem.invoice_id)
+        .where(Invoice.status != "cancelled", SalesOrderItem.sales_order_id.in_(ids))
+        .group_by(SalesOrderItem.sales_order_id)
+    )).all():
+        billed[so_id] = billed.get(so_id, Decimal("0")) + amt
     for o in outs:
         o.invoiced_amount = billed.get(o.id, Decimal("0"))
     return outs
@@ -193,7 +207,7 @@ async def _enrich_delivery_out(db: DBSession, d: Delivery, out: DeliveryOut) -> 
     billed = (await db.execute(
         select(Invoice.id, Invoice.invoice_number)
         .where(Invoice.company_id == d.company_id, Invoice.status != "cancelled",
-               or_(Invoice.delivery_id == d.id,
+               or_(Invoice.delivery_id == d.id, Invoice.id == d.invoice_id,
                    and_(Invoice.delivery_id.is_(None), Invoice.sales_order_id == d.sales_order_id)))
         .order_by(Invoice.created_at).limit(1)
     )).first()
@@ -202,11 +216,21 @@ async def _enrich_delivery_out(db: DBSession, d: Delivery, out: DeliveryOut) -> 
     return out
 
 
+def _return_cn_out(cn) -> ReturnCreditNoteOut:
+    out = ReturnCreditNoteOut.model_validate(cn)
+    applied = cn.applied_amount if cn.applied_amount is not None else cn.total_amount
+    out.on_account = max(cn.total_amount - applied, Decimal("0"))
+    return out
+
+
 def _sales_return_out(r: SalesReturn) -> SalesReturnOut:
     return SalesReturnOut(
         id=r.id, return_number=r.return_number, delivery_id=r.delivery_id,
         # Only when the caller loaded it (list, detail, create do).
         delivery_number=r.delivery.delivery_number if "delivery" in r.__dict__ and r.delivery else None,
+        invoice_id=r.invoice_id,
+        invoice_number=r.invoice.invoice_number if "invoice" in r.__dict__ and r.invoice else None,
+        credit_note=_return_cn_out(r.credit_note) if "credit_note" in r.__dict__ and r.credit_note else None,
         customer_id=r.customer_id,
         customer_name=r.customer.legal_name if r.customer else None,
         return_date=r.return_date, reason=r.reason, status=r.status, notes=r.notes,
@@ -228,7 +252,37 @@ def _invoice_out(inv: Invoice) -> InvoiceOut:
         cgst_amount=inv.cgst_amount, sgst_amount=inv.sgst_amount, igst_amount=inv.igst_amount,
         round_off=inv.round_off or Decimal("0"), total_amount=inv.total_amount, paid_amount=inv.paid_amount,
         balance_amount=inv.balance_amount, notes=inv.notes,
+        source=inv.source, ship_to_address_id=inv.ship_to_address_id, agent_id=inv.agent_id,
+        transport_name=inv.transport_name, destination=inv.destination, intrastate=inv.intrastate,
+        lr_number=inv.lr_number, lr_date=inv.lr_date, lr_amount=inv.lr_amount, vehicle_number=inv.vehicle_number,
+        bundles=inv.bundles, total_weight_kg=inv.total_weight_kg, total_qty=inv.total_qty,
     )
+
+
+async def _invoice_detail(db, svc: SalesService, inv: Invoice) -> InvoiceOut:
+    """An invoice with its lines, other entries, the packing lists it bills
+    and their buyer POs, the agent's name and the credit notes against it."""
+    out = _invoice_out(inv)
+    out.credited_amount = await FinanceService(db).credited_on(inv.id)
+    if "items" in inv.__dict__:
+        out.items = [InvoiceItemOut.model_validate(i) for i in inv.items]
+        out.charges = [InvoiceChargeOut.model_validate(c) for c in inv.charges]
+    pls = await svc.invoice_packing_lists(inv)
+    numbers = {d.id: d.delivery_number for d in pls}
+    for it in out.items:
+        it.delivery_number = numbers.get(it.delivery_id)
+    out.packing_lists = [InvoicePackingListOut(**{k: v for k, v in svc._pl_summary(d).items()
+                                                  if k in InvoicePackingListOut.model_fields}) for d in pls]
+    pos = [d.sales_order.customer_po_number for d in pls if d.sales_order and d.sales_order.customer_po_number]
+    if not pos and inv.sales_order and inv.sales_order.customer_po_number:
+        pos = [inv.sales_order.customer_po_number]
+    out.buyer_pos = list(dict.fromkeys(pos))
+    if inv.agent_id:
+        agent = (await db.execute(select(User.full_name, User.email).where(User.id == inv.agent_id))).first()
+        out.agent_name = (agent.full_name or agent.email) if agent else None
+    live = await EwayBillService(db).active(inv.id)
+    out.eway_bill = _ewb_out(live) if live else None
+    return await _with_skus(db, out)
 
 
 # ── Nature of Business ───────────────────────────────────────────────────────
@@ -696,14 +750,23 @@ async def cancel_sales_order(so_id: UUID, db: DBSession, user: AuthUser):
 async def list_deliveries(
     db: DBSession, user: AuthUser,
     status: str | None = None, sales_order_id: UUID | None = None,
+    billing: Literal["pending", "invoiced"] | None = None,
     page: int = Query(1, ge=1), page_size: int = Query(50, ge=1, le=200),
 ):
     user.require("sales.view")
     svc = SalesService(db)
     deliveries, total = await svc.list_deliveries(
         user.company_id, status=status, sales_order_id=sales_order_id, page=page, page_size=page_size,
+        billing=billing,
     )
-    return ApiResponse(success=True, data=await _with_skus(db, [_delivery_out(d) for d in deliveries]),
+    outs = [_delivery_out(d) for d in deliveries]
+    if outs:
+        billed = set((await db.execute(
+            select(Delivery.id).where(Delivery.id.in_([o.id for o in outs]), svc._pl_billed_clause(user.company_id))
+        )).scalars().all())
+        for o in outs:
+            o.invoiced = o.id in billed
+    return ApiResponse(success=True, data=await _with_skus(db, outs),
                        meta=PaginatedMeta(page=page, page_size=page_size, total=total))
 
 
@@ -739,12 +802,13 @@ async def get_delivery(delivery_id: UUID, db: DBSession, user: AuthUser):
 @router.get("/returns")
 async def list_sales_returns(
     db: DBSession, user: AuthUser,
-    customer_id: UUID | None = None,
+    customer_id: UUID | None = None, invoice_id: UUID | None = None,
     page: int = Query(1, ge=1), page_size: int = Query(50, ge=1, le=200),
 ):
     user.require("sales.view")
     svc = SalesService(db)
-    returns, total = await svc.list_sales_returns(user.company_id, customer_id=customer_id, page=page, page_size=page_size)
+    returns, total = await svc.list_sales_returns(
+        user.company_id, customer_id=customer_id, page=page, page_size=page_size, invoice_id=invoice_id)
     return ApiResponse(success=True, data=await _with_skus(db, [_sales_return_out(r) for r in returns]),
                        meta=PaginatedMeta(page=page, page_size=page_size, total=total))
 
@@ -762,6 +826,99 @@ async def create_sales_return(body: SalesReturnCreate, db: DBSession, user: Auth
     except QuantityValidationError as e:
         raise HTTPException(422, str(e))
     return ApiResponse(success=True, data=await _with_skus(db, _sales_return_out(r)))
+
+
+@router.post("/returns/from-invoice", status_code=201)
+async def create_return_from_invoice(body: InvoiceReturnCreate, db: DBSession, user: AuthUser):
+    """Goods back against an invoice, with its credit note raised in the same step."""
+    user.require("sales.create")
+    try:
+        r = await SalesService(db).create_return_from_invoice(body, user.company_id, user.user_id)
+    except LookupError as e:
+        raise HTTPException(404, str(e))
+    except QuantityValidationError as e:
+        raise HTTPException(422, str(e))
+    return ApiResponse(success=True, data=await _with_skus(db, _sales_return_out(r)))
+
+
+# ── Proforma invoices ─────────────────────────────────────────────────────────
+
+async def _proforma_out(svc: SalesService, pf, advances: list[dict] | None = None) -> ProformaOut:
+    out = ProformaOut.model_validate(pf)
+    out.customer_name = pf.customer.legal_name if pf.customer else None
+    if pf.sales_order:
+        out.order_number, out.customer_po_number = pf.sales_order.order_number, pf.sales_order.customer_po_number
+    if advances is None:
+        advances = await svc.order_advances(pf.sales_order_id)
+    out.advances = [ProformaAdvanceOut(**a) for a in advances]
+    out.received_on_order = sum((a["amount"] for a in advances), Decimal("0"))
+    out.received_here = sum((a["amount"] for a in advances if a["proforma_id"] == pf.id), Decimal("0"))
+    return out
+
+
+@router.get("/proformas")
+async def list_proformas(
+    db: DBSession, user: AuthUser,
+    sales_order_id: UUID | None = None, customer_id: UUID | None = None,
+    status: Literal["issued", "cancelled"] | None = None, search: str | None = Query(None, max_length=100),
+    page: int = Query(1, ge=1), page_size: int = Query(50, ge=1, le=200),
+):
+    user.require("sales.view")
+    svc = SalesService(db)
+    rows, total = await svc.list_proformas(user.company_id, sales_order_id=sales_order_id, customer_id=customer_id,
+                                           status=status, search=search, page=page, page_size=page_size)
+    by_order: dict = {}
+    for pf in rows:
+        if pf.sales_order_id not in by_order:
+            by_order[pf.sales_order_id] = await svc.order_advances(pf.sales_order_id)
+    return ApiResponse(success=True, data=[await _proforma_out(svc, pf, by_order[pf.sales_order_id]) for pf in rows],
+                       meta=PaginatedMeta(page=page, page_size=page_size, total=total))
+
+
+@router.post("/orders/{so_id}/proformas", status_code=201)
+async def create_proforma(so_id: UUID, body: ProformaCreate, db: DBSession, user: AuthUser):
+    """Issue a proforma for an order form, at the order form's totals."""
+    user.require("sales.create")
+    svc = SalesService(db)
+    try:
+        pf = await svc.create_proforma(so_id, body, user.company_id, user.user_id)
+    except LookupError as e:
+        raise HTTPException(404, str(e))
+    return ApiResponse(success=True, data=await _proforma_out(svc, pf))
+
+
+@router.get("/proformas/{proforma_id}")
+async def get_proforma(proforma_id: UUID, db: DBSession, user: AuthUser):
+    user.require("sales.view")
+    svc = SalesService(db)
+    pf = await svc.get_proforma(proforma_id, user.company_id)
+    if pf is None:
+        raise HTTPException(404, "Proforma not found")
+    return ApiResponse(success=True, data=await _proforma_out(svc, pf))
+
+
+@router.post("/proformas/{proforma_id}/cancel")
+async def cancel_proforma(proforma_id: UUID, body: ProformaCancelIn, db: DBSession, user: AuthUser):
+    user.require("sales.edit")
+    svc = SalesService(db)
+    try:
+        pf = await svc.cancel_proforma(proforma_id, body.reason, user.company_id)
+    except LookupError as e:
+        raise HTTPException(404, str(e))
+    return ApiResponse(success=True, data=await _proforma_out(svc, pf))
+
+
+@router.post("/proformas/{proforma_id}/advance", status_code=201)
+async def record_proforma_advance(proforma_id: UUID, body: ProformaAdvanceIn, db: DBSession, user: AuthUser):
+    """Money received against a proforma: a receipt on its order form."""
+    user.require("finance.create")
+    svc = SalesService(db)
+    try:
+        await svc.record_proforma_advance(proforma_id, body, user.company_id, user.user_id)
+    except LookupError as e:
+        raise HTTPException(404, str(e))
+    pf = await svc.get_proforma(proforma_id, user.company_id)
+    return ApiResponse(success=True, data=await _proforma_out(svc, pf))
 
 
 @router.get("/returns/{return_id}")
@@ -885,6 +1042,7 @@ INVOICE_STATUSES = ("unpaid", "partial", "paid", "cancelled")
 async def list_invoices(
     db: DBSession, user: AuthUser,
     status: str | None = None, customer_id: UUID | None = None,
+    search: str | None = Query(None, max_length=100),
     page: int = Query(1, ge=1), page_size: int = Query(50, ge=1, le=200),
 ):
     user.require("sales.view")
@@ -893,9 +1051,86 @@ async def list_invoices(
     svc = SalesService(db)
     invoices, total = await svc.list_invoices(
         user.company_id, status=status, customer_id=customer_id, page=page, page_size=page_size,
+        search=search,
     )
-    return ApiResponse(success=True, data=[_invoice_out(i) for i in invoices],
+    outs = [_invoice_out(i) for i in invoices]
+    pos = await _buyer_pos(db, invoices)
+    for o in outs:
+        o.buyer_pos = pos.get(o.id, [])
+    return ApiResponse(success=True, data=outs,
                        meta=PaginatedMeta(page=page, page_size=page_size, total=total))
+
+
+async def _buyer_pos(db, invoices) -> dict:
+    """Buyer PO nos. of each invoice: its packing lists' order forms, else its own order's."""
+    found: dict = {}
+    if invoices:
+        rows = (await db.execute(
+            select(Delivery.invoice_id, SalesOrder.customer_po_number)
+            .join(SalesOrder, SalesOrder.id == Delivery.sales_order_id)
+            .where(Delivery.invoice_id.in_([i.id for i in invoices]), SalesOrder.customer_po_number.is_not(None))
+            .order_by(Delivery.delivery_date, Delivery.created_at)
+        )).all()
+        for inv_id, po in rows:
+            found.setdefault(inv_id, [])
+            if po not in found[inv_id]:
+                found[inv_id].append(po)
+    for i in invoices:
+        if i.id not in found and "sales_order" in i.__dict__ and i.sales_order and i.sales_order.customer_po_number:
+            found[i.id] = [i.sales_order.customer_po_number]
+    return found
+
+
+@router.get("/invoices/{invoice_id}/returnable")
+async def invoice_returnable(invoice_id: UUID, db: DBSession, user: AuthUser):
+    """An invoice's lines with how many of each can still come back."""
+    user.require("sales.view")
+    try:
+        data = await SalesService(db).invoice_returnable(invoice_id, user.company_id)
+    except LookupError as e:
+        raise HTTPException(404, str(e))
+    return ApiResponse(success=True, data=InvoiceReturnableOut(**data))
+
+
+@router.get("/invoices/pending-packing-lists")
+async def pending_packing_lists(customer_id: UUID, db: DBSession, user: AuthUser):
+    """A customer's packing lists not yet invoiced, for the invoice's "Load"."""
+    user.require("sales.view")
+    rows = await SalesService(db).pending_packing_lists(user.company_id, customer_id)
+    return ApiResponse(success=True, data=[PendingPackingListOut(**r) for r in rows])
+
+
+def _preview_out(plan: dict) -> InvoicePreviewOut:
+    return InvoicePreviewOut(
+        items=[InvoiceItemOut(**i) for i in plan["items"]],
+        charges=[InvoiceChargeOut(**c) for c in plan["charges"]],
+        packing_lists=[InvoicePackingListOut(**{k: v for k, v in p.items() if k in InvoicePackingListOut.model_fields})
+                       for p in plan["packing_lists"]],
+        **{k: plan[k] for k in InvoicePreviewOut.model_fields if k not in ("items", "charges", "packing_lists")},
+    )
+
+
+@router.post("/invoices/from-packing-lists/preview")
+async def preview_invoice_from_packing_lists(body: InvoiceFromPackingListsIn, db: DBSession, user: AuthUser):
+    """What an invoice of these packing lists comes to (nothing is saved)."""
+    user.require("sales.create")
+    try:
+        plan = await SalesService(db).plan_invoice_from_packing_lists(body, user.company_id)
+    except LookupError as e:
+        raise HTTPException(404, str(e))
+    return ApiResponse(success=True, data=await _with_skus(db, _preview_out(plan)))
+
+
+@router.post("/invoices/from-packing-lists", status_code=201)
+async def create_invoice_from_packing_lists(body: InvoiceFromPackingListsIn, db: DBSession, user: AuthUser):
+    """Bill one or more packing lists (bundles) of a customer on one invoice."""
+    user.require("sales.create")
+    svc = SalesService(db)
+    try:
+        inv = await svc.create_invoice_from_packing_lists(body, user.company_id, user.user_id)
+    except LookupError as e:
+        raise HTTPException(404, str(e))
+    return ApiResponse(success=True, data=await _invoice_detail(db, svc, inv))
 
 
 @router.post("/invoices", status_code=201)
@@ -913,12 +1148,72 @@ async def create_invoice(body: InvoiceCreate, db: DBSession, user: AuthUser):
 async def get_invoice(invoice_id: UUID, db: DBSession, user: AuthUser):
     user.require("sales.view")
     svc = SalesService(db)
-    inv = await svc.get_invoice(invoice_id, user.company_id)
+    inv = await svc.get_invoice_full(invoice_id, user.company_id)
     if not inv:
         raise HTTPException(404, "Invoice not found")
-    out = _invoice_out(inv)
-    out.credited_amount = await FinanceService(db).credited_on(inv.id)
+    return ApiResponse(success=True, data=await _invoice_detail(db, svc, inv))
+
+
+# ── E-way bills ──────────────────────────────────────────────────────────────
+
+def _ewb_out(bill) -> EwayBillOut:
+    out = EwayBillOut.model_validate(bill)
+    out.can_cancel = EwayBillService.can_cancel(bill)
+    return out
+
+
+async def _ewb_invoice(db, invoice_id: UUID, company_id):
+    inv = (await db.execute(select(Invoice.id).where(Invoice.id == invoice_id, Invoice.company_id == company_id))).scalar()
+    if inv is None:
+        raise HTTPException(404, "Invoice not found")
+
+
+@router.get("/invoices/{invoice_id}/eway-bill")
+async def get_eway_bill(invoice_id: UUID, db: DBSession, user: AuthUser):
+    """The invoice's e-way bills (the live one first), Part B as the invoice
+    has it, and what would stop one being made."""
+    user.require("sales.view")
+    await _ewb_invoice(db, invoice_id, user.company_id)
+    svc = EwayBillService(db)
+    inv = await svc.invoice(invoice_id, user.company_id)
+    defaults = svc.defaults(inv)
+    check = await svc.check(invoice_id, user.company_id, {**defaults, "distance_km": 1}, business_today())
+    bills = await svc.bills(invoice_id)
+    return ApiResponse(success=True, data={
+        "active": _ewb_out(next(b for b in bills if b.status == "generated")) if any(b.status == "generated" for b in bills) else None,
+        "bills": [_ewb_out(b) for b in bills], "defaults": defaults, "provider": check["provider"],
+        "problems": [p for p in check["problems"] if not p.startswith("Enter the distance")],
+        "notices": check["notices"],
+    })
+
+
+@router.post("/invoices/{invoice_id}/eway-bill/check")
+async def check_eway_bill(invoice_id: UUID, body: EwayBillPartB, db: DBSession, user: AuthUser):
+    """What the e-way bill would send with these transport details, and what
+    stops it or is worth knowing. Saves nothing."""
+    user.require("sales.view")
+    await _ewb_invoice(db, invoice_id, user.company_id)
+    out = await EwayBillService(db).check(invoice_id, user.company_id, body.model_dump(), business_today())
     return ApiResponse(success=True, data=out)
+
+
+@router.post("/invoices/{invoice_id}/eway-bill", status_code=201)
+async def generate_eway_bill(invoice_id: UUID, body: EwayBillGenerateIn, db: DBSession, user: AuthUser):
+    user.require("sales.edit")
+    await _ewb_invoice(db, invoice_id, user.company_id)
+    bill = await EwayBillService(db).generate(invoice_id, user.company_id, body.model_dump(), user.user_id, business_today())
+    await db.commit()
+    return ApiResponse(success=True, data=_ewb_out(bill),
+                       message=f"E-way bill {bill.ewb_no} made" + (" (sample)" if bill.provider == "sample" else ""))
+
+
+@router.post("/invoices/{invoice_id}/eway-bill/cancel")
+async def cancel_eway_bill(invoice_id: UUID, body: EwayBillCancelIn, db: DBSession, user: AuthUser):
+    user.require("sales.edit")
+    await _ewb_invoice(db, invoice_id, user.company_id)
+    bill = await EwayBillService(db).cancel(invoice_id, user.company_id, body.reason, body.remark)
+    await db.commit()
+    return ApiResponse(success=True, data=_ewb_out(bill), message=f"E-way bill {bill.ewb_no} cancelled")
 
 
 # ── Price Lists (Phase 7) ──────────────────────────────────────────────────────

@@ -13,6 +13,7 @@ import { useQuickCustomer } from "@/components/sales/quick-customer";
 import { fetchAll, localToday } from "@/components/sales/sales-lines";
 import { DatePicker } from "@/components/shared/date-picker";
 import { Can } from "@/lib/permissions";
+import { InvoiceFromPackingLists } from "@/components/sales/invoice-from-packing-lists";
 
 // ── Palette ───────────────────────────────────────────────────────────────────
 const INDIGO = "#0049A7";
@@ -46,6 +47,7 @@ type Invoice = {
   sales_order_number: string | null;
   delivery_id: string | null;
   delivery_number: string | null;
+  source?: string | null;
   invoice_date: string;
   due_date: string | null;
   status: string;
@@ -90,8 +92,10 @@ const columns: Column<Row>[] = [
   { key: "customer_name", header: "Customer", sortable: true, render: (row) => row.customer_name || "—" },
   { key: "sales_order_number", header: "Order", sortable: true, render: (row) => row.sales_order_number || "—" },
   {
-    key: "delivery_number", header: "Challan", sortable: true,
-    render: (row) => row.delivery_number || (row.sales_order_number ? <span className="text-muted-foreground">Whole order</span> : "—"),
+    key: "delivery_number", header: "Packing list", sortable: true,
+    render: (row) => row.delivery_number
+      || (row.source === "packing_lists" ? <span className="text-muted-foreground">Packing lists</span>
+        : row.sales_order_number ? <span className="text-muted-foreground">Whole order</span> : "—"),
   },
   { key: "invoice_date", header: "Date", sortable: true, render: (row) => formatDate(row.invoice_date) },
   {
@@ -147,7 +151,7 @@ function AddInvoiceModal({ invoices, onClose, presetDelivery = "" }: { invoices:
   const qc = useQueryClient();
   const router = useRouter();
   const today = localToday();
-  const [mode, setMode] = useState<"challan" | "order">("challan");
+  const [mode, setMode] = useState<"pls" | "challan" | "order">("pls");
   const [customerId, setCustomerId] = useState("");
   const [soId, setSoId] = useState("");
   const [deliveryId, setDeliveryId] = useState("");
@@ -214,7 +218,7 @@ function AddInvoiceModal({ invoices, onClose, presetDelivery = "" }: { invoices:
   // "Create Invoice" on a packing list opens this with that list chosen.
   const [presetDone, setPresetDone] = useState(!presetDelivery);
   useEffect(() => {
-    if (presetDone || !challans) return;
+    if (presetDone || !challans || mode === "pls") return;
     setPresetDone(true);
     if (openChallans.some((c) => c.id === presetDelivery)) chooseChallan(presetDelivery);
     else setError("That packing list is already billed, or its order form was billed whole.");
@@ -230,7 +234,7 @@ function AddInvoiceModal({ invoices, onClose, presetDelivery = "" }: { invoices:
     if (challan && challan.customer_id !== id) { setDeliveryId(""); if (mode === "challan") setSoId(""); }
     if (mode === "order" && order && order.customer_id !== id) setSoId("");
   }
-  function chooseMode(m: "challan" | "order") {
+  function chooseMode(m: "pls" | "challan" | "order") {
     setMode(m); setDeliveryId(""); setSoId(""); setError("");
   }
 
@@ -284,6 +288,30 @@ function AddInvoiceModal({ invoices, onClose, presetDelivery = "" }: { invoices:
       meta: `${formatDate(o.order_date)} · ${formatRupees(o.total_amount)}`,
     }));
 
+  const modeSwitch = (
+    <div className="flex gap-1 p-1 bg-muted/50 rounded-lg w-fit" role="radiogroup" aria-label="What this invoice bills">
+      {([["pls", "Packing lists"], ["order", "A whole order form"]] as const).map(([v, l]) => (
+        <button key={v} type="button" role="radio" aria-checked={mode === v} onClick={() => chooseMode(v)}
+          className={`px-3 py-1 rounded-md text-xs font-semibold ${mode === v ? "bg-card shadow-sm text-foreground" : "text-muted-foreground"}`}>
+          {l}
+        </button>
+      ))}
+    </div>
+  );
+
+  if (mode === "pls") {
+    return (
+      <ModalShell onClose={onClose} maxWidth="max-w-6xl">
+        <div className="flex items-center justify-between gap-4 px-5 py-4 border-b">
+          <h2 className="font-semibold text-base">New Invoice</h2>
+          {modeSwitch}
+          <button onClick={onClose} aria-label="Close" className="ml-auto text-muted-foreground hover:text-foreground"><X className="h-4 w-4" /></button>
+        </div>
+        <InvoiceFromPackingLists onClose={onClose} presetDelivery={presetDelivery} />
+      </ModalShell>
+    );
+  }
+
   return (
     <ModalShell onClose={onClose} maxWidth="max-w-lg">
       <div className="flex items-center justify-between px-5 py-4 border-b">
@@ -296,14 +324,7 @@ function AddInvoiceModal({ invoices, onClose, presetDelivery = "" }: { invoices:
       >
         <div>
           <span className="text-xs font-medium text-muted-foreground">Bill</span>
-          <div className="mt-1 flex gap-1 p-1 bg-muted/50 rounded-lg w-fit" role="radiogroup" aria-label="What this invoice bills">
-            {([["challan", "A packing list"], ["order", "A whole order form"]] as const).map(([v, l]) => (
-              <button key={v} type="button" role="radio" aria-checked={mode === v} onClick={() => chooseMode(v)}
-                className={`px-3 py-1 rounded-md text-xs font-semibold ${mode === v ? "bg-card shadow-sm text-foreground" : "text-muted-foreground"}`}>
-                {l}
-              </button>
-            ))}
-          </div>
+          <div className="mt-1">{modeSwitch}</div>
         </div>
         <div>
           <label className="text-xs font-medium text-muted-foreground">Customer</label>

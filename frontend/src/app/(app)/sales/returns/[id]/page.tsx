@@ -15,12 +15,28 @@ interface SalesReturnItem {
   disposition: string;
   unit_cost: string | null;
   total_cost: string | null;
+  taxable_amount: string | null;
   notes: string | null;
+}
+interface ReturnCreditNote {
+  id: string;
+  credit_note_number: string;
+  taxable_amount: string;
+  cgst_amount: string;
+  sgst_amount: string;
+  igst_amount: string;
+  round_off: string;
+  total_amount: string;
+  applied_amount: string | null;
+  on_account: string;
 }
 interface SalesReturnDetail {
   return_number: string;
   delivery_id: string | null;
   delivery_number: string | null;
+  invoice_id: string | null;
+  invoice_number: string | null;
+  credit_note: ReturnCreditNote | null;
   customer_name: string | null;
   return_date: string;
   status: string;
@@ -64,18 +80,42 @@ export default function Page() {
         { label: "Return date", value: fmtDate(data?.return_date) },
         { label: "Pieces", value: data ? qty(pieces) : null },
         { label: "Back into stock at", value: data ? formatRupees(restocked) : null },
+        ...(data?.credit_note ? [{ label: "Credited", value: formatRupees(data.credit_note.total_amount) }] : []),
         { label: "Reason", value: data?.reason },
       ]}
       extra={
         data ? (
           <div className="space-y-4">
             <div className="flex flex-wrap gap-x-6 gap-y-1 rounded-xl border border-border bg-card px-4 py-3 text-sm">
+              {data.invoice_id && (
+                <span><span className="text-muted-foreground">Invoice:</span>{" "}
+                  <Link href={`/sales/invoices/${data.invoice_id}`} className="text-primary hover:underline">{data.invoice_number ?? "open"}</Link></span>
+              )}
               <span><span className="text-muted-foreground">Challan:</span>{" "}
                 {data.delivery_id
                   ? <Link href={`/sales/deliveries/${data.delivery_id}`} className="text-primary hover:underline">{data.delivery_number ?? "open"}</Link>
                   : "None"}</span>
               {data.notes && <span className="basis-full text-muted-foreground whitespace-pre-line">{data.notes}</span>}
             </div>
+            {data.credit_note && (() => {
+              const cn = data.credit_note;
+              const tax = Number(cn.cgst_amount) + Number(cn.sgst_amount) + Number(cn.igst_amount);
+              const applied = Number(cn.applied_amount ?? cn.total_amount);
+              return (
+                <section aria-label="Credit note" className="rounded-xl border border-border bg-card px-4 py-3 text-sm space-y-1">
+                  <p className="text-[11px] font-semibold uppercase tracking-wide text-muted-foreground">Credit note</p>
+                  <p>
+                    <Link href={`/finance/credit-notes/${cn.id}`} className="text-primary hover:underline font-medium">{cn.credit_note_number}</Link>
+                    {" · "}taxable {formatRupees(cn.taxable_amount)} + {Number(cn.igst_amount) ? "IGST" : "GST"} {formatRupees(tax)}
+                    {Number(cn.round_off) ? ` + round off ${formatRupees(cn.round_off)}` : ""} = <span className="font-semibold">{formatRupees(cn.total_amount)}</span>
+                  </p>
+                  <p className="text-muted-foreground">
+                    {applied > 0 ? `${formatRupees(applied)} came off the invoice's balance` : "Nothing was owed on the invoice"}
+                    {Number(cn.on_account) > 0 ? `; ${formatRupees(cn.on_account)} is credit on the customer's account.` : "."}
+                  </p>
+                </section>
+              );
+            })()}
             <div className="rounded-2xl border border-border bg-card overflow-hidden">
               <div className="px-4 py-3 border-b border-border">
                 <p className="text-[11px] font-semibold uppercase tracking-wide text-muted-foreground">Items</p>
@@ -89,6 +129,7 @@ export default function Page() {
                       <th className="text-left px-3 py-2 font-medium">Disposition</th>
                       <th className="text-right px-3 py-2 font-medium">Unit Cost</th>
                       <th className="text-right px-3 py-2 font-medium">Total</th>
+                      {data.credit_note && <th className="text-right px-3 py-2 font-medium">Credited (taxable)</th>}
                       <th className="text-left px-3 py-2 font-medium">Notes</th>
                     </tr>
                   </thead>
@@ -100,6 +141,7 @@ export default function Page() {
                         <td className="px-3 py-2">{DISPOSITION_LABEL[it.disposition] ?? it.disposition}</td>
                         <td className="px-3 py-2 text-right tabular-nums">{it.unit_cost != null ? formatRupees(it.unit_cost) : "—"}</td>
                         <td className="px-3 py-2 text-right tabular-nums">{it.total_cost != null ? formatRupees(it.total_cost) : "—"}</td>
+                        {data.credit_note && <td className="px-3 py-2 text-right tabular-nums">{it.taxable_amount != null ? formatRupees(it.taxable_amount) : "—"}</td>}
                         <td className="px-3 py-2 text-muted-foreground">{it.notes ?? "—"}</td>
                       </tr>
                     ))}

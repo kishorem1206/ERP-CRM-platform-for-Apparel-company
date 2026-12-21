@@ -10,12 +10,14 @@ from app.api.v1.deps import AuthUser, DBSession
 from app.models.finance import CreditNote, DebitNote, Payment, VendorPayment
 from app.schemas.base import ApiResponse, PaginatedMeta
 from app.schemas.finance import (
+    ApplyAdvanceIn, FifoPreviewIn,
     CreditNoteCreate, CreditNoteOut,
     DebitNoteCreate, DebitNoteOut,
     OpenBillOut, OpenInvoiceOut, PaymentCreate, PaymentOut, PaymentAllocationOut,
     VendorPaymentCreate, VendorPaymentOut, VendorPaymentAllocationOut,
 )
 from app.services.finance import FinanceService
+from app.services.money import MoneyService
 from app.services.payables import debited_by_entry, owed
 
 router = APIRouter(prefix="/finance", tags=["finance"])
@@ -36,6 +38,8 @@ def _pay_out(pay: Payment, numbers: dict | None = None) -> PaymentOut:
         payment_mode=pay.payment_mode, reference=pay.reference,
         bank_account=pay.bank_account, notes=pay.notes, status=pay.status,
         allocations=allocations, applied_amount=applied, advance_amount=pay.amount - applied,
+        discount_amount=sum((a.discount_amount or 0 for a in pay.allocations), Decimal("0")),
+        bank_account_id=pay.bank_account_id, sales_order_id=pay.sales_order_id, proforma_id=pay.proforma_id,
     )
 
 
@@ -59,6 +63,8 @@ def _vpay_out(vp: VendorPayment, numbers: dict | None = None) -> VendorPaymentOu
         payment_mode=vp.payment_mode, reference=vp.reference,
         bank_account=vp.bank_account, notes=vp.notes, status=vp.status,
         allocations=allocations, applied_amount=applied, advance_amount=vp.amount - applied,
+        discount_amount=sum((a.discount_amount or 0 for a in vp.allocations), Decimal("0")),
+        bank_account_id=vp.bank_account_id,
     )
 
 
@@ -67,7 +73,7 @@ async def _vpays_out(svc: FinanceService, pays) -> list[VendorPaymentOut]:
     return [_vpay_out(p, numbers) for p in pays]
 
 
-def _cn_out(cn: CreditNote, numbers: dict | None = None) -> CreditNoteOut:
+def _cn_out(cn: CreditNote, numbers: dict | None = None, returns: dict | None = None) -> CreditNoteOut:
     return CreditNoteOut(
         id=cn.id, credit_note_number=cn.credit_note_number,
         customer_id=cn.customer_id,
@@ -78,6 +84,8 @@ def _cn_out(cn: CreditNote, numbers: dict | None = None) -> CreditNoteOut:
         cgst_amount=cn.cgst_amount, sgst_amount=cn.sgst_amount,
         igst_amount=cn.igst_amount, total_amount=cn.total_amount,
         status=cn.status, notes=cn.notes,
+        sales_return_id=cn.sales_return_id, sales_return_number=(returns or {}).get(cn.sales_return_id),
+        round_off=cn.round_off or 0, applied_amount=cn.applied_amount,
     )
 
 
@@ -193,6 +201,128 @@ async def get_vendor_payment(payment_id: UUID, db: DBSession, user: AuthUser):
     return ApiResponse(success=True, data=(await _vpays_out(svc, [vp]))[0])
 
 
+# ── Money: Bill to Bill, Voucher, ageing, advances, cash & bank (102) ──────────
+
+@router.get("/bill-to-bill/{customer_id}")
+async def bill_to_bill(customer_id: UUID, db: DBSession, user: AuthUser):
+    """The customer's open lines for a receipt: opening balance left, then
+    open invoices oldest first."""
+    user.require("finance.view")
+    try:
+        return ApiResponse(success=True, data=await MoneyService(db).bill_to_bill(user.company_id, customer_id))
+    except LookupError as e:
+        raise HTTPException(404, str(e))
+
+
+@router.post("/payments/fifo-preview")
+async def receipt_fifo_preview(body: FifoPreviewIn, db: DBSession, user: AuthUser):
+    """How a receipt settles the customer's lines oldest first (opening balance first)."""
+    user.require("finance.view")
+    try:
+        return ApiResponse(success=True, data=await MoneyService(db).receipt_fifo(
+            user.company_id, body.party_id, body.amount, body.payment_date))
+    except LookupError as e:
+        raise HTTPException(404, str(e))
+
+
+@router.get("/voucher/{vendor_id}")
+async def voucher(vendor_id: UUID, db: DBSession, user: AuthUser):
+    """The vendor's open lines for a payment: opening balance left, then GRNs
+    still owed, oldest first."""
+    user.require("finance.view")
+    try:
+        return ApiResponse(success=True, data=await MoneyService(db).voucher(user.company_id, vendor_id))
+    except LookupError as e:
+        raise HTTPException(404, str(e))
+
+
+@router.post("/vendor-payments/fifo-preview")
+async def voucher_fifo_preview(body: FifoPreviewIn, db: DBSession, user: AuthUser):
+    user.require("finance.view")
+    try:
+        return ApiResponse(success=True, data=await MoneyService(db).voucher_fifo(
+            user.company_id, body.party_id, body.amount, body.payment_date))
+    except LookupError as e:
+        raise HTTPException(404, str(e))
+
+
+@router.get("/receivables")
+async def receivables(db: DBSession, user: AuthUser):
+    """What each customer owes, by age."""
+    user.require("finance.view")
+    return ApiResponse(success=True, data=await MoneyService(db).receivables(user.company_id))
+
+
+@router.get("/payables")
+async def payables(db: DBSession, user: AuthUser):
+    """What is owed to each vendor, by age."""
+    user.require("finance.view")
+    return ApiResponse(success=True, data=await MoneyService(db).payables(user.company_id))
+
+
+@router.get("/advances")
+async def advances(
+    db: DBSession, user: AuthUser,
+    side: str = Query("customer", pattern="^(customer|vendor)$"), party_id: UUID | None = None,
+):
+    """Receipts (or vendor payments) with money not yet applied to a bill."""
+    user.require("finance.view")
+    svc = MoneyService(db)
+    data = (await svc.receipt_advances(user.company_id, party_id) if side == "customer"
+            else await svc.vendor_advances(user.company_id, party_id))
+    return ApiResponse(success=True, data=data)
+
+
+@router.post("/payments/{payment_id}/apply")
+async def apply_receipt(payment_id: UUID, body: ApplyAdvanceIn, db: DBSession, user: AuthUser):
+    """Apply what's left of a receipt to the customer's invoices."""
+    user.require("finance.create")
+    try:
+        await MoneyService(db).apply_receipt(user.company_id, payment_id, body)
+    except LookupError as e:
+        raise HTTPException(404, str(e))
+    svc = FinanceService(db)
+    pay = await svc.get_payment(payment_id, user.company_id)
+    await db.refresh(pay, ["allocations"])
+    return ApiResponse(success=True, data=(await _pays_out(svc, [pay]))[0], message="Applied")
+
+
+@router.post("/vendor-payments/{payment_id}/apply")
+async def apply_vendor_payment(payment_id: UUID, body: ApplyAdvanceIn, db: DBSession, user: AuthUser):
+    """Apply what's left of a vendor payment to the vendor's GRNs."""
+    user.require("finance.create")
+    try:
+        await MoneyService(db).apply_vendor_payment(user.company_id, payment_id, body)
+    except LookupError as e:
+        raise HTTPException(404, str(e))
+    svc = FinanceService(db)
+    vp = await svc.get_vendor_payment(payment_id, user.company_id)
+    await db.refresh(vp, ["allocations"])
+    return ApiResponse(success=True, data=(await _vpays_out(svc, [vp]))[0], message="Applied")
+
+
+@router.get("/cash-bank")
+async def cash_bank(db: DBSession, user: AuthUser):
+    """Money in and out of each cash and bank account."""
+    user.require("finance.view")
+    return ApiResponse(success=True, data=await MoneyService(db).cash_bank(user.company_id))
+
+
+@router.get("/cash-bank/transactions")
+async def cash_bank_transactions(
+    db: DBSession, user: AuthUser, account_id: UUID | None = None,
+    from_date: date | None = None, to_date: date | None = None,
+):
+    """Receipts and payments through one account (none: those with no account), newest first."""
+    user.require("finance.view")
+    _gst_period(from_date, to_date)
+    try:
+        return ApiResponse(success=True, data=await MoneyService(db).cash_bank_txns(
+            user.company_id, account_id, from_date, to_date))
+    except LookupError as e:
+        raise HTTPException(404, str(e))
+
+
 # ── Credit Notes ───────────────────────────────────────────────────────────────
 
 @router.get("/credit-notes")
@@ -204,7 +334,8 @@ async def list_credit_notes(
     svc = FinanceService(db)
     cns, total = await svc.list_credit_notes(user.company_id, page=page, page_size=page_size)
     numbers = await svc.invoice_numbers(c.invoice_id for c in cns)
-    return ApiResponse(success=True, data=[_cn_out(c, numbers) for c in cns],
+    returns = await svc.return_numbers(c.sales_return_id for c in cns)
+    return ApiResponse(success=True, data=[_cn_out(c, numbers, returns) for c in cns],
                        meta=PaginatedMeta(page=page, page_size=page_size, total=total))
 
 
@@ -216,7 +347,7 @@ async def create_credit_note(body: CreditNoteCreate, db: DBSession, user: AuthUs
         cn = await svc.create_credit_note(body, user.company_id, user.user_id)
     except LookupError as e:
         raise HTTPException(404, str(e))
-    return ApiResponse(success=True, data=_cn_out(cn, await svc.invoice_numbers([cn.invoice_id])),
+    return ApiResponse(success=True, data=_cn_out(cn, await svc.invoice_numbers([cn.invoice_id]), await svc.return_numbers([cn.sales_return_id])),
                        message=f"Credit note {cn.credit_note_number} issued")
 
 
@@ -227,7 +358,7 @@ async def get_credit_note(cn_id: UUID, db: DBSession, user: AuthUser):
     cn = await svc.get_credit_note(cn_id, user.company_id)
     if not cn:
         raise HTTPException(404, "Credit note not found")
-    return ApiResponse(success=True, data=_cn_out(cn, await svc.invoice_numbers([cn.invoice_id])))
+    return ApiResponse(success=True, data=_cn_out(cn, await svc.invoice_numbers([cn.invoice_id]), await svc.return_numbers([cn.sales_return_id])))
 
 
 # ── Debit Notes ────────────────────────────────────────────────────────────────

@@ -1,10 +1,10 @@
 """SalesService: customers, quotations, sales orders, deliveries, invoices."""
-from datetime import date, datetime, timezone
+from datetime import date, datetime, timedelta, timezone
 from decimal import ROUND_HALF_UP, Decimal
 from uuid import UUID
 
 from pydantic import ValidationError
-from sqlalchemy import cast, func, Numeric, or_, select, text
+from sqlalchemy import and_, cast, exists, func, Numeric, or_, select, text
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
@@ -13,10 +13,10 @@ from app.utils.search import like_contains
 from app.domain.business_rules import business_rules, BusinessRulesError
 from app.models.sales import (
     Customer, CustomerAddress, CustomerContact, CustomerDetail,
-    Delivery, DeliveryItem, Invoice,
+    Delivery, DeliveryItem, Invoice, InvoiceCharge, InvoiceItem,
     Quotation, QuotationItem,
     SalesOrder, SalesOrderCharge, SalesOrderItem,
-    SalesReturn, SalesReturnItem,
+    SalesReturn, SalesReturnItem, ProformaInvoice,
 )
 from app.models.finance import Payment
 from app.schemas.inventory import IssueParams, ReceiveParams
@@ -26,7 +26,7 @@ from app.schemas.sales import (
     InvoiceCreate,
     QuotationCreate, QuotationUpdate,
     SalesOrderCreate, SalesOrderUpdate, SOItemCreate,
-    SalesReturnCreate,
+    SalesReturnCreate, InvoiceReturnCreate, ProformaAdvanceIn, ProformaCreate,
 )
 from app.services.inventory import InventoryService
 
@@ -91,11 +91,20 @@ def order_amounts(lines: list[dict], charges: list[dict], intrastate: bool) -> t
     their value, before tax; the last line takes the rounding, so the
     lines add up to the entry exactly. Free lines carry no price, discount
     or tax. The total is rounded to the rupee, the difference kept as the
-    round-off. Returns (per-line amounts, each entry's amount, totals)."""
+    round-off. Returns (per-line amounts, each entry's amount, totals).
+
+    A line may instead carry `gross` and `pre_base` (its value after
+    discounts given elsewhere, e.g. an invoice line's share of its order
+    form's discounts); its discount_pct then comes off `pre_base`, and its
+    `discount_amount` is everything off `gross`."""
     out = []
     for l in lines:
         if l.get("is_free"):
             gross = disc = base = Decimal("0")
+        elif "pre_base" in l:
+            gross = l["gross"]
+            base = l["pre_base"] - (l["pre_base"] * l["discount_pct"] / 100).quantize(CENT)
+            disc = gross - base
         else:
             gross, disc, base = line_base(l["unit_price"], l["quantity"], l["discount_pct"])
         out.append({"gross": gross, "discount_amount": disc, "base": base, "order_discount_amount": Decimal("0")})
@@ -175,7 +184,7 @@ def same_state(company_state_code, address) -> bool:
 
 _NUMBER_COLUMNS = {
     "quotation_number", "order_number", "delivery_number", "return_number", "invoice_number",
-    "payment_number", "credit_note_number", "debit_note_number",
+    "payment_number", "credit_note_number", "debit_note_number", "proforma_number",
 }
 
 
@@ -265,6 +274,13 @@ class SalesService:
             return None
         now = datetime.now(timezone.utc)
         scalar_fields = body.model_dump(exclude_unset=True, exclude={"addresses", "contacts", "details"})
+        if scalar_fields.get("receivable_opening_balance") is not None:
+            from app.services.money import customer_opening_used
+            paid = (await customer_opening_used(self.db, [c.id])).get(c.id, Decimal("0"))
+            if scalar_fields["receivable_opening_balance"] < paid:
+                raise BusinessRulesError(
+                    "OPENING_BELOW_PAID",
+                    f"₹{paid:,.2f} of {c.legal_name}'s opening balance is already received, so it can't be less than that.")
         for f, v in scalar_fields.items():
             setattr(c, f, v)
         c.updated_at = now
@@ -848,6 +864,7 @@ class SalesService:
     async def list_deliveries(
         self, company_id: UUID, status: str | None = None,
         sales_order_id: UUID | None = None, page: int = 1, page_size: int = 50,
+        billing: str | None = None,
     ) -> tuple[list[Delivery], int]:
         q = (
             select(Delivery)
@@ -856,6 +873,11 @@ class SalesService:
         )
         if status:
             q = q.where(Delivery.status == status)
+        if billing == "pending":
+            # Sales packing lists still to be invoiced.
+            q = q.where(Delivery.purpose == "sale", ~self._pl_billed_clause(company_id))
+        elif billing == "invoiced":
+            q = q.where(self._pl_billed_clause(company_id))
         if sales_order_id:
             q = q.where(Delivery.sales_order_id == sales_order_id)
         total = (await self.db.execute(select(func.count()).select_from(q.subquery()))).scalar() or 0
@@ -1049,15 +1071,17 @@ class SalesService:
 
     async def list_sales_returns(
         self, company_id: UUID, customer_id: UUID | None = None,
-        page: int = 1, page_size: int = 50,
+        page: int = 1, page_size: int = 50, invoice_id: UUID | None = None,
     ) -> tuple[list[SalesReturn], int]:
         q = (
             select(SalesReturn)
             .where(SalesReturn.company_id == company_id)
-            .options(selectinload(SalesReturn.customer), selectinload(SalesReturn.items), selectinload(SalesReturn.delivery))
+            .options(*self._return_loads())
         )
         if customer_id:
             q = q.where(SalesReturn.customer_id == customer_id)
+        if invoice_id:
+            q = q.where(SalesReturn.invoice_id == invoice_id)
         total = (await self.db.execute(select(func.count()).select_from(q.subquery()))).scalar() or 0
         q = q.order_by(SalesReturn.created_at.desc()).offset((page - 1) * page_size).limit(page_size)
         return (await self.db.execute(q)).scalars().all(), total
@@ -1066,9 +1090,17 @@ class SalesService:
         result = await self.db.execute(
             select(SalesReturn)
             .where(SalesReturn.id == rid, SalesReturn.company_id == company_id)
-            .options(selectinload(SalesReturn.customer), selectinload(SalesReturn.items), selectinload(SalesReturn.delivery))
+            .options(*self._return_loads())
         )
         return result.scalar_one_or_none()
+
+    @staticmethod
+    def _return_loads():
+        return (
+            selectinload(SalesReturn.customer), selectinload(SalesReturn.items),
+            selectinload(SalesReturn.delivery), selectinload(SalesReturn.invoice),
+            selectinload(SalesReturn.credit_note),
+        )
 
     async def _delivered_cost(self, delivery_item_id) -> Decimal | None:
         """Cost per unit a delivery line actually left stock at (its FIFO rows)."""
@@ -1202,6 +1234,447 @@ class SalesService:
         await self.db.flush()
         return await self.get_sales_return(r.id, company_id)
 
+    # ── Returns against an invoice (100) ───────────────────────────────────
+
+    async def _returned_on_invoice_items(self, item_ids) -> dict:
+        """Per invoice line: qty already returned and the value already credited."""
+        rows = (await self.db.execute(
+            select(SalesReturnItem.invoice_item_id,
+                   func.coalesce(func.sum(SalesReturnItem.quantity), 0),
+                   func.coalesce(func.sum(SalesReturnItem.taxable_amount), 0),
+                   func.coalesce(func.sum(SalesReturnItem.cgst_amount), 0),
+                   func.coalesce(func.sum(SalesReturnItem.sgst_amount), 0),
+                   func.coalesce(func.sum(SalesReturnItem.igst_amount), 0))
+            .join(SalesReturn, SalesReturn.id == SalesReturnItem.sales_return_id)
+            .where(SalesReturnItem.invoice_item_id.in_(list(item_ids)), SalesReturn.status != "cancelled")
+            .group_by(SalesReturnItem.invoice_item_id)
+        )).all()
+        return {r[0]: tuple(Decimal(x) for x in r[1:]) for r in rows}
+
+    async def _returned_on_delivery_items(self, item_ids) -> dict:
+        """Per packing-list line: qty already returned, by any route."""
+        if not item_ids:
+            return {}
+        return {k: Decimal(v) for k, v in (await self.db.execute(
+            select(SalesReturnItem.delivery_item_id, func.coalesce(func.sum(SalesReturnItem.quantity), 0))
+            .join(SalesReturn, SalesReturn.id == SalesReturnItem.sales_return_id)
+            .where(SalesReturnItem.delivery_item_id.in_(list(item_ids)), SalesReturn.status != "cancelled")
+            .group_by(SalesReturnItem.delivery_item_id)
+        )).all()}
+
+    async def invoice_returnable(self, invoice_id: UUID, company_id: UUID) -> dict:
+        """An invoice's lines with what can still come back: the invoiced qty
+        less earlier returns of that line, and never more than is left on its
+        packing-list line (a challan return may have taken some)."""
+        from app.models.finance import CreditNote
+        from app.models.master import Product, ProductVariant, Unit
+        inv = (await self.db.execute(
+            select(Invoice).where(Invoice.id == invoice_id, Invoice.company_id == company_id)
+            .options(selectinload(Invoice.items), selectinload(Invoice.customer))
+        )).scalar_one_or_none()
+        if inv is None:
+            raise LookupError("Invoice not found")
+        items = sorted(inv.items, key=lambda i: i.line_no)
+        done = await self._returned_on_invoice_items([i.id for i in items]) if items else {}
+        di_ids = [i.delivery_item_id for i in items if i.delivery_item_id]
+        di_done = await self._returned_on_delivery_items(di_ids)
+        dis = {d.id: d for d in (await self.db.execute(
+            select(DeliveryItem).where(DeliveryItem.id.in_(di_ids)))).scalars().all()} if di_ids else {}
+        dels = {d.id: d for d in (await self.db.execute(
+            select(Delivery).where(Delivery.id.in_({d.delivery_id for d in dis.values()})))).scalars().all()} if dis else {}
+        names = dict((await self.db.execute(
+            select(Product.id, Product.name).where(Product.id.in_({i.product_id for i in items})))).all()) if items else {}
+        skus = dict((await self.db.execute(
+            select(ProductVariant.id, ProductVariant.sku)
+            .where(ProductVariant.id.in_({i.variant_id for i in items if i.variant_id})))).all()) if items else {}
+        units = dict((await self.db.execute(
+            select(Unit.id, Unit.abbreviation).where(Unit.id.in_({i.unit_id for i in items})))).all()) if items else {}
+        credited = (await self.db.execute(
+            select(func.coalesce(func.sum(CreditNote.total_amount), 0))
+            .where(CreditNote.invoice_id == inv.id, CreditNote.status != "cancelled")
+        )).scalar() or Decimal("0")
+        lines = []
+        for i in items:
+            returned = done.get(i.id, (Decimal("0"),))[0]
+            left = max(i.quantity - returned, Decimal("0"))
+            di = dis.get(i.delivery_item_id)
+            if di is not None:
+                left = min(left, max(di.quantity - di_done.get(di.id, Decimal("0")), Decimal("0")))
+            d = dels.get(di.delivery_id) if di is not None else None
+            lines.append({
+                "invoice_item_id": i.id, "line_no": i.line_no,
+                "delivery_id": d.id if d else i.delivery_id, "delivery_number": d.delivery_number if d else None,
+                "product_id": i.product_id, "product_name": names.get(i.product_id),
+                "variant_id": i.variant_id, "sku": skus.get(i.variant_id), "unit_id": i.unit_id,
+                "unit": units.get(i.unit_id), "hsn_code": i.hsn_code,
+                "invoiced": i.quantity, "returned": returned, "left": left,
+                "unit_price": i.unit_price, "discount_pct": i.discount_pct or Decimal("0"),
+                "taxable_amount": i.taxable_amount, "gst_rate": i.gst_rate, "is_free": i.is_free,
+                "returnable": di.returnable if di is not None else True,
+                "warehouse_id": d.warehouse_id if d else None,
+            })
+        return {
+            "invoice_id": inv.id, "invoice_number": inv.invoice_number, "invoice_date": inv.invoice_date,
+            "customer_id": inv.customer_id, "customer_name": inv.customer.legal_name if inv.customer else None,
+            "igst": (inv.igst_amount or 0) > 0, "total_amount": inv.total_amount,
+            "balance_amount": inv.balance_amount, "credited_amount": Decimal(credited), "lines": lines,
+        }
+
+    async def create_return_from_invoice(
+        self, body: InvoiceReturnCreate, company_id: UUID, user_id: UUID,
+    ) -> SalesReturn:
+        """Take goods back against an invoice and raise its credit note in the
+        same step. Each line is one of the invoice's lines; no more can come
+        back than was invoiced less earlier returns of it, nor than is left
+        on its packing-list line. The credit is the returned share of the
+        line's taxable value and GST (the last pieces take whatever is left,
+        so the credits add up to the line exactly; the invoice's round-off
+        goes on the note that returns the last of it). The note settles what
+        is still owed on the invoice; anything over that is credit on the
+        customer's account. Stock goes back at the cost it left at."""
+        from app.models.finance import CreditNote
+        now = datetime.now(timezone.utc)
+        ZERO, CENT = Decimal("0"), Decimal("0.01")
+
+        # Locked so two returns (or a receipt and a return) can't both take the same balance.
+        inv = (await self.db.execute(
+            select(Invoice).where(Invoice.id == body.invoice_id, Invoice.company_id == company_id)
+            .options(selectinload(Invoice.items)).with_for_update()
+        )).scalar_one_or_none()
+        if inv is None:
+            raise LookupError("Invoice not found")
+        if inv.status == "cancelled":
+            raise BusinessRulesError("INVOICE_CANCELLED", f"Invoice {inv.invoice_number} is cancelled.")
+        if not inv.items:
+            raise BusinessRulesError(
+                "NO_INVOICE_LINES",
+                f"Invoice {inv.invoice_number} was made before invoices kept their own lines. "
+                f"Return its goods against the packing list (challan) instead, then raise the credit note.")
+        if body.return_date < inv.invoice_date:
+            raise BusinessRulesError("BAD_DATE", "The return date can't be before the invoice date.")
+
+        lines = {i.id: i for i in inv.items}
+        di_ids = {lines[it.invoice_item_id].delivery_item_id for it in body.items
+                  if it.invoice_item_id in lines and lines[it.invoice_item_id].delivery_item_id}
+        dis = {d.id: d for d in (await self.db.execute(
+            select(DeliveryItem).where(DeliveryItem.id.in_(di_ids)))).scalars().all()} if di_ids else {}
+        # The packing lists too, so a challan return can't take the same pieces at once.
+        dels = {d.id: d for d in (await self.db.execute(
+            select(Delivery).where(Delivery.id.in_({d.delivery_id for d in dis.values()}),
+                                   Delivery.company_id == company_id)
+            .order_by(Delivery.id).with_for_update()
+        )).scalars().all()} if dis else {}
+        done = await self._returned_on_invoice_items(lines.keys())
+        di_done = await self._returned_on_delivery_items(dis.keys())
+
+        plan = []  # (line_in, invoice_item, delivery_item, delivery, amounts)
+        for n, it in enumerate(body.items, 1):
+            ii = lines.get(it.invoice_item_id)
+            if ii is None:
+                raise BusinessRulesError("BAD_LINE", f"Line {n} isn't a line of invoice {inv.invoice_number}.")
+            di = dis.get(ii.delivery_item_id) if ii.delivery_item_id else None
+            if di is not None and not di.returnable:
+                raise BusinessRulesError("NOT_RETURNABLE", f"Line {n}: that packing-list line is marked non-returnable.")
+            q0, t0, c0, s0, g0 = done.get(ii.id, (ZERO,) * 5)
+            left = max(ii.quantity - q0, ZERO)
+            if di is not None:
+                left = min(left, max(di.quantity - di_done.get(di.id, ZERO), ZERO))
+            if it.quantity > left:
+                raise QuantityValidationError(
+                    f"Line {n}: only {left.normalize():f} of that invoice line is left to return "
+                    f"(invoiced {ii.quantity.normalize():f}, already returned {q0.normalize():f}), "
+                    f"but {it.quantity.normalize():f} was entered.")
+            d = dels.get(di.delivery_id) if di is not None else None
+            if it.disposition in ("usable_stock", "resale_stock") and not (it.warehouse_id or (d and d.warehouse_id)):
+                raise BusinessRulesError("NO_WAREHOUSE", f"Line {n}: choose the warehouse the goods go back to.")
+            if q0 + it.quantity >= ii.quantity:
+                # The last of the line: whatever of its value isn't credited yet.
+                amounts = (ii.taxable_amount - t0, ii.cgst_amount - c0, ii.sgst_amount - s0, ii.igst_amount - g0)
+            else:
+                share = it.quantity / ii.quantity
+                amounts = tuple((v * share).quantize(CENT, rounding=ROUND_HALF_UP) for v in
+                                (ii.taxable_amount, ii.cgst_amount, ii.sgst_amount, ii.igst_amount))
+            plan.append((it, ii, di, d, amounts))
+
+        taxable = sum((a[0] for *_x, a in plan), ZERO)
+        cgst = sum((a[1] for *_x, a in plan), ZERO)
+        sgst = sum((a[2] for *_x, a in plan), ZERO)
+        igst = sum((a[3] for *_x, a in plan), ZERO)
+        asked = {it.invoice_item_id: it.quantity for it in body.items}
+        whole = all(done.get(i.id, (ZERO,))[0] + asked.get(i.id, ZERO) >= i.quantity for i in inv.items)
+        round_off = (inv.round_off or ZERO) if whole else ZERO
+        total = taxable + cgst + sgst + igst + round_off
+
+        only = {d.id for *_x, d, _a in plan if d is not None}
+        number = await _next_seq(self.db, "SR", company_id, SalesReturn)
+        r = SalesReturn(
+            company_id=company_id, return_number=number, invoice_id=inv.id,
+            delivery_id=next(iter(only)) if len(only) == 1 else None,
+            customer_id=inv.customer_id, return_date=body.return_date, reason=body.reason,
+            notes=body.notes, status="completed", created_by=user_id, created_at=now, updated_at=now,
+        )
+        self.db.add(r)
+        await self.db.flush()
+
+        for it, ii, di, d, (t, c, s, g) in plan:
+            restocks = it.disposition in ("usable_stock", "resale_stock")
+            warehouse_id = it.warehouse_id or (d.warehouse_id if d else None)
+            unit_cost = ZERO
+            if restocks:
+                unit_cost = await self._delivered_cost(di.id) if di else None
+                if unit_cost is None:
+                    unit_cost = await self.inv.get_weighted_avg_cost(company_id, ii.product_id, warehouse_id, ii.variant_id)
+            inv_txn_id = None
+            if restocks:
+                inv_txn_id = (await self.inv.receive(
+                    ReceiveParams(
+                        company_id=company_id, product_id=ii.product_id, variant_id=ii.variant_id,
+                        warehouse_id=warehouse_id, quantity=it.quantity, unit_id=ii.unit_id,
+                        unit_cost=unit_cost, material_type="finished_good",
+                        transaction_date=body.return_date, reference_type="sales_return",
+                        reference_id=r.id, notes=f"Return against {number} (invoice {inv.invoice_number})",
+                    ),
+                    user_id=user_id,
+                )).id
+            self.db.add(SalesReturnItem(
+                sales_return_id=r.id, delivery_item_id=di.id if di else None, invoice_item_id=ii.id,
+                product_id=ii.product_id, variant_id=ii.variant_id, quantity=it.quantity, unit_id=ii.unit_id,
+                disposition=it.disposition, unit_cost=unit_cost,
+                total_cost=(unit_cost * it.quantity).quantize(CENT),
+                taxable_amount=t, cgst_amount=c, sgst_amount=s, igst_amount=g,
+                inv_transaction_id=inv_txn_id, notes=it.notes,
+            ))
+
+        if total > ZERO:
+            balance = max(inv.balance_amount or ZERO, ZERO)
+            applied = min(total, balance)
+            reason = f"Goods returned ({number}) against invoice {inv.invoice_number}"
+            if body.reason:
+                reason += f": {body.reason}"
+            self.db.add(CreditNote(
+                company_id=company_id,
+                credit_note_number=await _next_seq(self.db, "CN", company_id, CreditNote),
+                customer_id=inv.customer_id, invoice_id=inv.id, sales_return_id=r.id,
+                credit_note_date=body.return_date, reason=reason[:2000],
+                taxable_amount=taxable, cgst_amount=cgst, sgst_amount=sgst, igst_amount=igst,
+                round_off=round_off, total_amount=total, applied_amount=applied,
+                created_by=user_id, created_at=now,
+            ))
+            if applied > ZERO:
+                inv.balance_amount = (inv.balance_amount - applied).quantize(CENT)
+                inv.status = "paid" if inv.balance_amount <= ZERO else "partial"
+                inv.updated_at = now
+
+        await self.db.flush()
+        rid = r.id
+        self.db.expire(r)
+        return await self.get_sales_return(rid, company_id)
+
+    # ── Proforma invoices (101) ────────────────────────────────────────────
+
+    @staticmethod
+    def _proforma_loads():
+        return (selectinload(ProformaInvoice.customer), selectinload(ProformaInvoice.sales_order))
+
+    async def list_proformas(
+        self, company_id: UUID, sales_order_id: UUID | None = None, customer_id: UUID | None = None,
+        status: str | None = None, search: str | None = None, page: int = 1, page_size: int = 50,
+    ) -> tuple[list[ProformaInvoice], int]:
+        q = select(ProformaInvoice).where(ProformaInvoice.company_id == company_id).options(*self._proforma_loads())
+        if sales_order_id:
+            q = q.where(ProformaInvoice.sales_order_id == sales_order_id)
+        if customer_id:
+            q = q.where(ProformaInvoice.customer_id == customer_id)
+        if status:
+            q = q.where(ProformaInvoice.status == status)
+        if search and search.strip():
+            pat = like_contains(search.strip())
+            q = q.where(or_(
+                ProformaInvoice.proforma_number.ilike(pat, escape="\\"),
+                exists(select(SalesOrder.id).where(
+                    SalesOrder.id == ProformaInvoice.sales_order_id,
+                    or_(SalesOrder.order_number.ilike(pat, escape="\\"),
+                        SalesOrder.customer_po_number.ilike(pat, escape="\\")))),
+                exists(select(Customer.id).where(
+                    Customer.id == ProformaInvoice.customer_id, Customer.legal_name.ilike(pat, escape="\\"))),
+            ))
+        total = (await self.db.execute(select(func.count()).select_from(q.subquery()))).scalar() or 0
+        q = q.order_by(ProformaInvoice.created_at.desc()).offset((page - 1) * page_size).limit(page_size)
+        return (await self.db.execute(q)).scalars().all(), total
+
+    async def get_proforma(self, pid: UUID, company_id: UUID) -> ProformaInvoice | None:
+        return (await self.db.execute(
+            select(ProformaInvoice).where(ProformaInvoice.id == pid, ProformaInvoice.company_id == company_id)
+            .options(*self._proforma_loads()).execution_options(populate_existing=True)
+        )).scalar_one_or_none()
+
+    async def order_advances(self, so_id: UUID) -> list[dict]:
+        """Receipts on an order form, oldest first, with how much of each is
+        already applied to invoices and the proforma it was taken against."""
+        from app.models.finance import PaymentAllocation
+        used = (
+            select(PaymentAllocation.payment_id, func.sum(PaymentAllocation.allocated_amount).label("used"))
+            .group_by(PaymentAllocation.payment_id).subquery()
+        )
+        rows = (await self.db.execute(
+            select(Payment, func.coalesce(used.c.used, 0), ProformaInvoice.proforma_number)
+            .outerjoin(used, used.c.payment_id == Payment.id)
+            .outerjoin(ProformaInvoice, ProformaInvoice.id == Payment.proforma_id)
+            .where(Payment.sales_order_id == so_id, Payment.status != "cancelled")
+            .order_by(Payment.payment_date, Payment.created_at)
+        )).all()
+        return [{
+            "payment_id": p.id, "payment_number": p.payment_number, "payment_date": p.payment_date,
+            "amount": p.amount, "payment_mode": p.payment_mode, "reference": p.reference,
+            "bank_account": p.bank_account, "proforma_id": p.proforma_id, "proforma_number": number,
+            "applied": Decimal(applied),
+        } for p, applied, number in rows]
+
+    async def create_proforma(
+        self, so_id: UUID, body: ProformaCreate, company_id: UUID, user_id: UUID,
+    ) -> ProformaInvoice:
+        """Issue a proforma for an order form, with the order form's totals as
+        they stand. An order form can have several."""
+        now = datetime.now(timezone.utc)
+        so = (await self.db.execute(
+            select(SalesOrder).where(SalesOrder.id == so_id, SalesOrder.company_id == company_id)
+        )).scalar_one_or_none()
+        if so is None:
+            raise LookupError("Order form not found")
+        if so.status == "cancelled":
+            raise BusinessRulesError("ORDER_CANCELLED", f"Order form {so.order_number} is cancelled.")
+        if so.status == "completed":
+            raise BusinessRulesError(
+                "ORDER_COMPLETED", f"Order form {so.order_number} is fully sent; bill it with a tax invoice instead.")
+        if body.proforma_date < so.order_date:
+            raise BusinessRulesError("BAD_DATE", "The proforma date can't be before the order form's date.")
+        if body.proforma_date > business_today():
+            raise BusinessRulesError("BAD_DATE", "The proforma date can't be in the future.")
+        if not so.total_amount or so.total_amount <= 0:
+            raise BusinessRulesError("NOTHING_TO_BILL", f"Order form {so.order_number} has no value to ask for.")
+        if body.advance_requested and body.advance_requested > so.total_amount:
+            raise BusinessRulesError(
+                "ADVANCE_TOO_HIGH",
+                f"The advance asked (₹{body.advance_requested:,.2f}) is more than the order form's total "
+                f"(₹{so.total_amount:,.2f}).")
+        pf = ProformaInvoice(
+            company_id=company_id, proforma_number=await _next_seq(self.db, "PI", company_id, ProformaInvoice),
+            sales_order_id=so.id, customer_id=so.customer_id,
+            proforma_date=body.proforma_date, valid_until=body.valid_until,
+            subtotal=so.subtotal or 0, discount_amount=so.discount_amount or 0, taxable_amount=so.taxable_amount or 0,
+            cgst_amount=so.cgst_amount or 0, sgst_amount=so.sgst_amount or 0, igst_amount=so.igst_amount or 0,
+            round_off=so.round_off or 0, total_amount=so.total_amount, total_qty=so.total_qty or 0,
+            advance_requested=body.advance_requested, notes=body.notes, status="issued",
+            created_by=user_id, created_at=now, updated_at=now,
+        )
+        self.db.add(pf)
+        await self.db.flush()
+        return await self.get_proforma(pf.id, company_id)
+
+    async def cancel_proforma(self, pid: UUID, reason: str, company_id: UUID) -> ProformaInvoice:
+        """Cancel a proforma. Money already received stays on the order form."""
+        pf = (await self.db.execute(
+            select(ProformaInvoice).where(ProformaInvoice.id == pid, ProformaInvoice.company_id == company_id)
+            .with_for_update()
+        )).scalar_one_or_none()
+        if pf is None:
+            raise LookupError("Proforma not found")
+        if pf.status == "cancelled":
+            raise BusinessRulesError("ALREADY_CANCELLED", f"Proforma {pf.proforma_number} is already cancelled.")
+        now = datetime.now(timezone.utc)
+        pf.status, pf.cancelled_at, pf.cancel_reason, pf.updated_at = "cancelled", now, reason, now
+        await self.db.flush()
+        return await self.get_proforma(pf.id, company_id)
+
+    async def record_proforma_advance(
+        self, pid: UUID, body: ProformaAdvanceIn, company_id: UUID, user_id: UUID,
+    ) -> Payment:
+        """Money received against a proforma: a receipt on its order form. It
+        settles the order form's open invoices dated on or before it, oldest
+        first; the rest waits as an advance that the order form's next invoice
+        takes. The advances on an order form can't add up to more than its
+        total."""
+        from app.models.company import CompanyBankAccount
+        from app.models.finance import PaymentAllocation
+        now = datetime.now(timezone.utc)
+        ZERO = Decimal("0")
+        pf = (await self.db.execute(
+            select(ProformaInvoice).where(ProformaInvoice.id == pid, ProformaInvoice.company_id == company_id)
+        )).scalar_one_or_none()
+        if pf is None:
+            raise LookupError("Proforma not found")
+        if pf.status == "cancelled":
+            raise BusinessRulesError("PROFORMA_CANCELLED", f"Proforma {pf.proforma_number} is cancelled.")
+        # Locked so two advances at once can't both fit under the total.
+        so = (await self.db.execute(
+            select(SalesOrder).where(SalesOrder.id == pf.sales_order_id).with_for_update()
+        )).scalar_one()
+        if so.status == "cancelled":
+            raise BusinessRulesError("ORDER_CANCELLED", f"Order form {so.order_number} is cancelled.")
+        if body.payment_date < pf.proforma_date:
+            raise BusinessRulesError("BAD_DATE", "The receipt date can't be before the proforma date.")
+        if body.payment_date > business_today():
+            raise BusinessRulesError("BAD_DATE", "The receipt date can't be in the future.")
+        account = None
+        if body.bank_account_id:
+            account = (await self.db.execute(select(CompanyBankAccount).where(
+                CompanyBankAccount.id == body.bank_account_id, CompanyBankAccount.company_id == company_id)
+            )).scalar_one_or_none()
+            if account is None:
+                raise LookupError("Account not found")
+            if not account.is_active:
+                raise BusinessRulesError("ACCOUNT_INACTIVE", f"{account.name} is no longer in use.")
+            if (account.kind == "cash") != (body.payment_mode == "cash"):
+                raise BusinessRulesError(
+                    "WRONG_ACCOUNT",
+                    "Cash goes to a cash account." if body.payment_mode == "cash"
+                    else f"{account.name} is a cash account; a {body.payment_mode.upper()} receipt goes to a bank account.")
+        received = (await self.db.execute(
+            select(func.coalesce(func.sum(Payment.amount), 0))
+            .where(Payment.sales_order_id == so.id, Payment.status != "cancelled")
+        )).scalar() or ZERO
+        if Decimal(received) + body.amount > so.total_amount:
+            left = max(so.total_amount - Decimal(received), ZERO)
+            raise BusinessRulesError(
+                "OVER_ADVANCE",
+                f"Order form {so.order_number} totals ₹{so.total_amount:,.2f} and ₹{Decimal(received):,.2f} is already "
+                f"received, so at most ₹{left:,.2f} more can be taken against it.")
+
+        payment = Payment(
+            company_id=company_id, payment_number=await _next_seq(self.db, "REC", company_id, Payment),
+            customer_id=so.customer_id, payment_date=body.payment_date, amount=body.amount,
+            payment_mode=body.payment_mode, reference=body.reference,
+            bank_account=account.name if account else None, bank_account_id=account.id if account else None,
+            notes=body.notes or f"Advance against proforma {pf.proforma_number} "
+                                f"(order form {so.customer_po_number or so.order_number})",
+            sales_order_id=so.id, proforma_id=pf.id, created_by=user_id, created_at=now,
+        )
+        self.db.add(payment)
+        await self.db.flush()
+
+        # Open invoices of this order form (its own, or its packing lists'), oldest first.
+        billed = select(Delivery.invoice_id).where(Delivery.sales_order_id == so.id, Delivery.invoice_id.is_not(None))
+        invoices = (await self.db.execute(
+            select(Invoice).where(
+                Invoice.company_id == company_id, Invoice.status != "cancelled", Invoice.balance_amount > 0,
+                Invoice.invoice_date <= body.payment_date,
+                or_(Invoice.sales_order_id == so.id, Invoice.id.in_(billed)))
+            .order_by(Invoice.invoice_date, Invoice.created_at).with_for_update()
+        )).scalars().all()
+        left = body.amount
+        for inv in invoices:
+            if left <= 0:
+                break
+            take = min(left, inv.balance_amount)
+            self.db.add(PaymentAllocation(payment_id=payment.id, invoice_id=inv.id, allocated_amount=take))
+            inv.paid_amount = (inv.paid_amount or ZERO) + take
+            inv.balance_amount -= take
+            inv.status = "paid" if inv.balance_amount <= 0 else "partial"
+            inv.updated_at = now
+            left -= take
+        await self.db.flush()
+        return payment
+
     # ── Invoices ───────────────────────────────────────────────────────────
 
     @staticmethod
@@ -1215,6 +1688,7 @@ class SalesService:
     async def list_invoices(
         self, company_id: UUID, status: str | None = None,
         customer_id: UUID | None = None, page: int = 1, page_size: int = 50,
+        search: str | None = None,
     ) -> tuple[list[Invoice], int]:
         q = (
             select(Invoice)
@@ -1225,6 +1699,23 @@ class SalesService:
             q = q.where(Invoice.status == status)
         if customer_id:
             q = q.where(Invoice.customer_id == customer_id)
+        if search and search.strip():
+            # Invoice no., customer, or a buyer PO no. on any of its orders.
+            pat = like_contains(search.strip())
+            po = (
+                select(InvoiceItem.id)
+                .join(SalesOrderItem, SalesOrderItem.id == InvoiceItem.so_item_id)
+                .join(SalesOrder, SalesOrder.id == SalesOrderItem.sales_order_id)
+                .where(InvoiceItem.invoice_id == Invoice.id,
+                       SalesOrder.customer_po_number.ilike(pat, escape="\\"))
+            )
+            own_po = select(SalesOrder.id).where(
+                SalesOrder.id == Invoice.sales_order_id,
+                SalesOrder.customer_po_number.ilike(pat, escape="\\"))
+            cust = select(Customer.id).where(
+                Customer.id == Invoice.customer_id, Customer.legal_name.ilike(pat, escape="\\"))
+            q = q.where(or_(Invoice.invoice_number.ilike(pat, escape="\\"),
+                            exists(cust), exists(po), exists(own_po)))
         total = (await self.db.execute(select(func.count()).select_from(q.subquery()))).scalar() or 0
         q = q.order_by(Invoice.created_at.desc()).offset((page - 1) * page_size).limit(page_size)
         return (await self.db.execute(q)).scalars().all(), total
@@ -1318,6 +1809,13 @@ class SalesService:
             )
             .order_by(Invoice.created_at)
         )).all()
+        # Packing lists of this order billed on an invoice of several packing
+        # lists count as billed by challan.
+        earlier = list(earlier) + list((await self.db.execute(
+            select(Invoice.invoice_number, Delivery.id)
+            .join(Delivery, Delivery.invoice_id == Invoice.id)
+            .where(Delivery.sales_order_id == so.id, Invoice.status != "cancelled")
+        )).all())
         whole = next((n for n, d in earlier if d is None), None)
         if whole:
             raise BusinessRulesError(
@@ -1359,9 +1857,10 @@ class SalesService:
             subtotal, taxable = so.subtotal, so.taxable_amount
             cgst, sgst, igst, total = so.cgst_amount, so.sgst_amount, so.igst_amount, so.total_amount
         # The whole order carries its discounts and round-off; a challan's
-        # lines already carry their share of the order's discounts, and its
-        # total is rounded to the rupee like the order's.
-        discount = so.discount_amount if delivery is None else Decimal("0")
+        # lines already carry their share of the order's discounts (what lies
+        # between their value and their taxable value), and its total is
+        # rounded to the rupee like the order's.
+        discount = so.discount_amount if delivery is None else max(subtotal - taxable, Decimal("0"))
         if delivery is None:
             round_off = so.round_off or Decimal("0")
         else:
@@ -1372,6 +1871,10 @@ class SalesService:
         inv = Invoice(
             company_id=company_id, invoice_number=number, customer_id=customer_id,
             sales_order_id=so.id, delivery_id=delivery.id if delivery else None,
+            source="challan" if delivery else "order",
+            ship_to_address_id=so.ship_to_address_id, agent_id=so.agent_id, intrastate=so.intrastate,
+            transport_name=(delivery.transporter if delivery else None) or so.transport_name,
+            destination=(delivery.destination if delivery else None) or so.destination,
             invoice_date=body.invoice_date, due_date=body.due_date, notes=body.notes,
             subtotal=subtotal, discount_amount=discount, taxable_amount=taxable,
             cgst_amount=cgst, sgst_amount=sgst, igst_amount=igst, round_off=round_off,
@@ -1386,3 +1889,259 @@ class SalesService:
             select(Invoice).where(Invoice.id == inv.id).options(*self._invoice_loads())
         )
         return result.scalar_one()
+
+    # ── Invoices from packing lists (097) ───────────────────────────────────
+
+    @staticmethod
+    def _pl_billed_clause(company_id: UUID):
+        """True for a packing list already billed: linked to a live invoice,
+        on a live single-challan invoice, or its order billed whole."""
+        live = Invoice.status != "cancelled"
+        return or_(
+            exists(select(Invoice.id).where(Invoice.id == Delivery.invoice_id, live)),
+            exists(select(Invoice.id).where(Invoice.delivery_id == Delivery.id, live)),
+            exists(select(Invoice.id).where(
+                Invoice.company_id == company_id, live, Invoice.delivery_id.is_(None),
+                Invoice.sales_order_id == Delivery.sales_order_id)),
+        )
+
+    async def pending_packing_lists(self, company_id: UUID, customer_id: UUID) -> list[dict]:
+        """A customer's packing lists (sales) not yet invoiced, oldest first."""
+        rows = (await self.db.execute(
+            select(Delivery)
+            .where(Delivery.company_id == company_id, Delivery.customer_id == customer_id,
+                   Delivery.purpose == "sale", Delivery.status != "cancelled",
+                   ~self._pl_billed_clause(company_id))
+            .options(selectinload(Delivery.items), selectinload(Delivery.sales_order))
+            .order_by(Delivery.delivery_date, Delivery.delivery_number)
+        )).scalars().all()
+        return [self._pl_summary(d) for d in rows]
+
+    @staticmethod
+    def _pl_summary(d: Delivery) -> dict:
+        so = d.sales_order
+        return {
+            "id": d.id, "delivery_number": d.delivery_number, "delivery_date": d.delivery_date,
+            "sales_order_id": d.sales_order_id, "order_number": so.order_number if so else None,
+            "customer_po_number": so.customer_po_number if so else None,
+            "qty": sum((i.quantity for i in d.items), Decimal("0")),
+            "bundle_weight_kg": d.gross_weight,
+            "transport_name": d.transporter or (so.transport_name if so else None),
+            "destination": d.destination or (so.destination if so else None),
+        }
+
+    async def plan_invoice_from_packing_lists(self, body, company_id: UUID, lock: bool = False) -> dict:
+        """Work out an invoice for the chosen packing lists without saving it.
+
+        Each packing list must be this customer's, a sale, and not billed yet;
+        their order forms must share the tax type and ship-to. Every line is
+        billed at its order line's rate, with the order form's discounts
+        carried pro rata to the quantity packed; then this invoice's discount
+        % per line and its other entries (spread over the paid lines before
+        tax); GST per line at the order line's rate; the total rounded to the
+        rupee."""
+        customer = (await self.db.execute(
+            select(Customer).where(Customer.id == body.customer_id, Customer.company_id == company_id)
+        )).scalar_one_or_none()
+        if customer is None:
+            raise LookupError("Customer not found")
+        q = (select(Delivery).where(Delivery.id.in_(body.delivery_ids), Delivery.company_id == company_id)
+             .options(selectinload(Delivery.items), selectinload(Delivery.sales_order)))
+        if lock:
+            # Locked so two invoices at once can't both bill the same packing list.
+            q = q.with_for_update(of=Delivery)
+        found = {d.id: d for d in (await self.db.execute(q)).scalars().all()}
+        deliveries = []
+        for did in body.delivery_ids:
+            d = found.get(did)
+            if d is None:
+                raise LookupError("Packing list not found")
+            deliveries.append(d)
+        deliveries.sort(key=lambda d: (d.delivery_date, d.delivery_number))
+
+        billed = set((await self.db.execute(
+            select(Delivery.id).where(Delivery.id.in_(found.keys()), self._pl_billed_clause(company_id))
+        )).scalars().all())
+        for d in deliveries:
+            if d.customer_id != body.customer_id:
+                raise BusinessRulesError("WRONG_CUSTOMER", f"Packing list {d.delivery_number} isn't {customer.legal_name}'s.")
+            if d.purpose != "sale":
+                raise BusinessRulesError("NOT_A_SALE", f"Packing list {d.delivery_number} is a {d.purpose.replace('_', ' ')}, not a sale.")
+            if d.status == "cancelled":
+                raise BusinessRulesError("PL_CANCELLED", f"Packing list {d.delivery_number} is cancelled.")
+            if d.id in billed:
+                raise BusinessRulesError("ALREADY_INVOICED", f"Packing list {d.delivery_number} is already invoiced.")
+            if d.delivery_date > body.invoice_date:
+                raise BusinessRulesError(
+                    "BAD_DATE", f"Packing list {d.delivery_number} is dated after the invoice date.")
+
+        orders = {d.sales_order_id: d.sales_order for d in deliveries}
+        if len({so.intrastate for so in orders.values()}) > 1:
+            raise BusinessRulesError(
+                "MIXED_TAX", "These packing lists come from order forms with different GST (CGST + SGST and IGST). "
+                             "Invoice them separately.")
+        if len({so.ship_to_address_id for so in orders.values()}) > 1:
+            raise BusinessRulesError(
+                "MIXED_SHIP_TO", "These packing lists come from order forms shipping to different addresses. "
+                                 "Invoice them separately.")
+        first = orders[deliveries[0].sales_order_id]
+        intrastate = bool(first.intrastate)
+
+        so_items = {si.id: si for si in (await self.db.execute(
+            select(SalesOrderItem).where(SalesOrderItem.id.in_({i.so_item_id for d in deliveries for i in d.items}))
+        )).scalars().all()}
+        pct_by_item = {ld.delivery_item_id: ld.discount_pct for ld in body.line_discounts}
+        all_item_ids = {i.id for d in deliveries for i in d.items}
+        for item_id in pct_by_item:
+            if item_id not in all_item_ids:
+                raise BusinessRulesError("BAD_LINE", "A line discount is for a line not on these packing lists.")
+
+        rows, calc = [], []
+        for d in deliveries:
+            for i in d.items:
+                si = so_items[i.so_item_id]
+                pct = pct_by_item.get(i.id, Decimal("0"))
+                if si.is_free and pct:
+                    raise BusinessRulesError("FREE_LINE", "A free item can't take a discount.")
+                if si.quantity > 0 and not si.is_free:
+                    gross = (si.unit_price * i.quantity).quantize(CENT)
+                    pre_base = (si.taxable_amount * i.quantity / si.quantity).quantize(CENT)
+                else:
+                    gross = pre_base = Decimal("0")
+                rows.append((d, i, si))
+                calc.append({"gross": gross, "pre_base": pre_base, "discount_pct": pct,
+                             "gst_rate": si.gst_rate or Decimal("0"), "is_free": si.is_free,
+                             "unit_price": si.unit_price, "quantity": i.quantity})
+
+        charges = [{"name": c.name, "kind": c.kind, "pct": c.pct, "amount": c.amount} for c in body.charges]
+        out, applied, totals = order_amounts(calc, charges, intrastate)
+
+        items = []
+        for n, ((d, i, si), c, o) in enumerate(zip(rows, calc, out), 1):
+            items.append({
+                "line_no": n, "delivery_id": d.id, "delivery_number": d.delivery_number,
+                "delivery_item_id": i.id, "so_item_id": si.id,
+                "product_id": i.product_id, "variant_id": i.variant_id, "unit_id": i.unit_id,
+                "hsn_code": si.hsn_code, "quantity": i.quantity,
+                "unit_price": Decimal("0") if si.is_free else si.unit_price,
+                "gross_amount": o["gross"], "order_discount_amount": o["gross"] - c["pre_base"],
+                "discount_pct": c["discount_pct"], "discount_amount": c["pre_base"] - o["base"],
+                "charge_share_amount": o["order_discount_amount"],
+                "taxable_amount": o["taxable_amount"], "gst_rate": Decimal("0") if si.is_free else c["gst_rate"],
+                "cgst_amount": o["cgst_amount"], "sgst_amount": o["sgst_amount"], "igst_amount": o["igst_amount"],
+                "total_amount": o["total_amount"], "is_free": si.is_free,
+            })
+        weights = [d.gross_weight for d in deliveries if d.gross_weight is not None]
+        due = body.due_date
+        if due is None and customer.credit_days:
+            due = body.invoice_date + timedelta(days=int(customer.credit_days))
+        buyer_pos = []
+        for so in orders.values():
+            if so.customer_po_number and so.customer_po_number not in buyer_pos:
+                buyer_pos.append(so.customer_po_number)
+        return {
+            "customer": customer, "deliveries": deliveries, "orders": orders,
+            "items": items,
+            "charges": [{"seq": n, "name": c["name"], "kind": c["kind"], "pct": c["pct"], "amount": c["amount"],
+                         "applied_amount": a} for n, (c, a) in enumerate(zip(charges, applied))],
+            "packing_lists": [self._pl_summary(d) for d in deliveries],
+            "buyer_pos": buyer_pos,
+            **{k: totals[k] for k in ("subtotal", "discount_amount", "charges_amount", "taxable_amount",
+                                      "cgst_amount", "sgst_amount", "igst_amount", "round_off", "total_amount")},
+            "total_qty": sum((i.quantity for _, i, _s in rows), Decimal("0")),
+            "bundles": len(deliveries),
+            "total_weight_kg": sum(weights, Decimal("0")) if weights else None,
+            "intrastate": intrastate,
+            "ship_to_address_id": first.ship_to_address_id,
+            "agent_id": first.agent_id,
+            "transport_name": body.transport_name or next(
+                (p["transport_name"] for p in [self._pl_summary(d) for d in deliveries] if p["transport_name"]), None),
+            "destination": body.destination or next(
+                (p["destination"] for p in [self._pl_summary(d) for d in deliveries] if p["destination"]), None),
+            "due_date": due,
+            "advances_available": await self._advances_left(list(orders.keys()), body.invoice_date),
+        }
+
+    async def _advances_left(self, so_ids: list[UUID], on_date: date) -> Decimal:
+        """Advances received against these order forms (on or before the
+        date) not yet applied to an invoice."""
+        from app.models.finance import PaymentAllocation
+        if not so_ids:
+            return Decimal("0")
+        used = (select(PaymentAllocation.payment_id, func.sum(PaymentAllocation.allocated_amount).label("used"))
+                .group_by(PaymentAllocation.payment_id).subquery())
+        left = (await self.db.execute(
+            select(func.coalesce(func.sum(Payment.amount - func.coalesce(used.c.used, 0)), 0))
+            .outerjoin(used, used.c.payment_id == Payment.id)
+            .where(Payment.sales_order_id.in_(so_ids), Payment.status != "cancelled", Payment.payment_date <= on_date)
+        )).scalar() or 0
+        return max(Decimal(left), Decimal("0"))
+
+    async def create_invoice_from_packing_lists(self, body, company_id: UUID, user_id: UUID) -> Invoice:
+        """Bill the chosen packing lists on one invoice (see the plan above),
+        mark them billed, apply the order forms' advances, and record any
+        money received with it as a receipt applied to it."""
+        plan = await self.plan_invoice_from_packing_lists(body, company_id, lock=True)
+        now = datetime.now(timezone.utc)
+        number = await _next_seq(self.db, "INV", company_id, Invoice)
+        inv = Invoice(
+            company_id=company_id, invoice_number=number, customer_id=body.customer_id,
+            sales_order_id=None, delivery_id=None, source="packing_lists",
+            invoice_date=body.invoice_date, due_date=plan["due_date"], notes=body.notes,
+            subtotal=plan["subtotal"], discount_amount=plan["discount_amount"],
+            taxable_amount=plan["taxable_amount"], cgst_amount=plan["cgst_amount"],
+            sgst_amount=plan["sgst_amount"], igst_amount=plan["igst_amount"],
+            round_off=plan["round_off"], total_amount=plan["total_amount"], balance_amount=plan["total_amount"],
+            ship_to_address_id=plan["ship_to_address_id"], agent_id=plan["agent_id"],
+            transport_name=plan["transport_name"], destination=plan["destination"], intrastate=plan["intrastate"],
+            lr_number=body.lr_number, lr_date=body.lr_date, lr_amount=body.lr_amount,
+            vehicle_number=body.vehicle_number, bundles=plan["bundles"],
+            total_weight_kg=plan["total_weight_kg"], total_qty=plan["total_qty"],
+            created_by=user_id, created_at=now, updated_at=now,
+        )
+        self.db.add(inv)
+        await self.db.flush()
+        for it in plan["items"]:
+            data = {k: v for k, v in it.items() if k != "delivery_number"}
+            self.db.add(InvoiceItem(company_id=company_id, invoice_id=inv.id, **data))
+        for c in plan["charges"]:
+            self.db.add(InvoiceCharge(company_id=company_id, invoice_id=inv.id, created_at=now, **c))
+        for d in plan["deliveries"]:
+            d.invoice_id = inv.id
+            d.updated_at = now
+        await self.db.flush()
+
+        for so_id in plan["orders"]:
+            await self._apply_order_advances(inv, so_id, now)
+
+        if body.received_amount and body.received_amount > 0:
+            from app.schemas.finance import PaymentAllocationCreate, PaymentCreate
+            from app.services.finance import FinanceService
+            take = min(body.received_amount, max(inv.balance_amount, Decimal("0")))
+            await FinanceService(self.db).create_payment(PaymentCreate(
+                customer_id=body.customer_id, payment_date=body.invoice_date, amount=body.received_amount,
+                payment_mode=body.received_mode, reference=body.received_reference,
+                notes=f"Received with invoice {number}",
+                allocations=[PaymentAllocationCreate(invoice_id=inv.id, allocated_amount=take)] if take > 0 else [],
+            ), company_id, user_id)
+
+        return await self.get_invoice_full(inv.id, company_id)
+
+    async def get_invoice_full(self, inv_id: UUID, company_id: UUID) -> Invoice | None:
+        result = await self.db.execute(
+            select(Invoice).where(Invoice.id == inv_id, Invoice.company_id == company_id)
+            .options(*self._invoice_loads(), selectinload(Invoice.items), selectinload(Invoice.charges))
+            .execution_options(populate_existing=True)
+        )
+        return result.scalar_one_or_none()
+
+    async def invoice_packing_lists(self, inv: Invoice) -> list[Delivery]:
+        """The packing lists an invoice bills: linked ones, else its own challan."""
+        q = select(Delivery).options(selectinload(Delivery.items), selectinload(Delivery.sales_order))
+        if inv.source == "packing_lists":
+            q = q.where(Delivery.invoice_id == inv.id)
+        elif inv.delivery_id:
+            q = q.where(Delivery.id == inv.delivery_id)
+        else:
+            return []
+        return (await self.db.execute(q.order_by(Delivery.delivery_date, Delivery.delivery_number))).scalars().all()

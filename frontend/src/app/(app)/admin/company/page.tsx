@@ -6,6 +6,7 @@ import api from "@/lib/api";
 import { Can } from "@/lib/permissions";
 import { parseApiError } from "@/lib/api-error";
 import { COMPANY_FIELD_MAX, checkCompanyFields } from "@/lib/company-fields";
+import { BankAccountsCard } from "@/components/admin/bank-accounts";
 
 const INDIGO   = "#0049A7";
 const LAVENDER = "#0F78FF";
@@ -29,6 +30,7 @@ type CompanyData = {
   fabric_variance_pct: number | null;
   negative_stock_allowed: boolean;
   bill_alert_days: number;
+  invoice_terms: string | null;
 };
 
 type FormState = {
@@ -46,6 +48,7 @@ type FormState = {
   fabric_variance_pct: string;
   negative_stock_allowed: boolean;
   bill_alert_days: string;
+  invoice_terms: string;
 };
 
 function toForm(d: CompanyData): FormState {
@@ -64,6 +67,7 @@ function toForm(d: CompanyData): FormState {
     fabric_variance_pct: d.fabric_variance_pct != null ? String(d.fabric_variance_pct) : "3",
     negative_stock_allowed: d.negative_stock_allowed,
     bill_alert_days: String(d.bill_alert_days ?? 7),
+    invoice_terms: d.invoice_terms ?? "",
   };
 }
 
@@ -137,6 +141,7 @@ export default function CompanySettingsPage() {
         state_code: gstinValid ? undefined : (form.state_code ? Number(form.state_code) : null),
         fabric_variance_pct: variance,
         bill_alert_days: form.bill_alert_days ? Number(form.bill_alert_days) : null,
+        invoice_terms: form.invoice_terms.trim() || null,
       });
     },
     onSuccess: (res) => {
@@ -251,6 +256,26 @@ export default function CompanySettingsPage() {
 
       </div>
 
+      <div className="bg-card border border-border rounded-2xl p-6 space-y-4">
+        <div>
+          <p className="text-[11px] font-semibold uppercase tracking-widest text-muted-foreground">INVOICE</p>
+          <p className="text-sm font-medium mt-0.5">What the printed invoice says</p>
+        </div>
+        <div>
+          <label htmlFor="cs-invoice-terms" className="block text-xs font-medium mb-1 text-muted-foreground">Terms &amp; conditions</label>
+          <textarea
+            id="cs-invoice-terms"
+            maxLength={2000}
+            rows={4}
+            value={form.invoice_terms}
+            onChange={(e) => set("invoice_terms", e.target.value)}
+            placeholder={"e.g. Goods once sold will not be taken back.\nSubject to Tiruppur jurisdiction."}
+            className="w-full border rounded-xl px-3 py-2 text-sm bg-background focus:outline-none focus:ring-2 focus:ring-primary/40 resize-y"
+          />
+          <p className="text-xs text-muted-foreground mt-1">Printed at the foot of every tax invoice, one line per line. {form.invoice_terms.length}/2000</p>
+        </div>
+      </div>
+
       <div className="flex justify-end">
         <Can perm="admin.settings"><button
           onClick={() => saveMut.mutate()}
@@ -262,6 +287,8 @@ export default function CompanySettingsPage() {
           {saveMut.isPending ? "Saving…" : "Save Settings"}
         </button></Can>
       </div>
+
+      <BankAccountsCard />
     </div>
   );
 }

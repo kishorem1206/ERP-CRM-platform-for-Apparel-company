@@ -31,7 +31,7 @@ export default function Page() {
       title="Debit note"
       number={data?.debit_note_number}
       status={data?.status}
-      backHref="/finance/debit-notes"
+      backHref="/finance?tab=notes&notes=debit"
       backLabel="Back to debit notes"
       errorStatus={errorStatus(error)}
       errorText={isError ? parseApiError(error, "This debit note could not be loaded.") : undefined}

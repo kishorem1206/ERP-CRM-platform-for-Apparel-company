@@ -56,6 +56,7 @@ type Delivery = Record<string, unknown> & {
   transporter: string | null;
   lr_number: string | null;
   vehicle_number: string | null;
+  invoiced?: boolean | null;
   status: string;
   items: { quantity: string }[];
 };
@@ -132,6 +133,11 @@ const columns: Column<Row>[] = [
   { key: "destination", header: "Goods To", sortable: true, render: (row) => row.destination || "—" },
   { key: "lr_number", header: "LR / Vehicle", sortable: true, render: (row) => [row.lr_number, row.vehicle_number].filter(Boolean).join(" · ") || "—" },
   { key: "status", header: "Status", sortable: true, render: (row) => <StatusDot status={row.status} /> },
+  {
+    key: "invoiced", header: "Invoice", sortable: true,
+    render: (row) => row.invoiced ? <span className="text-xs font-semibold text-[#0F78FF]">Invoiced</span>
+      : row.purpose === "sale" ? <span className="text-xs font-semibold text-amber-700">Pending</span> : "—",
+  },
   { key: "id", header: "", className: "w-10", render: (row) => <PackingSlipButton id={row.id} number={row.delivery_number} /> },
 ];
 
@@ -519,8 +525,9 @@ function AddDeliveryModal({ onClose, initialSoId = "" }: { onClose: () => void; 
               <input type="number" min="0" step="1" value={packageCount} onChange={(e) => setPackageCount(e.target.value)} className={input} />
             </div>
             <div>
-              <label className="text-xs font-medium text-muted-foreground">Gross Weight (kg)</label>
-              <input type="number" min="0" step="0.001" value={grossWeight} onChange={(e) => setGrossWeight(e.target.value)} className={input} />
+              <label className="text-xs font-medium text-muted-foreground" htmlFor="pl-bundle-weight">Bundle Weight (kg)</label>
+              <input id="pl-bundle-weight" type="number" min="0" step="0.001" value={grossWeight} onChange={(e) => setGrossWeight(e.target.value)} className={input} />
+              <p className="mt-1 text-[11px] text-muted-foreground">One packing list is one bundle; the invoice adds up the weights.</p>
             </div>
             <div>
               <label className="text-xs font-medium text-muted-foreground">Net Weight (kg)</label>
@@ -579,6 +586,7 @@ function AddDeliveryModal({ onClose, initialSoId = "" }: { onClose: () => void; 
 export default function DeliveriesPage() {
   const router = useRouter();
   const [purposeFilter, setPurposeFilter] = useState("");
+  const [billingFilter, setBillingFilter] = useState<"pending" | "invoiced" | "">("pending");
   const [search, setSearch] = useState("");
   const [showAdd, setShowAdd] = useState(false);
   const [presetSoId, setPresetSoId] = useState("");
@@ -594,23 +602,34 @@ export default function DeliveriesPage() {
     queryFn: () => fetchAll<Delivery>("/sales/deliveries"),
   });
 
-  const counts = useMemo(() => {
-    const c: Record<string, number> = { "": data?.length ?? 0 };
-    for (const d of data ?? []) c[d.purpose] = (c[d.purpose] ?? 0) + 1;
+  // Pending: sales packing lists no invoice bills yet; once invoiced they leave it.
+  const billingOf = (d: Delivery) => (d.invoiced ? "invoiced" : d.purpose === "sale" ? "pending" : "");
+  const billingCounts = useMemo(() => {
+    const c: Record<string, number> = { "": data?.length ?? 0, pending: 0, invoiced: 0 };
+    for (const d of data ?? []) { const b = billingOf(d); if (b) c[b] += 1; }
     return c;
   }, [data]);
+  const counts = useMemo(() => {
+    const inBilling = (data ?? []).filter((d) => !billingFilter || billingOf(d) === billingFilter);
+    const c: Record<string, number> = { "": inBilling.length };
+    for (const d of inBilling) c[d.purpose] = (c[d.purpose] ?? 0) + 1;
+    return c;
+  }, [data, billingFilter]);
 
   const rows = useMemo<Row[]>(() => {
     const s = search.trim().toLowerCase();
     return (data ?? [])
+      .filter((d) => !billingFilter || billingOf(d) === billingFilter)
       .filter((d) => !purposeFilter || d.purpose === purposeFilter)
       .filter((d) => !s || [d.delivery_number, d.sales_order_number, d.sales_order_po, d.customer_name, d.transporter, d.destination, d.lr_number, d.vehicle_number]
         .some((v) => (v ?? "").toLowerCase().includes(s)))
       .map((d) => ({ ...d, pieces: (d.items ?? []).reduce((t, i) => t + Number(i.quantity), 0) }));
-  }, [data, purposeFilter, search]);
+  }, [data, purposeFilter, billingFilter, search]);
 
   const emptyMessage = search.trim()
     ? `No packing lists match "${search.trim()}".`
+    : billingFilter === "pending" ? "No packing lists waiting to be invoiced."
+    : billingFilter === "invoiced" ? "No invoiced packing lists yet."
     : purposeFilter ? `No ${PURPOSE_LABEL[purposeFilter]?.toLowerCase()} packing lists.` : "No packing lists yet. Use New Packing List to pack an order form.";
 
   return (
@@ -633,8 +652,23 @@ export default function DeliveriesPage() {
         </button></Can>
       </div>
 
-      {/* Filter tab strip: challans are dispatched when saved, so filter by purpose */}
-      <div className="flex items-center gap-1 p-1 bg-muted/50 rounded-xl w-fit flex-wrap">
+      {/* Filter tab strips: invoicing, then purpose (packing lists are dispatched when saved) */}
+      <div className="flex flex-wrap items-center gap-3">
+      <div className="flex items-center gap-1 p-1 bg-muted/50 rounded-xl w-fit flex-wrap" role="group" aria-label="Invoicing">
+        {([["pending", "Pending invoice"], ["invoiced", "Invoiced"], ["", "All"]] as const).map(([value, label]) => (
+          <button
+            key={value || "all"}
+            onClick={() => setBillingFilter(value)}
+            aria-pressed={billingFilter === value}
+            className={`px-3 py-1.5 rounded-lg text-xs font-semibold transition-all duration-150 ${
+              billingFilter === value ? "bg-card text-foreground shadow-sm" : "text-muted-foreground hover:text-foreground"
+            }`}
+          >
+            {label}{data ? ` (${billingCounts[value] ?? 0})` : ""}
+          </button>
+        ))}
+      </div>
+      <div className="flex items-center gap-1 p-1 bg-muted/50 rounded-xl w-fit flex-wrap" role="group" aria-label="Purpose">
         {[{ label: "All", value: "" }, ...PURPOSE_OPTIONS].map((t) => (
           <button
             key={t.value}
@@ -649,6 +683,7 @@ export default function DeliveriesPage() {
             {t.label}{data ? ` (${counts[t.value] ?? 0})` : ""}
           </button>
         ))}
+      </div>
       </div>
 
       {/* Table card */}

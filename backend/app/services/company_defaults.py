@@ -117,7 +117,7 @@ async def _add(db: AsyncSession, sql: str, **params) -> int:
 
 ALL_SECTIONS = frozenset({
     "units", "warehouses", "processes", "fabric_processes", "document_numbering",
-    "categories", "trim_types", "colours", "sizes", "crm", "retail",
+    "categories", "trim_types", "colours", "sizes", "crm", "retail", "bank_accounts",
 })
 # What seed.py has always re-applied on every start (the rest reached existing
 # companies once, through migrations, and must not reappear after a restart
@@ -207,6 +207,15 @@ async def initialize_company(db: AsyncSession, company_id, sections=ALL_SECTIONS
             INSERT INTO sizes (id, company_id, name, sort_order) VALUES (:id, :c, :n, :s)
             ON CONFLICT (company_id, name) DO NOTHING
         """, id=str(uuid.uuid4()), c=c, n=name, s=sort))
+
+    if want("bank_accounts"):
+        # A cash account to receive and pay money from (098).
+        bump("bank_accounts", await _add(db, """
+            INSERT INTO company_bank_accounts (id, company_id, name, kind, show_on_invoice, created_at, updated_at)
+            SELECT :id, :c, 'Cash', 'cash', false, now(), now()
+            WHERE NOT EXISTS (SELECT 1 FROM company_bank_accounts
+                              WHERE company_id = CAST(:c AS uuid) AND lower(name) = 'cash')
+        """, id=str(uuid.uuid4()), c=c))
 
     if want("crm"):
         await _crm(db, c, bump)

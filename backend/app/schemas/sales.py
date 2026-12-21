@@ -755,6 +755,8 @@ class DeliveryOut(BaseModel):
     # list's own, or one for the whole order).
     invoice_id: UUID | None = None
     invoice_number: str | None = None
+    # List only: whether a live invoice bills it.
+    invoiced: bool | None = None
     notes: str | None
     dispatched_at: datetime | None
     carton_count: int | None = None
@@ -801,6 +803,11 @@ class SalesReturnItemCreate(BaseModel):
 class SalesReturnItemOut(BaseModel):
     id: UUID
     delivery_item_id: UUID | None
+    invoice_item_id: UUID | None = None
+    taxable_amount: Decimal | None = None
+    cgst_amount: Decimal | None = None
+    sgst_amount: Decimal | None = None
+    igst_amount: Decimal | None = None
     product_id: UUID
     product_name: str | None = None
     product_code: str | None = None
@@ -833,11 +840,29 @@ class SalesReturnCreate(BaseModel):
         return self
 
 
+class ReturnCreditNoteOut(BaseModel):
+    """The credit note raised for a return against an invoice."""
+    id: UUID
+    credit_note_number: str
+    taxable_amount: Decimal
+    cgst_amount: Decimal
+    sgst_amount: Decimal
+    igst_amount: Decimal
+    round_off: Decimal
+    total_amount: Decimal
+    applied_amount: Decimal | None = None
+    on_account: Decimal = Decimal("0")
+    model_config = {"from_attributes": True}
+
+
 class SalesReturnOut(BaseModel):
     id: UUID
     return_number: str
     delivery_id: UUID | None
     delivery_number: str | None = None
+    invoice_id: UUID | None = None
+    invoice_number: str | None = None
+    credit_note: ReturnCreditNoteOut | None = None
     customer_id: UUID
     customer_name: str | None = None
     return_date: date
@@ -845,6 +870,151 @@ class SalesReturnOut(BaseModel):
     status: str
     notes: str | None
     items: list[SalesReturnItemOut] = []
+    model_config = {"from_attributes": True}
+
+
+class InvoiceReturnLineIn(BaseModel):
+    """One invoice line coming back: how many, and where they go."""
+    model_config = {"str_strip_whitespace": True}
+    invoice_item_id: UUID
+    quantity: Decimal = Field(gt=0, max_digits=15, decimal_places=4)
+    disposition: Literal["usable_stock", "resale_stock", "scrap", "wastage"]
+    # Restocked goods go back to the packing list's warehouse unless chosen.
+    warehouse_id: UUID | None = None
+    notes: str | None = Field(None, max_length=500)
+
+
+class InvoiceReturnCreate(BaseModel):
+    """Goods coming back against an invoice. The credit note for their value
+    (their share of each line's taxable value and GST) is raised with it."""
+    model_config = {"str_strip_whitespace": True}
+    invoice_id: UUID
+    return_date: date
+    reason: str | None = Field(None, max_length=500)
+    notes: str | None = Field(None, max_length=5000)
+    items: list[InvoiceReturnLineIn] = Field(min_length=1, max_length=500)
+
+    @model_validator(mode="after")
+    def _once(self):
+        ids = [i.invoice_item_id for i in self.items]
+        if len(set(ids)) != len(ids):
+            raise ValueError("An invoice line is entered twice")
+        return self
+
+
+class ReturnableLineOut(BaseModel):
+    invoice_item_id: UUID
+    line_no: int
+    delivery_id: UUID | None = None
+    delivery_number: str | None = None
+    product_id: UUID
+    product_name: str | None = None
+    variant_id: UUID | None = None
+    sku: str | None = None
+    unit_id: UUID
+    unit: str | None = None
+    hsn_code: str | None = None
+    invoiced: Decimal
+    returned: Decimal
+    left: Decimal
+    unit_price: Decimal
+    discount_pct: Decimal
+    taxable_amount: Decimal
+    gst_rate: Decimal
+    is_free: bool = False
+    returnable: bool = True
+    warehouse_id: UUID | None = None
+
+
+class InvoiceReturnableOut(BaseModel):
+    invoice_id: UUID
+    invoice_number: str
+    invoice_date: date
+    customer_id: UUID
+    customer_name: str | None = None
+    igst: bool = False
+    total_amount: Decimal
+    balance_amount: Decimal
+    credited_amount: Decimal = Decimal("0")
+    lines: list[ReturnableLineOut] = []
+
+
+PAYMENT_MODES = ("cash", "cheque", "neft", "rtgs", "upi", "other")
+
+
+class ProformaCreate(BaseModel):
+    """A proforma for an order form: its totals are taken from the order form."""
+    model_config = {"str_strip_whitespace": True}
+    proforma_date: date
+    valid_until: date | None = None
+    advance_requested: Decimal | None = Field(None, gt=0, max_digits=15, decimal_places=2)
+    notes: str | None = Field(None, max_length=5000)
+
+    @model_validator(mode="after")
+    def _dates(self):
+        if self.valid_until and self.valid_until < self.proforma_date:
+            raise ValueError("Valid until can't be before the proforma date")
+        return self
+
+
+class ProformaCancelIn(BaseModel):
+    model_config = {"str_strip_whitespace": True}
+    reason: str = Field(min_length=1, max_length=500)
+
+
+class ProformaAdvanceIn(BaseModel):
+    """Money received against a proforma: a receipt on its order form."""
+    model_config = {"str_strip_whitespace": True}
+    payment_date: date
+    amount: Decimal = Field(gt=0, max_digits=15, decimal_places=2)
+    payment_mode: Literal["cash", "cheque", "neft", "rtgs", "upi", "other"] = "neft"
+    reference: str | None = Field(None, max_length=100)
+    bank_account_id: UUID | None = None
+    notes: str | None = Field(None, max_length=5000)
+
+
+class ProformaAdvanceOut(BaseModel):
+    payment_id: UUID
+    payment_number: str
+    payment_date: date
+    amount: Decimal
+    payment_mode: str
+    reference: str | None = None
+    bank_account: str | None = None
+    proforma_id: UUID | None = None
+    proforma_number: str | None = None
+    applied: Decimal = Decimal("0")
+
+
+class ProformaOut(BaseModel):
+    id: UUID
+    proforma_number: str
+    sales_order_id: UUID
+    order_number: str | None = None
+    customer_po_number: str | None = None
+    customer_id: UUID
+    customer_name: str | None = None
+    proforma_date: date
+    valid_until: date | None = None
+    subtotal: Decimal
+    discount_amount: Decimal
+    taxable_amount: Decimal
+    cgst_amount: Decimal
+    sgst_amount: Decimal
+    igst_amount: Decimal
+    round_off: Decimal
+    total_amount: Decimal
+    total_qty: Decimal
+    advance_requested: Decimal | None = None
+    notes: str | None = None
+    status: str
+    cancelled_at: datetime | None = None
+    cancel_reason: str | None = None
+    created_at: datetime | None = None
+    # Money on the order form: received against this proforma, and in all.
+    received_here: Decimal = Decimal("0")
+    received_on_order: Decimal = Decimal("0")
+    advances: list[ProformaAdvanceOut] = []
     model_config = {"from_attributes": True}
 
 
@@ -898,7 +1068,220 @@ class InvoiceOut(BaseModel):
     balance_amount: Decimal
     credited_amount: Decimal = Decimal("0")  # credit notes against it (detail only)
     notes: str | None
+    source: str | None = None
+    ship_to_address_id: UUID | None = None
+    agent_id: UUID | None = None
+    agent_name: str | None = None
+    transport_name: str | None = None
+    destination: str | None = None
+    intrastate: bool | None = None
+    lr_number: str | None = None
+    lr_date: date | None = None
+    lr_amount: Decimal | None = None
+    vehicle_number: str | None = None
+    bundles: int | None = None
+    total_weight_kg: Decimal | None = None
+    total_qty: Decimal | None = None
+    # Detail only: the packing lists it bills, their buyer POs, its lines
+    # and other entries.
+    packing_lists: list["InvoicePackingListOut"] = []
+    buyer_pos: list[str] = []
+    items: list["InvoiceItemOut"] = []
+    charges: list["InvoiceChargeOut"] = []
+    eway_bill: "EwayBillOut | None" = None
     model_config = {"from_attributes": True}
+
+
+class InvoicePackingListOut(BaseModel):
+    id: UUID
+    delivery_number: str
+    delivery_date: date
+    sales_order_id: UUID
+    order_number: str | None = None
+    customer_po_number: str | None = None
+    qty: Decimal = Decimal("0")
+    bundle_weight_kg: Decimal | None = None
+
+
+class InvoiceItemOut(BaseModel):
+    id: UUID | None = None
+    line_no: int = 0
+    delivery_id: UUID | None = None
+    delivery_number: str | None = None
+    delivery_item_id: UUID | None = None
+    so_item_id: UUID | None = None
+    product_id: UUID
+    product_name: str | None = None
+    product_code: str | None = None
+    variant_id: UUID | None = None
+    sku: str | None = None
+    unit_id: UUID
+    hsn_code: str | None = None
+    quantity: Decimal
+    unit_price: Decimal
+    gross_amount: Decimal
+    order_discount_amount: Decimal
+    discount_pct: Decimal
+    discount_amount: Decimal
+    charge_share_amount: Decimal
+    taxable_amount: Decimal
+    gst_rate: Decimal
+    cgst_amount: Decimal
+    sgst_amount: Decimal
+    igst_amount: Decimal
+    total_amount: Decimal
+    is_free: bool = False
+    model_config = {"from_attributes": True}
+
+
+class InvoiceChargeOut(BaseModel):
+    seq: int = 0
+    name: str
+    kind: str
+    pct: Decimal | None = None
+    amount: Decimal | None = None
+    applied_amount: Decimal
+    model_config = {"from_attributes": True}
+
+
+class InvoiceLineDiscountIn(BaseModel):
+    delivery_item_id: UUID
+    discount_pct: Decimal = Field(ge=0, le=100, max_digits=5, decimal_places=2)
+
+
+class InvoiceFromPackingListsIn(BaseModel):
+    """An invoice that bills one or more packing lists (bundles) of one
+    customer, from any of its order forms. Rates, the order forms' discounts
+    and GST come from the order lines; a discount % per line and other
+    entries can be added here."""
+    model_config = {"str_strip_whitespace": True}
+    customer_id: UUID
+    delivery_ids: list[UUID] = Field(min_length=1, max_length=100)
+    invoice_date: date
+    # Left out: the invoice date plus the customer's credit days.
+    due_date: date | None = None
+    line_discounts: list[InvoiceLineDiscountIn] = Field(default_factory=list, max_length=5000)
+    charges: list[OrderChargeIn] = Field(default_factory=list, max_length=20)
+    transport_name: str | None = Field(None, max_length=150)
+    destination: str | None = Field(None, max_length=150)
+    lr_number: str | None = Field(None, max_length=100)
+    lr_date: date | None = None
+    lr_amount: Decimal | None = Field(None, ge=0, max_digits=15, decimal_places=2)
+    vehicle_number: str | None = Field(None, max_length=30)
+    # Money received with the invoice: a receipt applied to it.
+    received_amount: Decimal | None = Field(None, ge=0, max_digits=15, decimal_places=2)
+    received_mode: Literal["cash", "cheque", "neft", "rtgs", "upi", "other"] = "cash"
+    received_reference: str | None = Field(None, max_length=100)
+    notes: str | None = Field(None, max_length=5000)
+
+    @model_validator(mode="after")
+    def _check(self):
+        if len(set(self.delivery_ids)) != len(self.delivery_ids):
+            raise ValueError("A packing list is chosen twice")
+        if self.due_date and self.due_date < self.invoice_date:
+            raise ValueError("Due date can't be before the invoice date")
+        if any(c.coupon_code for c in self.charges):
+            raise ValueError("Coupons go on the order form, not the invoice")
+        # Vehicle nos. are kept as the RTO writes them: capitals, no spaces.
+        if self.vehicle_number:
+            self.vehicle_number = re.sub(r"[\s-]", "", self.vehicle_number).upper() or None
+        seen = set()
+        for d in self.line_discounts:
+            if d.delivery_item_id in seen:
+                raise ValueError("A line's discount is given twice")
+            seen.add(d.delivery_item_id)
+        return self
+
+
+class PendingPackingListOut(BaseModel):
+    """A packing list not yet invoiced, for the invoice's "Load"."""
+    id: UUID
+    delivery_number: str
+    delivery_date: date
+    sales_order_id: UUID
+    order_number: str | None = None
+    customer_po_number: str | None = None
+    qty: Decimal
+    bundle_weight_kg: Decimal | None = None
+    transport_name: str | None = None
+    destination: str | None = None
+
+
+class InvoicePreviewOut(BaseModel):
+    """What the invoice comes to (nothing is saved)."""
+    items: list[InvoiceItemOut]
+    charges: list[InvoiceChargeOut]
+    packing_lists: list[InvoicePackingListOut]
+    buyer_pos: list[str]
+    subtotal: Decimal
+    discount_amount: Decimal
+    charges_amount: Decimal
+    taxable_amount: Decimal
+    cgst_amount: Decimal
+    sgst_amount: Decimal
+    igst_amount: Decimal
+    round_off: Decimal
+    total_amount: Decimal
+    total_qty: Decimal
+    bundles: int
+    total_weight_kg: Decimal | None
+    intrastate: bool
+    ship_to_address_id: UUID | None
+    agent_id: UUID | None
+    transport_name: str | None
+    destination: str | None
+    due_date: date | None
+    advances_available: Decimal = Decimal("0")
+
+
+class EwayBillPartB(BaseModel):
+    """How the goods travel (Part B), as entered for the e-way bill."""
+    model_config = {"str_strip_whitespace": True}
+    distance_km: int | None = Field(None, ge=1, le=4000)
+    trans_mode: Literal["road", "rail", "air", "ship"] = "road"
+    vehicle_no: str | None = Field(None, max_length=20)
+    vehicle_type: Literal["regular", "odc"] = "regular"
+    transporter_id: str | None = Field(None, max_length=15)
+    transporter_name: str | None = Field(None, max_length=100)
+    trans_doc_no: str | None = Field(None, max_length=50)
+    trans_doc_date: date | None = None
+
+
+class EwayBillGenerateIn(EwayBillPartB):
+    distance_km: int = Field(ge=1, le=4000)
+
+
+class EwayBillCancelIn(BaseModel):
+    model_config = {"str_strip_whitespace": True}
+    reason: Literal["duplicate", "order_cancelled", "data_entry_mistake", "others"]
+    remark: str = Field(min_length=1, max_length=50)
+
+
+class EwayBillOut(BaseModel):
+    id: UUID
+    invoice_id: UUID
+    ewb_no: str
+    ewb_date: datetime
+    valid_upto: datetime | None = None
+    status: str
+    provider: str
+    distance_km: int
+    trans_mode: str
+    vehicle_no: str | None = None
+    vehicle_type: str | None = None
+    transporter_id: str | None = None
+    transporter_name: str | None = None
+    trans_doc_no: str | None = None
+    trans_doc_date: date | None = None
+    cancelled_at: datetime | None = None
+    cancel_reason: str | None = None
+    cancel_remark: str | None = None
+    created_at: datetime
+    can_cancel: bool = False
+    model_config = {"from_attributes": True}
+
+
+InvoiceOut.model_rebuild()
 
 
 # ── Price Lists (Phase 7) ────────────────────────────────────────────────────

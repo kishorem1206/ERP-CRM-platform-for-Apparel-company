@@ -1,0 +1,228 @@
+<!DOCTYPE html>
+<html>
+<head>
+<meta charset="utf-8">
+<style>
+  @page {
+    size: A4 portrait;
+    margin: 12mm 11mm 14mm 11mm;
+    @bottom-left {
+      content: "{{ invoice.invoice_number }} · {{ copy_label }}";
+      font-size: 7pt; color: #94A3B8; font-family: 'DejaVu Sans', sans-serif;
+    }
+    @bottom-right {
+      content: "Page " counter(page) " of " counter(pages);
+      font-size: 7pt; color: #94A3B8; font-family: 'DejaVu Sans', sans-serif;
+    }
+  }
+  * { box-sizing: border-box; }
+  body { font-family: 'DejaVu Sans', sans-serif; font-size: 8pt; color: #111827; margin: 0; line-height: 1.35; }
+  .frame { border: 0.9pt solid #111827; }
+  .band { display: flex; justify-content: space-between; align-items: center; padding: 3pt 6pt;
+          border-bottom: 0.9pt solid #111827; font-size: 7.5pt; }
+  .band .title { font-size: 12pt; font-weight: 700; letter-spacing: 1pt; }
+  .copy { font-weight: 700; text-transform: uppercase; letter-spacing: 0.4pt; }
+  .copy.transport { color: #B91C1C; }
+  .company { text-align: center; padding: 6pt 6pt 5pt; border-bottom: 0.9pt solid #111827; }
+  .company .name { font-size: 15pt; font-weight: 700; letter-spacing: 0.5pt; }
+  .company .line { font-size: 7.5pt; }
+  .row { display: table; width: 100%; table-layout: fixed; border-collapse: collapse; border-bottom: 0.9pt solid #111827; }
+  .cell { display: table-cell; padding: 4pt 6pt; vertical-align: top; }
+  .cell + .cell { border-left: 0.9pt solid #111827; }
+  .label { font-size: 6.5pt; font-weight: 700; text-transform: uppercase; letter-spacing: 0.4pt; color: #4B5563; margin-bottom: 2pt; }
+  .party-name { font-weight: 700; font-size: 9pt; }
+  .kv { display: table; width: 100%; }
+  .kv .k, .kv .v { display: table-cell; vertical-align: top; }
+  .kv .k { color: #4B5563; width: 74pt; padding-right: 4pt; }
+  .kv .v { font-weight: 700; }
+  table.lines { width: 100%; border-collapse: collapse; }
+  table.lines th { font-size: 6.8pt; text-transform: uppercase; font-weight: 700; padding: 3pt 4pt;
+                   border-bottom: 0.9pt solid #111827; text-align: left; background: #F3F4F6; }
+  table.lines th + th, table.lines td + td { border-left: 0.5pt solid #9CA3AF; }
+  table.lines td { padding: 3pt 4pt; vertical-align: top; font-size: 7.8pt; }
+  table.lines tr { break-inside: avoid; page-break-inside: avoid; }
+  table.lines tr.sum td { border-top: 0.9pt solid #111827; font-weight: 700; }
+  .num { text-align: right; white-space: nowrap; }
+  .sizes { color: #374151; font-size: 7.2pt; }
+  .free { font-weight: 700; }
+  .totals td { padding: 1.5pt 6pt; }
+  .totals .net td { font-size: 10pt; font-weight: 700; border-top: 0.9pt solid #111827; padding-top: 3pt; }
+  table.gst { width: 100%; border-collapse: collapse; }
+  table.gst th, table.gst td { font-size: 7pt; padding: 2pt 4pt; border-bottom: 0.4pt solid #D1D5DB; }
+  table.gst th { text-align: left; font-weight: 700; color: #4B5563; }
+  table.gst th.num, table.gst td.num { text-align: right; }
+  .words { font-weight: 700; }
+  .sign { text-align: right; }
+  .sign .space { height: 40pt; }
+  .terms { white-space: pre-line; font-size: 7pt; }
+  .sample { color: #B91C1C; font-weight: 700; }
+</style>
+</head>
+<body>
+{% set pf = copy == "proforma" %}
+<div class="frame">
+
+  <div class="band">
+    <span>{% if company.gstin %}GSTIN: <strong>{{ company.gstin }}</strong>{% endif %}</span>
+    <span class="title">{{ "PROFORMA INVOICE" if pf else "TAX INVOICE" }}</span>
+    <span class="copy {{ copy }}">{{ copy_label }}</span>
+  </div>
+
+  <div class="company">
+    <div class="name">{{ company.name or "" }}</div>
+    {% if company.address %}<div class="line">{{ company.address }}</div>{% endif %}
+    <div class="line">
+      {% if company.state %}State: {{ company.state }}{% if company.state_code %} &middot; Code {{ "%02d"|format(company.state_code) }}{% endif %}{% endif %}
+      {% if company.phone %} &middot; Phone: {{ company.phone }}{% endif %}
+      {% if company.email %} &middot; {{ company.email }}{% endif %}
+      {% if company.pan %} &middot; PAN: {{ company.pan }}{% endif %}
+    </div>
+  </div>
+
+  <div class="row">
+    <div class="cell">
+      <div class="label">Billed to</div>
+      {% if billed_to %}
+      <div class="party-name">{{ billed_to.name }}</div>
+      {% if billed_to.address %}<div>{{ billed_to.address }}</div>{% endif %}
+      {% if billed_to.state %}<div>State: {{ billed_to.state }}{% if billed_to.state_code %} &middot; Code {{ billed_to.state_code }}{% endif %}</div>{% endif %}
+      {% if billed_to.phone %}<div>Mobile: {{ billed_to.phone }}</div>{% endif %}
+      <div>GSTIN: <strong>{{ billed_to.gstin or "Unregistered" }}</strong></div>
+      {% endif %}
+    </div>
+    <div class="cell">
+      <div class="label">Shipped to</div>
+      {% if shipped_to %}
+      <div class="party-name">{{ shipped_to.name }}</div>
+      {% if shipped_to.address %}<div>{{ shipped_to.address }}</div>{% endif %}
+      {% if shipped_to.state %}<div>State: {{ shipped_to.state }}{% if shipped_to.state_code %} &middot; Code {{ shipped_to.state_code }}{% endif %}</div>{% endif %}
+      {% if shipped_to.gstin %}<div>GSTIN: {{ shipped_to.gstin }}</div>{% endif %}
+      {% else %}<div>Same as billed to</div>{% endif %}
+    </div>
+    <div class="cell">
+      <div class="kv"><span class="k">{{ "Proforma no." if pf else "Invoice no." }}</span><span class="v">{{ invoice.invoice_number }}</span></div>
+      <div class="kv"><span class="k">{{ "Proforma date" if pf else "Invoice date" }}</span><span class="v">{{ invoice.invoice_date }}</span></div>
+      {% if invoice.due_date %}<div class="kv"><span class="k">{{ "Valid until" if pf else "Due date" }}</span><span class="v">{{ invoice.due_date }}</span></div>{% endif %}
+      <div class="kv"><span class="k">Place of supply</span><span class="v">{{ invoice.place_of_supply or "—" }}</span></div>
+      <div class="kv"><span class="k">Reverse charge</span><span class="v">No</span></div>
+    </div>
+  </div>
+
+  <div class="row">
+    <div class="cell">
+      <div class="kv"><span class="k">Order no.</span><span class="v">{{ invoice.order_numbers or "—" }}</span></div>
+      <div class="kv"><span class="k">Order date</span><span class="v">{{ invoice.order_dates or "—" }}</span></div>
+      <div class="kv"><span class="k">Buyer order no.</span><span class="v">{{ invoice.buyer_pos or "—" }}</span></div>
+      {% if not pf %}<div class="kv"><span class="k">P.Slip no.</span><span class="v">{{ invoice.packing_lists or "—" }}</span></div>{% endif %}
+      {% if invoice.agent %}<div class="kv"><span class="k">Booked by</span><span class="v">{{ invoice.agent }}</span></div>{% endif %}
+    </div>
+    <div class="cell">
+      <div class="kv"><span class="k">Transport</span><span class="v">{{ invoice.transport_name or "—" }}</span></div>
+      <div class="kv"><span class="k">Goods to</span><span class="v">{{ invoice.destination or "—" }}</span></div>
+      {% if not pf %}<div class="kv"><span class="k">LR no. / date</span><span class="v">{{ invoice.lr_number or "—" }}{% if invoice.lr_date %} / {{ invoice.lr_date }}{% endif %}</span></div>{% endif %}
+      {% if invoice.vehicle_number %}<div class="kv"><span class="k">Vehicle no.</span><span class="v">{{ invoice.vehicle_number }}</span></div>{% endif %}
+    </div>
+    <div class="cell">
+      {% if pf %}
+      <div class="kv"><span class="k">Advance asked</span><span class="v">{{ invoice.advance_requested or "—" }}</span></div>
+      <div class="kv"><span class="k">Received so far</span><span class="v">{{ invoice.received or "—" }}</span></div>
+      {% if invoice.cancelled %}<div class="sample">CANCELLED</div>{% endif %}
+      {% else %}
+      <div class="kv"><span class="k">Bundles</span><span class="v">{{ invoice.bundles if invoice.bundles is not none else "—" }}</span></div>
+      <div class="kv"><span class="k">Bundle weight</span><span class="v">{{ invoice.weights or "—" }}</span></div>
+      <div class="kv"><span class="k">E-way bill no.</span><span class="v">{{ invoice.eway_bill or "—" }}</span></div>
+      {% if invoice.eway_bill_sample %}<div class="sample">SAMPLE e-way bill – not valid for transport</div>{% endif %}
+      {% endif %}
+    </div>
+  </div>
+
+  <table class="lines">
+    <thead>
+      <tr>
+        <th>#</th><th>Description of goods</th><th>HSN</th><th class="num">GST %</th>
+        <th class="num">Qty</th><th>Unit</th><th class="num">Rate</th><th class="num">Disc %</th><th class="num">Amount</th>
+      </tr>
+    </thead>
+    <tbody>
+      {% for g in groups %}
+      <tr>
+        <td>{{ loop.index }}</td>
+        <td>{{ g.product }}{% if g.colour %} &middot; {{ g.colour }}{% endif %}{% if g.free %} <span class="free">(Free)</span>{% endif %}
+          {% if g.sizes %}<div class="sizes">{{ g.sizes }}</div>{% endif %}</td>
+        <td>{{ g.hsn or "—" }}</td>
+        <td class="num">{{ g.gst_rate or "—" }}</td>
+        <td class="num">{{ g.qty }}</td>
+        <td>{{ g.unit or "—" }}</td>
+        <td class="num">{{ g.rate }}</td>
+        <td class="num">{{ g.discount or "" }}</td>
+        <td class="num">{{ g.amount }}</td>
+      </tr>
+      {% endfor %}
+      <tr class="sum">
+        <td></td><td>Total</td><td></td><td></td>
+        <td class="num">{{ invoice.total_qty }}</td><td></td><td></td><td></td>
+        <td class="num">{{ invoice.gross_total }}</td>
+      </tr>
+    </tbody>
+  </table>
+
+  <div class="row" style="border-top: 0.9pt solid #111827;">
+    <div class="cell" style="width: 55%;">
+      {% if gst %}
+      <div class="label">GST summary</div>
+      <table class="gst">
+        <tr><th>Rate</th><th class="num">Taxable</th>
+          {% if gst|selectattr("has_cgst")|list %}<th class="num">CGST</th><th class="num">SGST</th>{% endif %}
+          {% if gst|selectattr("has_igst")|list %}<th class="num">IGST</th>{% endif %}</tr>
+        {% for r in gst %}
+        <tr><td>{{ r.rate }}%</td><td class="num">{{ r.taxable }}</td>
+          {% if gst|selectattr("has_cgst")|list %}<td class="num">{{ r.cgst }}</td><td class="num">{{ r.sgst }}</td>{% endif %}
+          {% if gst|selectattr("has_igst")|list %}<td class="num">{{ r.igst }}</td>{% endif %}</tr>
+        {% endfor %}
+      </table>
+      {% endif %}
+      <div class="label" style="margin-top: 5pt;">Amount in words</div>
+      <div class="words">{{ invoice.amount_words }}</div>
+    </div>
+    <div class="cell">
+      <table class="totals" style="width: 100%; border-collapse: collapse;">
+        {% for label, value in totals %}
+        <tr><td>{{ label }}</td><td class="num">{{ value }}</td></tr>
+        {% endfor %}
+        <tr class="net"><td>Net amount</td><td class="num">{{ invoice.net }}</td></tr>
+        {% if pf and invoice.advance_requested %}<tr><td>Advance asked</td><td class="num">{{ invoice.advance_requested }}</td></tr>{% endif %}
+      </table>
+    </div>
+  </div>
+
+  <div class="row" style="border-bottom: none;">
+    <div class="cell">
+      {% if bank %}
+      <div class="label">Bank details</div>
+      <div class="kv"><span class="k">Bank</span><span class="v">{{ bank.bank_name }}{% if bank.branch %}, {{ bank.branch }}{% endif %}</span></div>
+      <div class="kv"><span class="k">A/c name</span><span class="v">{{ bank.account_holder or company.name }}</span></div>
+      <div class="kv"><span class="k">A/c no.</span><span class="v">{{ bank.account_number }}</span></div>
+      <div class="kv"><span class="k">IFSC</span><span class="v">{{ bank.ifsc }}</span></div>
+      {% endif %}
+      {% if invoice.terms %}
+      <div class="label" {% if bank %}style="margin-top: 5pt;"{% endif %}>Terms &amp; conditions</div>
+      <div class="terms">{{ invoice.terms }}</div>
+      {% endif %}
+      {% if invoice.notes %}
+      <div class="label" style="margin-top: 5pt;">Notes</div>
+      <div class="terms">{{ invoice.notes }}</div>
+      {% endif %}
+      {% if pf %}
+      <div class="terms" style="margin-top: 5pt;">This is a proforma invoice, not a tax invoice. The tax invoice is issued when the goods are sent; money received against this proforma is adjusted on it.</div>
+      {% endif %}
+    </div>
+    <div class="cell sign">
+      <div>For <strong>{{ company.name or "" }}</strong></div>
+      <div class="space"></div>
+      <div>Authorised signature</div>
+    </div>
+  </div>
+
+</div>
+</body>
+</html>

@@ -32,7 +32,7 @@ class ReportsService:
                     SUM(i.igst_amount)      AS igst_amount,
                     SUM(i.total_amount)     AS total_amount,
                     SUM(i.paid_amount)      AS paid_amount,
-                    SUM(COALESCE((SELECT SUM(cn.total_amount) FROM credit_notes cn WHERE cn.invoice_id = i.id AND cn.status <> 'cancelled'), 0)) AS credited_amount,
+                    SUM(COALESCE((SELECT SUM(COALESCE(cn.applied_amount, cn.total_amount)) FROM credit_notes cn WHERE cn.invoice_id = i.id AND cn.status <> 'cancelled'), 0)) AS credited_amount,
                     SUM(i.balance_amount)   AS outstanding
                 FROM invoices i
                 JOIN customers c ON c.id = i.customer_id
@@ -403,7 +403,7 @@ class ReportsService:
                 SELECT
                     i.id, i.invoice_number, c.legal_name AS customer_name, i.invoice_date, i.due_date,
                     i.status, i.total_amount, i.paid_amount,
-                    COALESCE((SELECT SUM(cn.total_amount) FROM credit_notes cn WHERE cn.invoice_id = i.id AND cn.status <> 'cancelled'), 0) AS credited_amount,
+                    COALESCE((SELECT SUM(COALESCE(cn.applied_amount, cn.total_amount)) FROM credit_notes cn WHERE cn.invoice_id = i.id AND cn.status <> 'cancelled'), 0) AS credited_amount,
                     CASE WHEN i.status = 'cancelled' THEN 0 ELSE i.balance_amount END AS balance_amount,
                     GREATEST(CAST(:today AS date) - COALESCE(i.due_date, i.invoice_date), 0) AS age_days,
                     CASE

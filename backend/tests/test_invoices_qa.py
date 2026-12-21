@@ -24,11 +24,10 @@ def _token(user, company):
 def test_invoice_bills_goods_once(monkeypatch):
     printed = {}
 
-    def capture(company, doc, *a, **k):
-        printed["doc"] = doc
-        from fastapi import Response
-        return Response(b"%PDF", media_type="application/pdf")
-    monkeypatch.setattr(documents, "_pdf", capture)
+    def capture(**kw):
+        printed["doc"] = kw
+        return b"%PDF"
+    monkeypatch.setattr(documents, "render_tax_invoice_pdf", capture)
 
     async def check(c, conn, w):
         h = _token(w.b.user, w.b.company)
@@ -101,11 +100,21 @@ def test_invoice_bills_goods_once(monkeypatch):
         assert n == 2, "only the two good invoices were saved"
 
 
-        # The PDF lines carry the order line's discount, so they add up to the taxable amount.
+        # The printed line carries the order line's discount: its value (1 at
+        # 200) less the discount row comes to the taxable amount.
         r = await c.get(f"{API}/documents/invoices/{inv['id']}/pdf", headers=h)
         assert r.status_code == 200, r.text
-        line = printed["doc"]["lines"][0]
-        assert line["discount"] and "180" in line["amount"], line
+        line = printed["doc"]["groups"][0]
+        assert line["discount"] == "10" and line["amount"] == "₹200.00", line
+        totals = dict(printed["doc"]["totals"])
+        assert totals["Less: Discount"] == "-₹20.00" and totals["Taxable value"] == "₹180.00", totals
+        # The challan invoice keeps its share of the order's discount.
+        got = (await c.get(f"{API}/sales/invoices/{inv['id']}", headers=h)).json()["data"]
+        assert (Decimal(got["subtotal"]), Decimal(got["discount_amount"]), Decimal(got["taxable_amount"])) == (200, 20, 180)
+        # One saved before that (discount stored as 0) still prints the discount row.
+        await conn.execute(text("UPDATE invoices SET discount_amount = 0 WHERE id = :i"), {"i": inv["id"]})
+        assert (await c.get(f"{API}/documents/invoices/{inv['id']}/pdf", headers=h)).status_code == 200
+        assert dict(printed["doc"]["totals"])["Less: Discount"] == "-₹20.00"
 
         for qs in ("page=0", "page_size=0", "page_size=5000", "status=bogus"):
             assert (await c.get(f"{API}/sales/invoices?{qs}", headers=h)).status_code == 422, qs

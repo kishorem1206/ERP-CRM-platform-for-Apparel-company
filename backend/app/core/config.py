@@ -98,6 +98,25 @@ class Settings(BaseSettings):
     def mail_configured(self) -> bool:
         return bool(self.SMTP_HOST.strip() and (self.SMTP_FROM.strip() or self.SMTP_USERNAME.strip()))
 
+    # E-way bills on the government portal (NIC). Empty = not set up: every
+    # company uses the built-in sample provider, whose numbers are marked
+    # "SAMPLE - not valid for transport". Only the GSTINs listed in
+    # NIC_EWB_GSTINS (comma-separated) file real e-way bills. Secrets only
+    # from the environment, never from the repo.
+    NIC_EWB_BASE_URL: str = ""      # the e-way bill API host given with the credentials
+    NIC_EWB_CLIENT_ID: str = ""
+    NIC_EWB_CLIENT_SECRET: str = ""
+    NIC_EWB_USERNAME: str = ""
+    NIC_EWB_PASSWORD: str = ""
+    NIC_EWB_PUBLIC_KEY: str = ""    # the portal's RSA public key (PEM)
+    NIC_EWB_GSTINS: str = ""
+
+    def nic_ewb_enabled_for(self, gstin: str | None) -> bool:
+        listed = {g.strip().upper() for g in self.NIC_EWB_GSTINS.split(",") if g.strip()}
+        return bool(gstin and gstin.upper() in listed and all(
+            v.strip() for v in (self.NIC_EWB_BASE_URL, self.NIC_EWB_CLIENT_ID, self.NIC_EWB_CLIENT_SECRET,
+                                self.NIC_EWB_USERNAME, self.NIC_EWB_PASSWORD, self.NIC_EWB_PUBLIC_KEY)))
+
     # AI — OpenAI-compatible endpoint
     LLM_PROVIDER: str = ""
     LLM_API_KEY: str = ""

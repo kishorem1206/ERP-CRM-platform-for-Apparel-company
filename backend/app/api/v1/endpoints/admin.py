@@ -1,5 +1,5 @@
 from datetime import datetime, timezone
-from uuid import UUID
+from uuid import UUID, uuid4
 
 from fastapi import APIRouter, HTTPException, status
 from sqlalchemy import delete, func, select
@@ -7,12 +7,14 @@ from sqlalchemy.exc import IntegrityError
 
 from app.api.v1.deps import AuthUser, DBSession
 from app.core.security import hash_password, normalize_email
-from app.models.company import Company
+from app.models.company import Company, CompanyBankAccount
 from app.models.user import Permission, Role, RolePermission, User, UserRole
 from app.services.identity import revoke_all_refresh_tokens
 from app.services.platform import temporary_password
 from app.schemas.admin import (
     AssignRoleBody,
+    BankAccountIn,
+    BankAccountOut,
     CompanyOut,
     CompanyUpdate,
     PermissionOut,
@@ -446,3 +448,68 @@ async def update_company(body: CompanyUpdate, user: AuthUser, db: DBSession):
     await db.commit()
     await db.refresh(company)
     return ApiResponse(success=True, data=CompanyOut.model_validate(company).model_dump(), message="Settings saved")
+
+
+# ─── bank and cash accounts ──────────────────────────────────────────────────
+
+@router.get("/admin/bank-accounts", response_model=ApiResponse)
+async def list_bank_accounts(user: AuthUser, db: DBSession, include_inactive: bool = False):
+    """The company's bank and cash accounts: managed in settings, picked on
+    receipts, payments and invoices."""
+    if not any(user.has_permission(p) for p in ("admin.settings", "finance.view", "sales.view")):
+        user.require("admin.settings")
+    q = select(CompanyBankAccount).where(CompanyBankAccount.company_id == user.company_id)
+    if not include_inactive:
+        q = q.where(CompanyBankAccount.is_active.is_(True))
+    rows = (await db.execute(q.order_by(CompanyBankAccount.is_default.desc(), CompanyBankAccount.kind,
+                                        func.lower(CompanyBankAccount.name)))).scalars().all()
+    return ApiResponse(success=True, data=[BankAccountOut.model_validate(r).model_dump() for r in rows])
+
+
+async def _save_bank_account(db, user, acct: CompanyBankAccount, body: BankAccountIn) -> CompanyBankAccount:
+    clash = (await db.execute(select(CompanyBankAccount.id).where(
+        CompanyBankAccount.company_id == user.company_id, func.lower(CompanyBankAccount.name) == body.name.lower(),
+        CompanyBankAccount.id != acct.id))).first()
+    if clash:
+        raise HTTPException(409, f"An account named “{body.name}” already exists")
+    now = datetime.now(timezone.utc)
+    if body.is_default:
+        # Only one default: choosing one clears the others.
+        for other in (await db.execute(select(CompanyBankAccount).where(
+                CompanyBankAccount.company_id == user.company_id, CompanyBankAccount.is_default.is_(True),
+                CompanyBankAccount.id != acct.id))).scalars():
+            other.is_default = False
+            other.updated_at = now
+        await db.flush()
+    for k, v in body.model_dump().items():
+        setattr(acct, k, v)
+    acct.updated_at = now
+    db.add(acct)
+    await db.flush()
+    await db.commit()
+    await db.refresh(acct)
+    return acct
+
+
+@router.post("/admin/bank-accounts", response_model=ApiResponse, status_code=201)
+async def create_bank_account(body: BankAccountIn, user: AuthUser, db: DBSession):
+    user.require("admin.settings")
+    # Not added to the session until checked: an autoflush would let the
+    # name check find the new account itself.
+    acct = CompanyBankAccount(id=uuid4(), company_id=user.company_id, name=body.name, kind=body.kind,
+                              created_at=datetime.now(timezone.utc), updated_at=datetime.now(timezone.utc))
+    acct = await _save_bank_account(db, user, acct, body)
+    return ApiResponse(success=True, data=BankAccountOut.model_validate(acct).model_dump(), message="Account added")
+
+
+@router.put("/admin/bank-accounts/{bank_account_id}", response_model=ApiResponse)
+async def update_bank_account(bank_account_id: UUID, body: BankAccountIn, user: AuthUser, db: DBSession):
+    user.require("admin.settings")
+    acct = (await db.execute(select(CompanyBankAccount).where(
+        CompanyBankAccount.id == bank_account_id, CompanyBankAccount.company_id == user.company_id))).scalar_one_or_none()
+    if acct is None:
+        raise HTTPException(404, "Account not found")
+    if acct.kind != body.kind:
+        raise HTTPException(422, "An account can't change between bank and cash; add a new one instead")
+    acct = await _save_bank_account(db, user, acct, body)
+    return ApiResponse(success=True, data=BankAccountOut.model_validate(acct).model_dump(), message="Account saved")

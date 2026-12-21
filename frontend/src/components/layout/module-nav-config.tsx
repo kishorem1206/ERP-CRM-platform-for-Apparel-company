@@ -68,6 +68,7 @@ export const MODULE_NAV: ModuleNavEntry[] = [
       { label: "Customers", href: "/sales/customers", icon: Users, group: "B2B", permission: "sales.view" },
       { label: "Quotations", href: "/sales/quotations", icon: FileText, group: "B2B", permission: "sales.view" },
       { label: "Order Forms", href: "/sales/orders", icon: ShoppingCart, group: "B2B", permission: "sales.view" },
+      { label: "Proformas", href: "/sales/proformas", icon: FilePlus, group: "B2B", permission: "sales.view" },
       { label: "Packing Lists", href: "/sales/deliveries", icon: Truck, group: "B2B", permission: "sales.view" },
       { label: "Returns", href: "/sales/returns", icon: FileMinus, group: "B2B", permission: "sales.view" },
       { label: "Invoices", href: "/sales/invoices", icon: Receipt, group: "B2B", permission: "sales.view" },
@@ -128,14 +129,11 @@ export const MODULE_NAV: ModuleNavEntry[] = [
     ],
   },
   {
-    key: "finance", label: "Finance", href: "/finance", icon: Wallet,
+    key: "finance", label: "Money", href: "/finance", icon: Wallet,
     permission: "finance.view",
     items: [
-      { label: "Customer Payments", href: "/finance/payments", icon: Wallet },
-      { label: "Vendor Payments", href: "/finance/vendor-payments", icon: CreditCard },
+      { label: "Money", href: "/finance", icon: Wallet },
       { label: "GST Register", href: "/finance/gst", icon: Calculator },
-      { label: "Credit Notes", href: "/finance/credit-notes", icon: FileMinus },
-      { label: "Debit Notes", href: "/finance/debit-notes", icon: FilePlus },
     ],
   },
   {

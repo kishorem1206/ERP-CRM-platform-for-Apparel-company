@@ -258,6 +258,7 @@ class PurchaseService:
             pan=body.pan,
             vendor_type=body.vendor_type,
             payment_terms=body.payment_terms,
+            payable_opening_balance=body.payable_opening_balance,
             supplies_product_types=body.supplies_product_types or None,
             address_line1=body.address_line1, address_line2=body.address_line2, city=body.city,
             state=body.state, pincode=body.pincode,
@@ -294,6 +295,15 @@ class PurchaseService:
             updates["name"] = name
         if updates.get("vendor_type"):
             await self._check_vendor_type(updates["vendor_type"], company_id)
+        if updates.get("payable_opening_balance") is None:
+            updates.pop("payable_opening_balance", None)
+        else:
+            from app.services.money import vendor_opening_used
+            paid = (await vendor_opening_used(self.db, [vendor.id])).get(vendor.id, Decimal("0"))
+            if updates["payable_opening_balance"] < paid:
+                raise BusinessRulesError(
+                    "OPENING_BELOW_PAID",
+                    f"₹{paid:,.2f} of {vendor.name}'s opening balance is already paid, so it can't be less than that.")
         for field, value in updates.items():
             setattr(vendor, field, value)
         fields = body.model_fields_set

@@ -131,7 +131,7 @@
     <div class="label">Packing</div>
     <div class="row">Cartons: <strong>{{ delivery.carton_count if delivery.carton_count is not none else "—" }}</strong>
       &middot; Packages: <strong>{{ delivery.package_count if delivery.package_count is not none else "—" }}</strong></div>
-    <div class="row">Gross weight: <strong>{{ delivery.gross_weight if delivery.gross_weight is not none else "—" }}</strong>
+    <div class="row">Bundle weight: <strong>{{ (delivery.gross_weight ~ " kg") if delivery.gross_weight is not none else "—" }}</strong>
       &middot; Net weight: <strong>{{ delivery.net_weight if delivery.net_weight is not none else "—" }}</strong></div>
     <div class="row">Marks: <strong>{{ delivery.packing_marks or "—" }}</strong></div>
   </div>

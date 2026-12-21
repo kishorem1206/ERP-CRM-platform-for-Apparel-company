@@ -62,6 +62,7 @@ const EMPTY = {
   pan: "",
   vendor_type: "supplier",
   payment_terms: "30",
+  opening: "",
   supplies: [] as string[],
 };
 
@@ -98,6 +99,7 @@ function AddVendorModal({ onClose }: { onClose: () => void }) {
         ...body,
         ...addressPayload(address),
         payment_terms: parseInt(body.payment_terms) || 30,
+        payable_opening_balance: Number(body.opening) || 0,
         gstin: body.gstin || null,
         pan: body.pan || null,
         supplies_product_types: body.supplies.length ? body.supplies : null,
@@ -184,10 +186,17 @@ function AddVendorModal({ onClose }: { onClose: () => void }) {
                 placeholder="AAAAA0000A" />
             </div>
           </div>
-          <div>
-            <label className="text-xs font-medium text-muted-foreground">Payment Terms (days)</label>
-            <input aria-label="Payment Terms (days)" type="number" min="0" value={form.payment_terms} onChange={set("payment_terms")}
-              className="mt-1 w-full rounded border border-input bg-background px-3 py-1.5 text-sm focus:outline-none focus:ring-2 focus:ring-ring" />
+          <div className="grid grid-cols-2 gap-3">
+            <div>
+              <label className="text-xs font-medium text-muted-foreground">Payment Terms (days)</label>
+              <input aria-label="Payment Terms (days)" type="number" min="0" value={form.payment_terms} onChange={set("payment_terms")}
+                className="mt-1 w-full rounded border border-input bg-background px-3 py-1.5 text-sm focus:outline-none focus:ring-2 focus:ring-ring" />
+            </div>
+            <div>
+              <label className="text-xs font-medium text-muted-foreground">Opening balance we owe (₹)</label>
+              <input aria-label="Opening balance we owe" type="number" min="0" step="0.01" value={form.opening} onChange={set("opening")}
+                className="mt-1 w-full rounded border border-input bg-background px-3 py-1.5 text-sm text-right focus:outline-none focus:ring-2 focus:ring-ring" />
+            </div>
           </div>
           <SuppliesPicker value={form.supplies} onChange={(v) => setForm((f) => ({ ...f, supplies: v }))} />
           <div className="border-t border-border pt-3"><AddressFields value={address} onChange={setAddress} /></div>

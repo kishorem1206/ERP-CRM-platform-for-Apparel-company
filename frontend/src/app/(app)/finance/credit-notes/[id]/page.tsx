@@ -37,7 +37,7 @@ export default function Page() {
       title="Credit note"
       number={data?.credit_note_number}
       status={data?.status}
-      backHref="/finance/credit-notes"
+      backHref="/finance?tab=notes"
       backLabel="Back to credit notes"
       errorStatus={errorStatus(error)}
       errorText={isError ? parseApiError(error, "This credit note could not be loaded.") : undefined}

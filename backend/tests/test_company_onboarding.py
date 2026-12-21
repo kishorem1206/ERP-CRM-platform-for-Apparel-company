@@ -24,6 +24,7 @@ EXPECTED = {
     "categories": 19, "sub_categories": 12, "colours": 10, "sizes": 13,
     "crm_pipelines": 1, "crm_lead_sources": 12, "crm_lead_types": 4,
     "crm_follow_up_types": 12, "crm_lead_scoring_rules": 19, "retail_settings": 1,
+    "company_bank_accounts": 1,   # its Cash account
 }
 # Tables a brand-new company may have rows in: its setup, its admin and role.
 ALLOWED = set(EXPECTED) | {"users", "roles"}

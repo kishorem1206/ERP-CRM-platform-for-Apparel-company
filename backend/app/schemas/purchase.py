@@ -45,6 +45,7 @@ class VendorOut(BaseModel):
     pan: str | None
     vendor_type: str
     payment_terms: int
+    payable_opening_balance: Decimal = Decimal("0")
     is_active: bool
     supplies_product_types: list[str] | None = None
     address_line1: str | None = None
@@ -130,6 +131,8 @@ class VendorCreate(_VendorRules):
     pan: str | None = Field(None, max_length=20)
     vendor_type: str = Field("supplier", max_length=30)
     payment_terms: int = Field(30, ge=0, le=365)
+    # What we owed the vendor before starting on this app (settled by Voucher).
+    payable_opening_balance: Decimal = Field(Decimal("0"), ge=0, le=10_000_000_000, decimal_places=2)
 
     @field_validator("code")
     @classmethod
@@ -154,6 +157,7 @@ class VendorUpdate(_VendorRules):
     pan: str | None = Field(None, max_length=20)
     vendor_type: str | None = Field(None, max_length=30)
     payment_terms: int | None = Field(None, ge=0, le=365)
+    payable_opening_balance: Decimal | None = Field(None, ge=0, le=10_000_000_000, decimal_places=2)
     is_active: bool | None = None
     supplies_product_types: list[str] | None = None
     address_line1: str | None = Field(default=None, max_length=200)

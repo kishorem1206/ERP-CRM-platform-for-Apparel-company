@@ -20,7 +20,7 @@ interface VendorPaymentDetail {
   status: string;
   applied_amount: string;
   advance_amount: string;
-  allocations: { id: string; purchase_entry_id: string; entry_number: string | null; allocated_amount: string }[];
+  allocations: { id: string; kind?: string; purchase_entry_id: string | null; entry_number: string | null; allocated_amount: string; discount_amount?: string }[];
 }
 
 export default function Page() {
@@ -36,8 +36,8 @@ export default function Page() {
       title="Payment voucher"
       number={data?.payment_number}
       status={data?.status}
-      backHref="/finance/vendor-payments"
-      backLabel="Back to vendor payments"
+      backHref="/finance?tab=voucher"
+      backLabel="Back to Voucher"
       errorStatus={errorStatus(error)}
       errorText={isError ? parseApiError(error, "This payment could not be loaded.") : undefined}
       onRetry={() => refetch()}
@@ -57,7 +57,7 @@ export default function Page() {
         data ? (
           <div className="rounded-2xl border border-border bg-card overflow-hidden">
             <div className="px-4 py-3 border-b border-border flex flex-wrap gap-x-6 gap-y-1 text-sm">
-              <p className="text-[11px] font-semibold uppercase tracking-wide text-muted-foreground self-center">Applied to GRNs</p>
+              <p className="text-[11px] font-semibold uppercase tracking-wide text-muted-foreground self-center">Applied to bills</p>
               {data.bank_account && <span><span className="text-muted-foreground">Paid from:</span> {data.bank_account}</span>}
             </div>
             {data.allocations.length === 0 ? (
@@ -68,7 +68,12 @@ export default function Page() {
                   {data.allocations.map((a) => (
                     <tr key={a.id} className="border-t border-border first:border-t-0">
                       <td className="px-4 py-2">
-                        <Link href={`/purchase/grn/${a.purchase_entry_id}`} className="text-primary hover:underline">{a.entry_number ?? "GRN"}</Link>
+                        {a.kind === "opening" || !a.purchase_entry_id ? "Opening balance" : (
+                          <Link href={`/purchase/grn/${a.purchase_entry_id}`} className="text-primary hover:underline">{a.entry_number ?? "GRN"}</Link>
+                        )}
+                        {Number(a.discount_amount) > 0 && (
+                          <span className="block text-xs text-muted-foreground">Settlement discount {formatRupees(a.discount_amount)} (debit note)</span>
+                        )}
                       </td>
                       <td className="px-4 py-2 text-right tabular-nums">{formatRupees(a.allocated_amount)}</td>
                     </tr>

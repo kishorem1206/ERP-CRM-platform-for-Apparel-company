@@ -4590,3 +4590,644 @@ The client books every buyer order as an **Order Booking Form (OBF)**, numbered 
 - The first harness run expected size 3, priced at 10 against a cost of 25, not to be below cost. That was the harness's arithmetic; the app was right. It now sells at 40.
 
 **Defects found:** D-322 (above).
+
+## 78. Change request: Invoice, phase 1: invoices from packing lists (21 Dec 2026)
+
+**What changed:**
+- **One packing list is one bundle.**
+  - The packing list form's weight field is now "Bundle Weight (kg)" (stored as the packing list's gross weight). The printed packing list shows "Bundle weight: N kg".
+  - The Packing Lists page opens on **Pending invoice**: sales packing lists no live invoice bills yet. **Invoiced** and **All** are the other tabs, and the list has an Invoice column (Pending / Invoiced).
+- **New invoice from packing lists** (`POST /sales/invoices/from-packing-lists`, with a `…/preview` that saves nothing). This is now the default in New Invoice, and "A whole order form" is still there.
+  - **Choosing:** the customer (with outstanding), then any of its packing lists not yet invoiced (`GET /sales/invoices/pending-packing-lists`), from any of its order forms. Each shows its date, buyer PO, qty and bundle weight.
+  - **Each line** is billed at its order line's rate, with that order form's discounts carried pro rata to the quantity packed. On top of that:
+    - a **discount % per line** (in place of H.Bill: a real discount the customer pays less by; free lines can't take one);
+    - the invoice's **other entries** (named % or ₹ discounts or charges, e.g. "Open discount"), spread over the paid lines before tax. Coupons stay on the order form.
+  - **GST** is per line at the order line's rate. The total is rounded to the rupee, with the round-off kept.
+  - **Refused:**
+    - another customer's packing list;
+    - a packing list that isn't a sale or is already billed;
+    - one dated after the invoice;
+    - packing lists from order forms with different GST type or ship-to;
+    - a discount on a line not on these packing lists.
+  - **Other details:** transport and Goods To (defaulted from the packing lists, else the order form), vehicle no. (upper-cased), LR no., LR date and LR amount, and the number of bundles (packing lists), each bundle's weight and the total weight.
+  - **Due date:** the invoice date plus the customer's credit days, unless set.
+  - **Money:** advances received on the order forms are applied first, then any **Received now** amount (with its mode) is saved as a receipt applied to the invoice. Anything over the balance stays as an advance on that receipt.
+  - **Print:** "Print the invoice after saving" downloads the PDF, which now lists the invoice's own lines.
+- **New data** (migration `097_invoice_lines`, adds only):
+  - `invoice_items` and `invoice_charges`, each with RLS and registered with the tenant guard;
+  - `deliveries.invoice_id`;
+  - on `invoices`: source, ship-to, agent, transport, destination, tax type, LR no./date/amount, vehicle, bundles, total weight, total qty.
+  - Existing invoices get source "challan" or "order".
+- **Billed once, by any route.**
+  - An invoice of packing lists has no order or challan of its own, so it never looks like a whole-order invoice.
+  - A packing list counts as billed if a live invoice links it, its own challan invoice exists, or its order form was invoiced whole.
+  - The old single-challan and whole-order routes now also see packing lists billed this new way.
+  - An order form's invoiced value includes these invoices.
+- **Invoice page:**
+  - the packing lists it bills (links), buyer order numbers, agent, transport, Goods To, vehicle, LR, bundles and weight;
+  - its lines (PL, item, HSN, qty, rate, disc %, taxable, GST, total) and other entries;
+  - a notice if printing after saving failed.
+
+**Backend test** (`tests/test_invoice_from_pls.py`, passes):
+- **Pending:** lists the customer's four packing lists, with qty 7 and a bundle weight of 40.
+- **Preview of two packing lists from two order forms:**
+  - Tee: 6 × 100 = 600, the order's 10% leaves 540, 5% here leaves 513, and its share of the ₹50 open discount is 23.05, giving 489.95.
+  - The free bag comes to 0.
+  - Taxable 1,063.00, CGST = SGST 26.58, subtotal 1,200, discount 137, total 1,116, round-off −0.16.
+  - 2 bundles, 60 kg, 11 pieces; buyer POs in order; due in 15 days; 100 advance available.
+- **Refused:** discount on a free line, another customer's packing list, mixed GST type, a line not on these packing lists.
+- **Saved with 200 received:**
+  - paid 300 (100 advance + 200), balance 816, partial;
+  - 3 lines whose taxable adds up to the invoice's; one entry of 50;
+  - the detail lists its packing lists and buyer POs; the PDF downloads.
+- **Billed once:**
+  - both packing lists leave pending;
+  - billing one again is refused by the new route, the single-challan route and the whole-order route.
+  - A challan invoice also takes its packing list off pending. With an order billed both ways, the packing list on the new invoice is still refused by the single-challan route.
+- **Lists:** the packing list shows its invoice; `billing=pending` / `invoiced` filter the list; the order form's invoiced value counts the new invoice.
+- **Isolation:** another company gets 404 for pending, preview and the invoice.
+- **Mutation checks:** it fails with each of eight parts removed or changed in turn:
+  - the already-invoiced check;
+  - the challan-invoice part of "billed";
+  - the linked-invoice part of "billed";
+  - the order's discounts not carried (rate × qty instead);
+  - the line discount ignored;
+  - the old route not seeing packing-list invoices (`+` → `or`);
+  - order advances not applied;
+  - the mixed-GST check.
+  - One needed the test made sharper first: the case of an order billed both ways.
+
+**Harness:** `inv-pls.mjs` passes 47 of 47, run three times.
+- **Packing Lists page:** opens on Pending invoice, shows the four new lists marked Pending, and the form asks for Bundle Weight.
+- **New Invoice:**
+  - opens on Packing lists; Create is off until a customer is chosen.
+  - **Customer dropdown:** options, search, a literal %, B's customers not offered, Escape keeps the dialog open. Packing lists follow the customer; outstanding is shown.
+  - **The three packing lists** show their bundle weights.
+  - **Two loaded give three lines.** The bag is Free, with its discount box off.
+  - **Totals:** 993.00 → 1,043.00. With 5% on the tee: taxable 967.35. With a ₹20 Open discount: taxable 947.35, net 995.00, round-off 0.29. The ₹50 advance notice and both buyer POs are shown.
+  - **Other entries:** no coupon box; the entry "By" dropdown offers % and ₹.
+  - **Due date** comes from the credit days.
+  - **Other details:** bundles 2, weights "40, 20 kg", total 60 kg; transport placeholder from the order.
+  - **Unticking** a packing list drops its lines; ticking it again restores the same total.
+  - **Mode dropdown:** all six modes, and search narrows.
+- **Save:**
+  - prints `Invoice_….pdf`;
+  - paid 150 (50 advance + 100 UPI), balance 845; LR, vehicle upper-cased, 2 bundles, 60 kg, due in 10 days;
+  - the invoice page shows the packing lists, buyer POs, LR, "Bundles: 2 · 60 kg", three lines and the open discount.
+- **After saving:**
+  - Pending keeps only the other two lists; Invoiced shows the two billed; the packing list links its invoice;
+  - "Create Invoice" from a packing list opens with that customer and list ticked, without the billed ones;
+  - "A whole order form" mode is still there.
+- **Isolation:** B gets 404 for pending, the invoice, its PDF and preview.
+- **Also:** no console errors.
+- **Regression:** `obf-packing.mjs` passes 54 of 54, twice, after its invoice step was moved to the new dialog.
+
+**Noted:**
+- The old page-61 harness `invoices.mjs` was already broken before this phase. It creates order forms without a buyer PO, which has been required since 5d1942d. Its dialog checks are now covered by `inv-pls.mjs`, so it was not rewritten.
+- The plan's separate "open discount" column wasn't needed. The open discount is an other entry like the order form's, so it prints and adds up the same way.
+
+**Defects found:** none in the app. The first test run failed on the test's own data: the customer's out-of-state address became the default ship-to, so the "in-state" order was IGST. The app was right, and the test now gives that address a non-default type.
+
+## 79. Change request: Invoice, phase 2: printed invoice and bank accounts (21 Dec 2026)
+
+**What changed:**
+- **Bank & cash accounts** (migration `098_bank_accounts`, table `company_bank_accounts`, with RLS and tenant guard):
+  - Each has a name, a type (Bank or Cash), and for a bank: bank, branch, account no. (6–18 digits), IFSC (4 letters, 0, 6 letters/digits; typed in capitals) and an account name if not the company's.
+  - **One default:** choosing a new default clears the old one, and a partial unique index backs this up. An inactive account can't be the default.
+  - **Print on the tax invoice:** cash is never printed. Names are unique per company, case ignored.
+  - **No deletes:** an account is switched off, and inactive accounts leave the list unless "Show inactive accounts" is ticked. The type can't change once saved.
+  - Every company gets a "Cash" account (the migration for existing companies, `initialize_company` for new ones).
+  - **API:** `GET /admin/bank-accounts` (settings, finance or sales view, for the later money screens); `POST` and `PUT /admin/bank-accounts/{id}` (settings).
+  - **UI:** Settings → Company → Bank & Cash Accounts, with an add/edit dialog and a Type dropdown (SearchableSelect).
+- **Invoice terms** (`companies.invoice_terms`, up to 2,000 characters): Settings → Company → Invoice. Printed at the foot of every tax invoice, line by line.
+- **New printed invoice** (`tax_invoice.html`, `services/tax_invoice.py`) in the client's layout:
+  - GSTIN band; company block with state and code.
+  - **Billed To / Shipped To:** state, code, mobile, GSTIN ("Unregistered" when none). Invoice no./date, due date, place of supply (ship-to state and code), reverse charge No.
+  - **Order block:** order no(s) and date(s), buyer order no(s), P.Slip nos, booked by, transport, goods to, LR no./date, vehicle, bundles, each bundle's weight ("25 + 35 = 60 kg"), and an e-way bill no. slot (filled in phase 3).
+  - **Goods:** grouped by product and colour at one rate, discount %, HSN and GST, with sizes summed up ("S-3, M-4"). The free items are kept apart and marked Free. Amount = qty × rate.
+  - **Totals:** Total value → Less: Discount → each of the invoice's own entries by name ("Less: Open discount", "Add: Freight") → Taxable value → CGST/SGST or IGST → Round off → Net amount.
+  - **GST summary by rate** (for invoices with their own lines); the net amount in words (Indian numbering: crore, lakh, thousand; paise when there are any); terms, notes, "For {company} / Authorised signature".
+- **Two copies:** `GET /documents/invoices/{id}/pdf?format=tax|transport`.
+  - **Tax invoice** ("Original for recipient", the default): has the bank block of the default bank account marked for invoices.
+  - **Transporter copy** ("Transporter copy" in red): no bank block. The template drops the bank block for this copy even if it is passed one.
+  - On the invoice page, a "Tax invoice / Transporter copy" switch beside Download PDF changes the preview and the file name (`Invoice_…` / `Invoice_Transport_…`).
+- **Older invoices** (one challan or a whole order form) print in the same layout, with lines taken from the challan or order at the order line's rate and discount.
+
+**Backend tests** (`tests/test_invoice_print.py`, both pass; `tests/test_invoices_qa.py` updated, passes):
+- **Amount in words:** 0, 19, 20, 99, 101, 1,116, 1 lakh, 2,05,010, 1 crore, 1,23,45,678, 100 crore, ₹12.50, ₹0.05.
+- **Accounts:**
+  - a view-only user can list but not add (403);
+  - refused: bad IFSC (5th not 0; 10 characters), letters or too few digits in the account no., no bank name, inactive default, cash with an account no., an unknown type;
+  - same name in other case → 409;
+  - a second default takes over;
+  - cash saves with no bank details, not default, not on invoice;
+  - the type can't change (422);
+  - inactive leaves the list unless asked.
+- **Invoice of two packing lists:** a 10% line discount, a ₹20 open discount and ₹50 freight.
+  - **Groups:** "S-3, M-4" qty 7 ₹700; the discounted S-3 apart; the free bag apart. Group values add up to the subtotal of 1,000.
+  - **Totals:** 1,000 − 30 − 20 + 50 = taxable 1,000 exactly. CGST and round-off are as stored. Net ₹1,050, "Rupees One Thousand Fifty Only".
+  - **Header:** packing lists, order no., buyer PO, 2 bundles, "25 + 35 = 60 kg", transport, goods to, LR, vehicle, place of supply "Tamil Nadu (33)", billed GSTIN and code, ship-to address.
+  - **Bank:** the tax copy's HTML has the default bank (account no., IFSC, bank), terms and notes. The transporter copy has none, even when handed the bank.
+  - **Other cases:** an unknown format → 422; `hide=due_date` drops the due date; with no account marked for invoices, no bank block; an older challan invoice prints (2 × ₹200).
+- **Isolation:** another company gets 404 for the PDF and for changing an account, and doesn't see the accounts.
+- **Mutation checks:** the tests fail with each of twelve parts changed in turn:
+  - the transporter copy keeping the bank (twice: in the template call and in the endpoint);
+  - the "print on invoice" filter;
+  - the clearing of the old default;
+  - discount % left out of the grouping;
+  - the invoice's own discount entries counted twice;
+  - lakh at 10 lakh;
+  - the name check finding the account itself;
+  - sizes in reverse order;
+  - the discount row taken from the stored discount;
+  - the challan invoice storing no discount;
+  - the invoice's charges left out of the discount row.
+
+**Harness:** `inv-print.mjs` passes 39 of 39, twice.
+- **Invoice terms:** saved and kept after a reload, on two lines.
+- **Accounts card:** shows the Cash account.
+- **Type dropdown:**
+  - options Bank and Cash; search narrows to Cash; no match shows nothing;
+  - no Clear (required) and no add-new (fixed list);
+  - Escape closes the list, not the dialog.
+  - **Dependent fields:** Cash hides the bank fields; back to Bank shows them, still filled.
+- **Checks in the dialog:** a short account no. and a bad IFSC are refused with the reason; the IFSC is typed in capitals; a duplicate name is refused by the server.
+- **Saved:** the bank row shows bank, branch, number, IFSC, Default and On invoice, and it is the only default. The cash row shows Cash with no bank details.
+- **Editing:** the type is fixed; switching an account off hides it; "Show inactive accounts" shows it marked Inactive.
+- **The PDFs, read back with `pdftotext`:**
+  - the invoice page loads the tax invoice: bank, account no., IFSC, the terms, amount in words, signature, "Original for recipient", the order block; file `Invoice_INV….pdf`.
+  - **Transporter copy:** "Transporter copy", no bank details, still the goods and LR block; file `Invoice_Transport_INV….pdf`.
+- **Isolation:** B doesn't see A's accounts, can't change one, and can't print A's invoice.
+- **Also:** no console errors.
+- **Clean-up:** terms put back; the tagged accounts switched off.
+
+**Defect found and fixed (D-323):**
+- **Symptom:** an invoice of one challan stored its discount as 0, even when the order line had a discount (subtotal ₹200, taxable ₹180, discount 0). Its printed totals would jump from ₹200 to ₹180 with no discount row, and the invoice list's discount figure was too low.
+- **Root cause:** `create_invoice_from_delivery` sets the discount to the order's discount only for whole-order invoices. For a challan it wrote 0, because the challan's lines already carry their share in the taxable amount.
+- **Fix:**
+  - New challan invoices store the difference between their value and their taxable value.
+  - The print works the discount row out the same way (value − own entries + charges − taxable). Older invoices whose stored discount is 0 therefore print correctly too, without changing any saved data.
+- **Tests:** `test_invoices_qa.py` checks the stored ₹20, and that a row with discount 0 (as saved before the fix) still prints "Less: Discount −₹20.00".
+
+**Caught while building (not shipped):** the first version of "add account" put the new account in the session before checking the name. An autoflush then saved it, and the check found the account itself and refused every new one with "already exists". It is now checked first and added after. The mutation "name check without excluding itself" covers it.
+
+## 80. Change request: Invoice, phase 3: e-way bill (21 Dec 2026)
+
+**What changed:**
+- **E-way bills** (migration `099_eway_bills`, table `eway_bills`, with RLS and tenant guard).
+  - Each row keeps: number, date, valid-until, status (generated / cancelled), provider (sample / nic), Part B as entered, the request and response as sent and received, and the cancel time, reason and remark.
+  - **One live e-way bill per invoice:** checked in the service and backed by a partial unique index. Numbers are unique per company and provider.
+- **The request** (`services/eway_bill.py` → `build_payload`) follows the NIC API's "generate e-way bill" call (v1.02, GENEWAYBILL):
+  - **Header:** supplyType O, subSupplyType 1, docType INV, invoice no. and date (dd/mm/yyyy), transactionType 1.
+  - **From:** company GSTIN, name, address in two lines of up to 120 characters, place, pincode, state code.
+  - **To:** the customer's GSTIN, or `URP` when unregistered; the ship-to address and pincode. `toStateCode` comes from the buyer's GSTIN (else the billing state), `actToStateCode` from the delivery state.
+  - **Totals:** taxable, CGST, SGST, IGST, cess 0, round-off as `otherValue`, and the invoice value.
+  - **Part B:** mode 1–4, distance, vehicle no. (capitals, no spaces), vehicle type R / O, transporter ID and name, transport document no. and date.
+  - **itemList:** the invoice's lines grouped by product, HSN, GST rate and unit. Qty and taxable are added up, the description is "Colour: sizes", the unit is mapped to the GST unit code (pcs→PCS, kg→KGS, m→MTR …, otherwise OTH), and the rates are split C+S or I.
+  - **Not checked against the published page:** the NIC API page refuses automated reading (403), so the field names follow the published v1.02 schema as known. They should be checked against the sandbox once credentials exist.
+- **What stops an e-way bill (shown before generating):**
+  - a cancelled invoice, or an older invoice without its own lines;
+  - an invoice no. the portal won't take, or a date in the future;
+  - the company's GSTIN, state code, 6-digit pincode or address missing (pointing to Settings → Company);
+  - an invalid customer GSTIN; a delivery address without a pincode or state;
+  - a line without a 4–8 digit HSN (the products are named);
+  - distance outside 1–4,000 km;
+  - by road: a vehicle no. the portal won't take, or neither a vehicle nor a transporter ID (a transporter ID alone leaves Part B to the transporter);
+  - by rail, air or ship: no document no. and date;
+  - a transport document over 15 characters, dated before the invoice or in the future;
+  - a transporter ID that is not 15 characters;
+  - a live e-way bill already on the invoice.
+- **Notices, which don't stop it:** an invoice under ₹50,000 (an e-way bill isn't required), and that this is a sample.
+- **Validity:** one day per 200 km (per 20 km for over-dimensional cargo), at least one. Each day ends at midnight of the day after generation (rule 138(10)), so N days end at 23:59:59 on the Nth day after, by the Indian date.
+- **Providers:**
+  - **Sample (default for every company):** numbers 990000000001, 990000000002 … per company. Every screen and print says "SAMPLE – not valid for transport".
+  - **NIC:**
+    - **Login:** ACCESSTOKEN, with the password and a fresh 32-byte app key encrypted with the portal's RSA key.
+    - **Requests:** the session key comes back AES-encrypted with the app key. Each request is base64 JSON, AES-256-ECB encrypted with the session key; replies are decrypted the same way. The cancel call is CANEWB (reason codes 1–4, remark).
+    - **When it is used:** only for a company whose GSTIN is listed in `NIC_EWB_GSTINS` with every `NIC_EWB_*` setting present. These come from the environment only. It has not been run against the portal.
+- **API:**
+  - `GET /sales/invoices/{id}/eway-bill`: live and past e-way bills, Part B defaults from the invoice, provider, problems, notices.
+  - `POST …/eway-bill/check`: saves nothing.
+  - `POST …/eway-bill`: sales.edit.
+  - `POST …/eway-bill/cancel`: reason duplicate / order cancelled / data entry mistake / others, plus a remark of 1–50 characters; only within 24 hours.
+  - `GET /documents/invoices/{id}/eway-bill/pdf`.
+  - The invoice detail carries the live e-way bill.
+- **Prints:**
+  - **The e-way bill** in form EWB-01 layout: 1 details, 2 addresses (from / dispatch from, to / ship to, with state names and codes), 3 goods (HSN, product and colour/sizes, qty with unit code, taxable, C+S+I+Cess+Cess non-advol), 4 transport, 5 vehicle. A sample has a red banner and a SAMPLE watermark; a cancelled one is marked CANCELLED with its reason.
+  - **The tax invoice** shows the e-way bill no. in its order block, with "SAMPLE e-way bill – not valid for transport" under it for a sample.
+- **UI:** an E-way bill panel on the invoice page.
+  - **Before generating:** what's missing; Generate e-way bill.
+  - **The dialog:**
+    - **Prefilled** from the invoice: vehicle, LR no./date, transporter.
+    - **Fields:** distance; Mode and Vehicle type dropdowns. Rail, air and ship hide the vehicle and make the document required.
+    - **Checks** run live, and Generate stays off while there are problems.
+  - **After generating:** number, SAMPLE badge, made, valid until, mode/distance/vehicle; Print e-way bill; Cancel e-way bill (Reason dropdown, remark) while within 24 hours.
+  - **Also:** cancelled ones are listed with their reason, and the invoice preview reloads with the new number.
+- **Also:** the invoice API now upper-cases the vehicle no. and drops its spaces. Before, only the form did that.
+
+**Backend tests** (`tests/test_eway_bill.py`, all three pass):
+- **Validity:** 1, 200, 201, 450 and 4,000 km; over-dimensional cargo at 25 km; made at 23:30 still runs to midnight of the next day; a UTC time counts by the Indian date.
+- **Formats:** vehicle numbers accepted and refused; address split; portal time read and written.
+- **NIC:** AES round trip; RSA sealing opened with the private key. It stays off unless every setting is there and the GSTIN is listed (case ignored); a blank password turns it off again.
+- **For an invoice:**
+  - **Opening the dialog:** no bills, sample, no problems; defaults are the vehicle upper-cased, the LR and the transporter; sample noted, no ₹50,000 notice for ₹63,000.
+  - **The request:** every header field above. From is the company (pincode 641601, code 33); To is the customer's GSTIN at the Coimbatore ship-to (641001). The totals add up to the invoice value. Part B is cleaned. Both sizes form one item: HSN 6109, 60 KGS, 2.5 + 2.5, description "Red: S, M".
+  - **Out of state:** IGST, state 29, and a ₹50,000 notice. An unregistered buyer goes as URP with state 33.
+  - **Stops:** no distance; a bad vehicle; neither vehicle nor transporter (and a transporter alone is fine); a bad transporter ID; rail without a document; a document before the invoice; a 16-character document; 4,001 km (422); the company pincode removed; a line without HSN (also refused on generate, EWB_INVALID).
+  - **Generate:**
+    - view-only gets 403;
+    - made: 99…, 12 digits, can be cancelled, valid two days to midnight, request and response stored;
+    - a second one is refused (EWB_EXISTS) and shown as a problem;
+    - the invoice detail shows it.
+  - **Prints:** the invoice print carries the number, marked sample. The e-way bill print shows the SAMPLE banner, HSN, ship-to, transporter, vehicle and "2.5+2.5+0+0+0" (IGST: "0+0+5+0+0"). An invoice without one gives 404.
+  - **Numbering** runs on per company.
+  - **Cancel:**
+    - refused: a bad reason, a blank remark, 51 characters, a view-only user;
+    - after cancelling, the invoice has none; cancelling again → EWB_NONE;
+    - the cancelled one prints marked CANCELLED;
+    - a new one gets the next number;
+    - after 25 hours it can't be cancelled (EWB_CANCEL_WINDOW).
+  - **NIC configured (portal call stubbed):** provider nic, number and validity taken from the reply. GENEWAYBILL is sent with this GSTIN and the invoice no.; cancel sends CANEWB `{ewbNo, cancelRsnCode 1, cancelRmrk}`.
+  - **Isolation:** another company gets 404 for view, check, generate, cancel and print.
+- **Mutation checks:** the tests fail with each of fourteen parts changed in turn:
+  - 100 km a day;
+  - one day short;
+  - the UTC date;
+  - no "already has one" check;
+  - no 24-hour limit;
+  - no URP;
+  - billing address in place of ship-to;
+  - CGST/SGST rates on an IGST invoice;
+  - numbers always from 1;
+  - no vehicle/transporter check;
+  - the ₹50,000 notice reversed;
+  - NIC on without the GSTIN listed;
+  - NIC cancel never called;
+  - no "document before the invoice" check.
+
+**Harness:** `inv-ewb.mjs` passes 41 of 41, three runs.
+- **QA Co A without GSTIN, pincode or address:** the panel lists exactly those three, and Generate is off.
+- **With sample company details set for the run:**
+  - nothing is missing; the dialog is prefilled (vehicle as TN39BX4521, LR no./date, transporter); the distance is asked for first.
+  - **Mode dropdown:** four modes, search, no Clear, no add-new. Rail hides the vehicle and requires the document; without one it is refused with the reason. Back to Road, the vehicle is still filled. 4,001 km is refused.
+  - **Vehicle type dropdown:** options and search; Escape closes only the list.
+  - **Vehicle no.:** a bad one is refused; it is typed in capitals.
+  - **Ready:** nothing to fix, the sample note, no ₹50,000 note for ₹56,700.
+- **Generated:**
+  - the panel shows the number, the SAMPLE badge, valid until (2 days for 362 km, to 23:59:59) and "Road · 362 km · TN39BX4521".
+  - The invoice preview reloads with the number, marked sample.
+  - **Print e-way bill** downloads `EwayBill_<no>.pdf`. Read back: SAMPLE banner, the number, parts 1–5, both GSTINs, "Karnataka (29)", HSN 61091000, "120 PCS", vehicle, transporter, LR, "0+0+5+0+0".
+- **Cancel:**
+  - off until reason and remark;
+  - **Reason dropdown:** four reasons, search, no Clear;
+  - the cancelled one is shown with its reason;
+  - a new one gets the next number.
+- **Isolation:** B can't view, make, cancel or print.
+- **Also:** no console errors.
+- **Clean-up:** the company details are put back (blank). The invoice keeps a live sample e-way bill; its PDFs are in `qa-evidence/inv-ewb/` and were sent to the user.
+
+**Defects found and fixed (D-324, D-325):**
+- **D-324:**
+  - **Symptom:** an invoice saved through the API kept a vehicle no. as typed ("tn39ab1234"), and the e-way bill dialog then offered it in lower case.
+  - **Root cause:** only the New Invoice form upper-cased it.
+  - **Fix:** `InvoiceFromPackingListsIn` now writes it in capitals without spaces, and the e-way bill defaults clean it too.
+- **D-325 (found by the harness):**
+  - **Symptom:** the e-way bill print's tax rate column read "2.5+2.5+0+0" for CGST/SGST lines but "5+0+0" for IGST lines, so an IGST rate looked like a CGST rate.
+  - **Root cause:** the parts were joined differently for the two cases.
+  - **Fix:** all five parts are always shown (C+S+I+Cess+Cess non-advol), as on the official form. The test now checks both.
+- **Also caught while building:** the generate endpoint read `user.id` (the user object has `user_id`), so the first test run got a 500. A duplicate "Close" button name in the dialog was renamed "Not now".
+
+## 81. Change request: Invoice, phase 4: sales return by invoice, with its credit note (22 Dec 2026)
+
+**What changed:**
+- **Migration `100_returns_by_invoice`** (only adds columns):
+  - `sales_returns.invoice_id`;
+  - `sales_return_items.invoice_item_id` and the value credited for the line (taxable, CGST, SGST, IGST);
+  - `credit_notes.sales_return_id`, `round_off` (default 0) and `applied_amount` (how much of the note came off the invoice; empty on older notes).
+- **Returning goods against an invoice** (`SalesService.create_return_from_invoice`, `POST /sales/returns/from-invoice`, sales.create). Everything happens in one transaction:
+  - **Locks:** the invoice is locked, then its packing lists, so a receipt, another return or a challan return can't take the same pieces or balance at once.
+  - **Lines:** each line is one of the invoice's own lines.
+  - **How many can come back:** no more than the invoiced qty less earlier returns of that line, and no more than is left on its packing-list line. Challan returns count too.
+  - **Refused:** non-returnable packing-list lines; a return date before the invoice; a line entered twice; a qty of 0; a line from another invoice. An older invoice without its own lines → NO_INVOICE_LINES, "return it by packing list".
+  - **Stock:** usable/resale stock goes back to the packing list's warehouse at the cost it left at (the delivery's FIFO cost). Scrap and wastage are recorded without stock.
+  - **The credit note** (number CN…) is raised with it:
+    - **Value per line:** the returned share of the line's taxable value and each GST, rounded to the paisa. The last pieces of a line take whatever of it isn't credited yet, so a line's credits add up to the line exactly.
+    - **Tax kind:** the same GST as the invoice.
+    - **Round-off:** the invoice's round-off goes on the note that returns the last of the invoice, so all its notes add up to the invoice total.
+    - **Free lines** credit nothing; a return of only free goods raises no note.
+  - **Settlement:** the note takes what's still owed on the invoice (`applied_amount`) and the invoice balance and status follow. Anything over that is credit on the customer's account. The customer ledger already counts the whole note.
+- **API:**
+  - `GET /sales/invoices/{id}/returnable`: the invoice's lines with SKU, packing list, invoiced, returned, left, rate and GST, plus the balance and amount already credited.
+  - `GET /sales/invoices?search=`: invoice no., customer, or a buyer PO on any of its order forms.
+  - The invoice list now carries each invoice's buyer PO nos. (one query per page).
+  - `GET /sales/returns?invoice_id=`.
+  - A return carries its invoice and its credit note (amounts, applied, on account). Its lines carry the invoice line and the credited value.
+  - A credit note carries its return no., round-off and applied amount.
+- **Reports:** the per-invoice "credited" figure in the sales summary and the receivables list now counts what each note took off the invoice (`applied_amount`, else the total on older notes). A note that is partly credit on account no longer shows more credited than was owed.
+- **Prints:**
+  - **A return against an invoice** shows "Against invoice", its credit note, each line at its credited value (not our stock cost), and the note's taxable, GST, round-off and total.
+  - **A credit note raised by a return** lists the goods (name, SKU, qty, rate, taxable) and "Sales return SR…". When part of it went on account, it shows "Settles on the invoice" and "Credit on account". A finance user can print it without sales access.
+- **UI:**
+  - **Returns page → New Return** has a **Return against** switch: Invoice (default; credit note raised with it) or Packing list (older invoices, as before).
+  - **The invoice form:**
+    - **Invoice dropdown:** labelled "number · customer", described "date · PO … · total". It is searchable by any of those and clearable. It lists invoices made from packing lists; older invoices are left out with a note.
+    - **The lines:** SKU, packing list, invoiced, returned, left, rate, return qty and a Disposition dropdown.
+    - **Preview:** about how much the credit note comes to, with its GST kind, how much comes off the invoice's balance, and how much stays as credit on account.
+  - **The list** has Invoice and Credit note columns, and its search also finds the invoice no. and credit note no.
+  - **The return page** links to its invoice and shows a Credit note section: number (linking to the note), taxable + GST (+ round off) = total, and what it settled. Each line shows its credited value.
+  - **The invoice page** lists its returns, each with its credit note and any amount on account.
+
+**Backend tests** (`tests/test_returns_by_invoice.py`, passes; the full suite was 207 of 208 before it, the one failure being the SKU list, fixed below):
+- **Search:** the invoice is found by buyer PO, number and customer, and carries its buyer PO; unknown text finds nothing.
+- **Returnable:** all lines, the SKU, the packing list no., free marked; CGST/SGST invoice; balance = total.
+- **Two of six back:**
+  - taxable 186.00 (558 × 2/6), CGST/SGST 4.65 each, total 195.30, no round-off, all applied;
+  - the invoice balance is down by 195.30 and it is "partial";
+  - two back in stock at 40 (the cost they left at) in the packing list's warehouse.
+  - **Prints:** the return shows "Against invoice", its credit note, rate 93.00, amount 186.00, total 195.30. The note shows its return, the product and the SKU. The credit note detail names the return.
+- **Caps:**
+  - 5 more → "only 4";
+  - after a challan return of 1 from the same packing list, returnable shows 2 returned / 3 left and 4 → "only 3".
+- **Paid in full, then the whole RM line scrapped:** the note equals the line; applied 0, all on account; the invoice stays paid at 0; no stock moved. The print shows "Settles on the invoice ₹0.00" and "Credit on account". The ledger shows both notes as credits.
+- **Free bag back:** return made, no credit note.
+- **A whole IGST invoice back in two returns:**
+  - both notes IGST only; round-off only on the second;
+  - the notes add up exactly to the invoice's taxable, IGST and total;
+  - balance 0; returns listed by invoice with their notes; one more → "only 0".
+- **Non-returnable:** a packing-list line marked non-returnable is refused (NOT_RETURNABLE), and allowed again once reset.
+- **Refusals:** another invoice's line (BAD_LINE); date before the invoice (BAD_DATE); a line twice and qty 0 (422); an older invoice without lines (NO_INVOICE_LINES).
+- **Isolation:** another company gets 404 for returnable, return and the return itself.
+- **Mutation checks:** the test fails with each of eight parts changed in turn:
+  - no qty cap;
+  - no packing-list cap;
+  - the last pieces not taking the remainder;
+  - no round-off on the last return;
+  - the whole note applied regardless of the balance;
+  - no non-returnable check;
+  - no date check;
+  - earlier returns not counted.
+- **Related tests rerun and passing:** credit notes, invoices, all seven reports tests, the challan return, invoice from packing lists, SKU coverage.
+
+**Harness:**
+- **`inv-returns.mjs`** passes 44 of 44, two runs.
+  - **Modal:** the switch (Invoice first); Create off with the reason.
+  - **Invoice dropdown:**
+    - this company's packing-list invoices only (11 of 11); the older invoice and company B's invoices not offered;
+    - search by buyer PO, customer and number (one match each, the PO shown); "no match" for unknown text;
+    - Clear empties the invoice and its lines.
+  - **Lines:** SKU, packing list, invoiced, left, rate; quantities plain.
+  - **Checks:** 12 of 10 is blocked with "only 10 can be returned". 3 → the preview shows ₹629.97 and "comes off the invoice's balance".
+  - **Disposition dropdown:** four choices, search, no Clear; no native selects.
+  - **Errors:** a server refusal is shown in words.
+  - **Saved:**
+    - the return opens; its note is 3/10 of the line incl. GST, all applied;
+    - three back in stock at 80;
+    - the return page links the invoice and shows the note, its amount and what it settled, and the credited value per line; the note's link opens the note;
+    - the list finds it by invoice no. with both columns;
+    - the invoice page lists the return, "3 pcs" and the note; the invoice balance is down by the note.
+  - **After paying the rest:** "3 returned, 7 left"; the preview says nothing is owed and all of it is credit on account. Saved: round-off on the note, the two notes add up to the invoice, all on account, and the return page says so. Nothing is left to return.
+  - **Prints** (read back with pdftotext): the return shows the invoice, the note and the total; the credit note shows its return, the goods, Round off and Credit on account.
+  - **Packing-list mode** shows its own form; Escape closes; B gets 404 three ways; no console errors.
+- **`returns.mjs`** (the older challan returns) passes 55 of 55, two runs. It now picks "Packing list" first.
+  - Its setup had stopped working since the order form made the buyer PO required, so it now sends one.
+  - It also looked for the old "Select delivery" placeholder, now "Select packing list".
+
+**Defects found and fixed (D-326):**
+- **D-326 (found by the harness):**
+  - **Symptom:** the invoice picker on the new return couldn't be cleared once chosen, and neither could the packing-list picker on a challan return.
+  - **Root cause:** SearchableSelect only offers Clear when told to or when it has an empty option, and neither picker asked for it.
+  - **Fix:** both are `clearable`.
+- **Also caught while building:** the service read the new return's id after expiring it, so the first test run got a 500 (MissingGreenlet). The id is now kept before expiring. The SKU coverage test flagged the new `ReturnableLineOut`, which is now in its list.
+
+**Open observation (not changed):** a return against a challan still prints our stock cost as its rate and amount, because those returns have no credited value. Returns against an invoice print the credited value.
+
+## 82. Change request: Invoice, phase 5: proforma invoices (22 Dec 2026)
+
+**What changed:**
+- **Migration `101_proforma`** (only adds):
+  - **`proforma_invoices`** (RLS, tenant guard).
+    - **Holds:** number PI…, order form, customer, date, valid until; the order form's totals snapshotted at issue (subtotal, discount, taxable, CGST/SGST/IGST, round-off, total, qty); the advance asked; notes; status issued / cancelled, with the cancel time and reason.
+    - **Checks:** status; advance asked > 0; valid until ≥ date. The number is unique per company.
+  - **`payments.proforma_id`**: an advance recorded against a proforma. The receipt also carries the order form, so the invoice applies it.
+- **Issuing** (`POST /sales/orders/{id}/proformas`, sales.create):
+  - It takes the order form's totals, and an order form can have several.
+  - **Refused:**
+    - a cancelled order form (ORDER_CANCELLED);
+    - a fully sent one (ORDER_COMPLETED: "bill it with a tax invoice instead");
+    - a date before the order form or in the future (BAD_DATE);
+    - valid until before the date (422);
+    - an advance asked above the total (ADVANCE_TOO_HIGH);
+    - an order form with no value.
+- **Cancelling** (`POST /sales/proformas/{id}/cancel`, sales.edit): needs a reason. It can be done once (ALREADY_CANCELLED). Money already received stays on the order form.
+- **Recording an advance** (`POST /sales/proformas/{id}/advance`, finance.create):
+  - It is a receipt (REC…) on the order form, linked to the proforma.
+  - **The account:**
+    - an optional bank/cash account from Settings → Company, stored as the receipt's account;
+    - cash must go to a cash account and other modes to a bank account (WRONG_ACCOUNT);
+    - inactive accounts are refused.
+  - **Refused:** a cancelled proforma (PROFORMA_CANCELLED); a date before the proforma or in the future.
+  - **Cap:** the advances on an order form, including the one taken with the order form itself, can't add up to more than its total (OVER_ADVANCE, saying how much more fits).
+  - **Where it goes:**
+    - it settles the order form's open invoices dated on or before it, oldest first, at once;
+    - the rest waits, and the order form's next invoice takes it (existing `_apply_order_advances`).
+- **Reading:**
+  - `GET /sales/proformas`: by order form, customer or status; search by proforma no., order no., buyer PO or customer.
+  - `GET /sales/proformas/{id}`: also the order form's receipts (date, mode, account, reference, proforma, applied to invoices), received against this proforma and received on the order form in all.
+- **Print** (`GET /documents/proformas/{id}/pdf`, `Proforma_PI….pdf`): the tax invoice layout, but:
+  - **headed** "PROFORMA INVOICE · Not a tax invoice";
+  - **labels:** Proforma no. / Proforma date / Valid until;
+  - **order block:** the order form's no., date, buyer PO, agent, transport and goods-to;
+  - **left out:** P.Slip, LR, bundles and e-way bill;
+  - **advance:** "Advance asked" and "Received so far", and "Advance asked" under the net amount;
+  - **lines and totals:** the order form's lines grouped with sizes, its other entries by name, the GST summary;
+  - **bank details**, and a note that it is not a tax invoice and that money received is adjusted on the tax invoice;
+  - **cancelled** ones are marked CANCELLED.
+  - **Refactor:** the bank block and the billed-to / shipped-to / place of supply are now shared helpers, used by the invoice print as well.
+- **UI:**
+  - **Order form page:** a Proformas section lists each proforma (number, date, valid to, total, advance asked, received, cancelled) and how much has come in on the order form. It has **Create proforma** while the order form is open.
+    - **The dialog:** date, valid until, advance asked with 25% / 50% / 100% shortcuts, notes. Its checks match the server. Saving opens the proforma.
+  - **Proforma page** (`/sales/proformas/[id]`): the PDF preview (valid until can be hidden), the facts (customer, date, valid until, total, advance asked, received), a link to the order form, taxable/GST/round-off and a Money received table.
+    - **Record advance:** date; amount (prefilled with what's still asked, capped by what fits); Mode dropdown; Account dropdown (bank accounts for non-cash modes, cash accounts for cash; default first); reference / cheque no.
+    - **Cancel proforma:** a reason, with "Keep it" to back out.
+  - **Proformas list** (`/sales/proformas`, in the Sales menu): search; Status dropdown (Issued / Cancelled, clearable); total, advance asked, received.
+
+**Backend tests** (`tests/test_proforma.py`, passes):
+- **Issued** at the order form's totals: every amount matches; 20 pcs; PO and order no.; the order form's own ₹100 advance counted on the order form, not on this proforma. A second one gets the next number.
+- **Refused on issue:** yesterday, tomorrow, advance over the total, valid until before the date, a cancelled order form, a completed one.
+- **Advance of ₹400 by NEFT into the bank:** received here 400, on the order form 500; the receipt carries the order form, the proforma and the customer, and the account name.
+- **Advance refusals:** cash to a bank account, UPI to the cash account, a date before the proforma or in the future, ₹1,390.01 over what fits; without finance.create → 403.
+- **Cancelled:** the reason is kept; again → ALREADY_CANCELLED; no advance on it; a blank reason → 422.
+- **Invoices:**
+  - the first packing list's invoice (₹945) takes the ₹500 already in, leaving ₹445;
+  - a later ₹300 cash advance settles it at once (₹145 left, every receipt fully applied), and ₹1,090.01 more is refused;
+  - an invoice dated after the receipt isn't settled by it.
+- **List and search:** by order form, by buyer PO with status issued, by customer with status cancelled.
+- **Print:**
+  - copy "proforma", the bank account, number, buyer PO, advance asked and received, "Less: Trade (10%)", taxable 1,800, qty 20 in one group;
+  - the HTML has "PROFORMA INVOICE", "Not a tax invoice", the note, Proforma no., Valid until and Bank details, but no e-way bill or LR;
+  - the cancelled one is marked CANCELLED.
+- **Isolation:** another company gets 404 for view, issue, advance, cancel and print, and lists none.
+- **Mutation checks:** the test fails with each of nine parts changed in turn:
+  - the cap not counting what's already in;
+  - nothing applied to open invoices;
+  - no account/mode check;
+  - advances on a cancelled proforma;
+  - no date check;
+  - proformas for completed order forms;
+  - the total snapshotted wrong;
+  - invoices dated after the receipt settled;
+  - no bank on the proforma print.
+- **Rerun and passing:** the 40 tenant, RLS, onboarding, SKU, invoice, payment and credit note tests.
+
+**Harness:** `inv-proforma.mjs` passes 36 of 36, two runs.
+- **Order form page:** the Proformas section starts empty.
+  - **Create proforma:** the dialog shows the total; an advance over it is blocked with a reason; 50% fills half; saving opens the proforma.
+- **Proforma page:** customer, total, advance asked, nothing received, a link to the order form.
+- **Print** (read back with pdftotext): PROFORMA INVOICE, not a tax invoice, number, buyer PO, goods, total, bank details, advance asked, no e-way bill or LR.
+- **Record advance:**
+  - the amount is prefilled with what was asked;
+  - **Mode dropdown:** six choices, search, no Clear;
+  - **Account dropdown** depends on the mode: UPI lists bank accounts only, cash lists cash accounts only; Escape closes only the list;
+  - over the total is blocked;
+  - **saved:** NEFT, the bank, the UTR, the amount and the proforma listed; the receipt carries the order form and the proforma.
+- **Order form page** lists both proformas and "Received on this order form so far: ₹2,625.00 of ₹5,250.00".
+- **Cancel:** off until a reason; "Keep it" backs out; cancelled shows its reason, and Record advance is gone.
+- **List:** found by buyer PO; Status dropdown (two options, search, Clear); a row opens the proforma; Proformas is in the Sales menu.
+- **The final invoice** takes the ₹2,625 advance. The order form, now fully sent, refuses another proforma.
+- **Also:** B can't view, pay or print (404) and doesn't list it; no console errors.
+
+**Defects found:** none in the product. The harness's first run read "Bank details" case-sensitively, but the print upper-cases its labels; the check now ignores case.
+
+## 83. Change request: Invoice, phase 6: one Money page — Bill to Bill, Voucher, advances, cash & bank (22 Dec 2026)
+
+**What changed:**
+- **Migration `102_opening_allocations`** (only adds or relaxes):
+  - **`payment_allocations` and `vendor_payment_allocations`:**
+    - the bill column (invoice / GRN) may now be empty;
+    - a `kind` ('bill' or 'opening') and a `discount_amount` are added;
+    - checks: the kind; a bill line names its bill, an opening line names none and takes no discount; amounts not negative.
+    - The amounts check is added `NOT VALID`. Old rows aren't checked, new and changed rows are (see the observation below).
+  - **New columns:**
+    - `vendors.payable_opening_balance`;
+    - `payments.bank_account_id` and `vendor_payments.bank_account_id` (company bank/cash account, set null on delete);
+    - `credit_notes.payment_id` and `debit_notes.vendor_payment_id` (a settlement discount given with that payment).
+- **Receipts (Bill to Bill) and vendor payments (Voucher)** (`POST /finance/payments`, `POST /finance/vendor-payments`):
+  - **Opening balance line:** a line can pay the party's opening balance. It is capped at what's left of it (OVER_OPENING), counting receipts already applied to it, and the party row is locked so two payments can't both take it.
+  - **Settlement discount:** a bill line can take a discount. Paid + discount can't exceed the bill's balance (OVER_ALLOCATED, with both parts in the message).
+    - On a receipt it is raised as a credit note with no GST (taxable 0, GST 0, total = discount, all of it applied to the invoice, linked to the receipt). It stays out of the GST registers and revenue.
+    - On a vendor payment it is raised as a debit note on the GRN, linked to the payment.
+  - **Account:** the receipt/payment can name the company's cash or bank account. Cash must go to a cash account and other modes to a bank account (WRONG_ACCOUNT); inactive accounts are refused; another company's account gets 404. The account's name is stored as before.
+  - Proforma advances now store the account too.
+  - **Opening balance edits:** a customer's or vendor's opening balance can't be lowered below what's already been paid on it (OPENING_BELOW_PAID). Vendors get an "Opening balance we owe" field on create and edit, and the vendor page shows it.
+- **New endpoints** (finance.view to read, finance.create to apply):
+  - `GET /finance/bill-to-bill/{customer}` / `GET /finance/voucher/{vendor}`: the party's open lines, with the opening balance left first, then open bills oldest first. Each line has date, due date (invoice due date, else date + credit days / payment terms), amount, credit/debit notes, paid, balance, days overdue and the vendor bill no.; also outstanding, unapplied advances and notes on account.
+  - `POST /finance/payments/fifo-preview` / `POST /finance/vendor-payments/fifo-preview`: how an amount on a date settles those lines (opening first, oldest first, bills dated after it left out), and the advance left. The page uses this, so the server and the page agree.
+  - `GET /finance/receivables` / `GET /finance/payables`: per party, the opening left, bills by age (not due, 1–30, 31–60, 61–90, 90+), outstanding, advances, notes on account, net and due today.
+  - `GET /finance/advances?side=customer|vendor`: receipts/payments with money not yet applied, with the order form and proforma.
+  - `POST /finance/payments/{id}/apply` / `POST /finance/vendor-payments/{id}/apply`: apply what's left to the party's bills (any date: an advance can settle a later bill). Refused: more than is left (OVER_APPLIED), more than a bill's balance, another party's bill, a cancelled one.
+  - `GET /finance/cash-bank` and `/finance/cash-bank/transactions`: money in (receipts) and out (vendor payments) per account; those with no account under "Not assigned"; transactions newest first with the running balance, optional From/To.
+  - The tenant guard checks the new `party_id`, `bill_id` and `account_id` fields.
+- **Ledgers:** the customer and vendor ledgers start from the opening balance. With a From date, everything before it is one "Brought forward" line.
+- **Receipt / voucher print:** an "Against opening balance" line, the settlement discount under its bill, "Received into" / "Paid from", and a Settlement discount total.
+- **UI: `/finance` is now "Money"**, one page with tabs (`?tab=`): Receivables, Bill to Bill, Payables, Voucher, Advances & proforma, Credit & debit notes, Cash & bank, plus a GST Register link.
+  - The old `/finance/payments`, `/vendor-payments`, `/credit-notes`, `/debit-notes` lists open their tab. Detail pages stay, and their Back goes to the tab. The menu shows Money and GST Register.
+  - **Receivables / Payables:** cards (to collect / to pay, overdue, due today, advances), the ageing table with search, and **Receive** / **Pay** on each row, which opens the entry with the party chosen.
+  - **Bill to Bill / Voucher entry:**
+    - **Header:** party (with what's due), date, amount, Mode, Account (filtered by mode, default first, clearable), reference.
+    - **Grid:** Bill No., Date, Due (with days overdue), Amount, Credit/Debit notes, Received/Paid, Balance, **To pay**, **Credit/Dis** (Discount for vendors), **Current balance**, **Remark**.
+    - The server fills To pay oldest first, opening first, as the amount or date changes. Any line can be changed, and "Auto-fill oldest first" puts it back.
+    - Bills dated after the payment are locked; the opening line takes no discount.
+    - Totals show applied, discount (credit/debit note) and advance. Remarks are saved into the notes.
+  - **Bill to Bill / Voucher lists:** the receipts and vendor payments lists, now with the Account column and "Opening balance" among what they settled.
+  - **Advances & proforma:** customer / vendor switch; number, party, date, mode, order form / proforma, amount, applied, not applied; **Apply** opens a dialog that spreads it over the oldest open bills, editable.
+  - **Credit & debit notes:** the existing lists and New forms, with a switch.
+  - **Cash & bank:** a card per account (in, out, balance). Choosing one shows its transactions with From / To.
+  - **Detail pages:** show the opening balance line and the settlement discount under its bill.
+
+**Backend tests** (`tests/test_bill_to_bill.py`, two tests, both pass):
+- **Receipts:**
+  - **Grid:** a customer with ₹500 opening, invoices made out of date order (and with numbers out of date order), one dated after today, a cancelled one, another customer's. The grid is opening, then oldest first; the cancelled one is left out; outstanding 7,200; overdue days.
+  - **Preview:** 2,200 → opening 500, oldest 1,000, next 700, rest 0. 7,000 → 6,500 applied, 500 advance. A back-dated receipt only sees the opening and the oldest invoice.
+  - **Refused:** opening over what's left; paid + discount over the balance; another customer's invoice; an invoice after the receipt; cash to a bank account and NEFT to cash; two opening lines; an opening line naming an invoice; an unknown account (404).
+  - **Part payment with a ₹50 discount:**
+    - applied 2,150, advance 50, discount 50, the account kept;
+    - opening and the oldest invoice settled (paid 950, status paid); the next left open at 1,300;
+    - the credit note has taxable 0, GST 0, total 50, applied 50, on that invoice.
+    - Then: the opening is used up, and lowering it below 500 is refused.
+  - **Print:** opening line, both invoices, the discount under the oldest, "Received into", advance and discount totals.
+  - **Ledger:** starts at the opening 500 and ends at 4,950; from 50 days back, "Brought forward" 1,500, the same end.
+  - **Advances:**
+    - ₹50 listed;
+    - refused: 51, another customer's invoice;
+    - 30 on the future invoice plus 20 on the open one are applied; it's gone from the list, and another 20 is refused.
+  - **Ageing:** opening 0, three bills, 1–30 days 1,280, not due 3,670, outstanding and net 4,950.
+  - **Cash & bank:** the bank account shows 2,200 in and one transaction with the running balance.
+  - **Isolation:** another company gets 404 for the grid, preview, apply, transactions and a receipt for this customer, and doesn't list them. A user without finance → 403.
+- **Vendor payments:** the mirror over GRNs.
+  - The vendor is made with ₹300 opening (returned by the API); a draft GRN isn't listed.
+  - **Grid:** opening, then GRNs oldest first, with the vendor bill no. and 45 days overdue.
+  - **Preview and refusals:** preview 300 / 400 / 300; the same refusals.
+  - **Payment with a ₹20 discount:** a debit note of 20 on the GRN; the GRN paid 380, status paid; the other left at 500; ₹20 advance.
+  - **Opening balance edits:** lowering the opening below what's paid is refused; raising it to 350 works.
+  - **Advance:** over-apply refused; applied.
+  - **Ageing:** opening 50, one bill, 1–30 days 480, outstanding 530.
+  - **Ledger:** opening 350 on the credit side; it ends at 530.
+  - **Also:** cash out of the cash account; isolation.
+- **Mutation checks:** the tests fail with each of ten parts changed in turn:
+  - the grid ordered by number instead of date (this survived at first, because numbers ran in date order; the test now numbers the oldest invoice last);
+  - no opening line;
+  - no opening cap (receipts and vendor payments);
+  - the discount not counted against the balance;
+  - the preview including bills after the date;
+  - no over-apply check;
+  - the vendor discount not settling the GRN;
+  - cancelled invoices in the ledger;
+  - the cash & bank account filter.
+- **Also rerun and passing:**
+  - 67 related tests (payments, credit/debit notes, ledgers, vendors, customers, tenant, invoices, onboarding, SKU coverage, dashboard, GST, reports, returns, proforma);
+  - after the last changes, 36 payment / note / tenant / proforma tests.
+  - The full suite run during the work had 204 passing and 5 failing. The 5 failed because files changed mid-run and pass on their own. The tenant field coverage test needed the new fields registered.
+
+**Harness:** `inv-money.mjs` passes 58 of 58, two runs in a row. A first run had 57; see below.
+- **Menu and routes:** the menu shows Money, not the old pages; seven tabs; the four old list addresses open their tab.
+- **Receivables:** cards; search narrows to the customer; the row shows opening 500 and outstanding 7,200. **Receive** opens Bill to Bill with the customer chosen, and the grid is opening first, then oldest first, with "40 days overdue".
+- **Customer dropdown:** options show what's due; search; Escape keeps the form; Clear empties the grid and says to choose a customer; choose again.
+- **Amount 2,200:** server auto-fill 500 / 1,000 / 700 / nothing. The bill dated after the receipt is locked; the opening line has no discount box.
+- **Mode dropdown:** six choices, search, no Clear.
+- **Account dropdown:** RTGS shows bank accounts only; search; Clear; after switching Mode to Cash it shows cash accounts only.
+- **Edits:** a discount making a bill exceed its balance is blocked with a reason; totals show applied 2,150, Credit / Dis 50 (credit note), advance 50; the current balance of the oldest bill is zero; "Auto-fill oldest first" is offered; a remark.
+- **Saved:**
+  - the detail page shows the opening line, the discount note, the account and the remark, with Back to Bill to Bill;
+  - the receipt prints;
+  - the Bill to Bill list shows the account and "Opening balance".
+- **Advances:** the ₹50 is listed. Apply fills the oldest open bill; 51 is blocked; 20 + 30 are applied and it leaves the list; the vendor switch works.
+- **Payables / Voucher:** the vendor row shows 300 opening and 1,500. **Pay** opens Voucher with opening then GRNs (with "Bill VB…").
+  - Cash picks the cash account by default.
+  - Auto-fill 300 / 400 / 300.
+  - Edited to 380 + 20 discount and saved: 980 applied, 20 discount, the cash account.
+  - The detail page shows the opening line and "(debit note)".
+- **Notes tab:** the settlement credit note is listed; the Debit notes switch shows the discount taken and updates the address; the New buttons are kept.
+- **Cash & bank:** the bank card shows ₹2,200 in, and its transactions show the receipt with the running balance; the cash card shows the voucher out.
+- **Also:**
+  - the vendor page shows the opening balance;
+  - the customer ledger starts with it and ends at 4,950;
+  - B gets 404 for the grid and the voucher and doesn't list the customer;
+  - no console errors.
+- **Older harnesses rerun:**
+  - `payments.mjs` 63/63, `vendor-payments.mjs` 63/63, `credit-notes.mjs` 62/62, `debit-notes.mjs` 55/55;
+  - `finance-hub.mjs` 12/12, now checking the Money tabs and the GST Register link instead of the old hub cards.
+  - `payments.mjs` and `credit-notes.mjs` had stopped working because orders now need a buyer PO, so they send one. The Back labels expected are now "Back to Bill to Bill" / "Back to Voucher".
+
+**Defects found and fixed (D-327):**
+- **D-327 (found by the new test):**
+  - **Symptom:** the vendor ledger counted draft GRNs as money owed, so its closing balance was ₹999 too high in the test. The customer ledger likewise counted cancelled invoices, and both counted cancelled payments and notes.
+  - **Root cause:** the ledger queries filtered only by party and company, never by status.
+  - **Fix:** the ledgers leave out cancelled invoices, draft and cancelled GRNs, and cancelled payments and notes. A cancelled invoice is in the test.
+- **Also caught while building:**
+  - the tenant field coverage test flagged the new `party_id`, `bill_id` and `account_id` fields, which are now checked;
+  - the harness's first run read the vendor page's "Opening balance" case-sensitively, but the page upper-cases its labels; the check now ignores case.
+
+**Observation (not changed): legacy negative allocations.** Migration 102 first failed adding the amounts check. Two existing local rows have a negative applied amount: QA Co A receipt REC00005 at −10.00, and one vendor payment allocation. These are from old QA runs, before the schema refused them.
+- No data was changed.
+- The check is `NOT VALID`, so it holds for every new or changed row but leaves those rows as they are.
+- On production, the same migration runs without failing whether or not such rows exist. It is worth counting them there (read-only) before deciding whether to clean them up and validate the check.

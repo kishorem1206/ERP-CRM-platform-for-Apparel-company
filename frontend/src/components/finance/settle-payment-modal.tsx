@@ -21,64 +21,77 @@ export const PAYMENT_MODES = [
 ];
 export const MODE_LABEL: Record<string, string> = Object.fromEntries(PAYMENT_MODES.map((m) => [m.value, m.label]));
 
-/** An open document a payment can settle: a sales invoice or a GRN. */
-interface OpenDoc {
-  id: string; number: string; partyId: string; partyName: string | null;
-  date: string; extra: string | null; total: number; balance: number;
+/** One open line of a party: the opening balance, or a bill (invoice / GRN). */
+export interface BillRow {
+  kind: "bill" | "opening";
+  id: string | null;
+  number: string;
+  bill_date: string | null;
+  due_date: string | null;
+  reference: string | null;
+  amount: string;
+  credited: string;
+  paid: string;
+  balance: string;
+  overdue_days: number;
 }
+export interface BillToBill {
+  party_id: string; party_name: string; opening_balance: string; rows: BillRow[];
+  outstanding: string; advances: string; credits: string;
+}
+export interface Account { id: string; name: string; kind: string; is_default: boolean; is_active: boolean }
+export type Kind = "receipt" | "vendor";
 
-type Kind = "receipt" | "vendor";
-
-const CONFIG = {
+export const MONEY_CONFIG = {
   receipt: {
-    title: "New Receipt", party: "Customer", partyPlaceholder: "Select customer…", docs: "open invoices", doc: "Invoice",
-    extraHeader: "Due", amountLabel: "Amount received", dateLabel: "Received on", bankLabel: "Received into (bank account)",
-    save: "Save Receipt", partyMissing: "Choose the customer who paid.", noDocs: "This customer has no open invoices. The whole amount is kept as an advance.",
-    accent: "#8174F5", endpoint: "/finance/payments", openPath: "/finance/open-invoices", detail: "/finance/payments/",
-    listKey: "finance-payments", openKey: "finance-open-invoices",
+    title: "Bill to Bill · New Receipt", party: "Customer", partyPlaceholder: "Select customer…", doc: "Invoice",
+    amountLabel: "Amount received", dateLabel: "Received on", accountLabel: "Received into",
+    credited: "Credit notes", paidLabel: "Received", discount: "Credit / Dis", discountNote: "credit note",
+    save: "Save Receipt", partyMissing: "Choose the customer who paid.",
+    noDocs: "Nothing is owed by this customer. The whole amount is kept as an advance.",
+    accent: "#8174F5", endpoint: "/finance/payments", lines: "/finance/bill-to-bill/", preview: "/finance/payments/fifo-preview",
+    detail: "/finance/payments/", ageing: "/finance/receivables", listKey: "finance-payments",
   },
   vendor: {
-    title: "New Vendor Payment", party: "Vendor", partyPlaceholder: "Select vendor…", docs: "unpaid GRNs", doc: "GRN",
-    extraHeader: "Vendor bill", amountLabel: "Amount paid", dateLabel: "Paid on", bankLabel: "Paid from (bank account)",
-    save: "Save Payment", partyMissing: "Choose the vendor you paid.", noDocs: "Nothing is owed to this vendor. The whole amount is kept as an advance.",
-    accent: "#0F78FF", endpoint: "/finance/vendor-payments", openPath: "/finance/open-bills", detail: "/finance/vendor-payments/",
-    listKey: "finance-vendor-payments", openKey: "finance-open-bills",
+    title: "Voucher · New Vendor Payment", party: "Vendor", partyPlaceholder: "Select vendor…", doc: "GRN",
+    amountLabel: "Amount paid", dateLabel: "Paid on", accountLabel: "Paid from",
+    credited: "Debit notes", paidLabel: "Paid", discount: "Discount", discountNote: "debit note",
+    save: "Save Payment", partyMissing: "Choose the vendor you paid.",
+    noDocs: "Nothing is owed to this vendor. The whole amount is kept as an advance.",
+    accent: "#0F78FF", endpoint: "/finance/vendor-payments", lines: "/finance/voucher/", preview: "/finance/vendor-payments/fifo-preview",
+    detail: "/finance/vendor-payments/", ageing: "/finance/payables", listKey: "finance-vendor-payments",
   },
 } as const;
 
+/** Every query the money pages read, to refresh after money moves. */
+export const MONEY_KEYS = ["finance-payments", "finance-vendor-payments", "money", "invoices", "invoice", "doc-invoice",
+  "purchase-entries", "grn", "finance-credit-notes", "finance-debit-notes", "finance-open-invoices", "finance-open-bills"];
+
 const n = (v: unknown) => Number(v ?? 0) || 0;
 const r2 = (v: number) => Math.round(v * 100) / 100;
+const keyOf = (r: BillRow) => r.id ?? "opening";
 
-/** Spread an amount over open documents, oldest first. */
-function autoApply(amount: number, docs: OpenDoc[]): Record<string, string> {
-  let left = amount;
-  const out: Record<string, string> = {};
-  for (const d of docs) {
-    if (left <= 0) break;
-    const take = r2(Math.min(left, d.balance));
-    if (take > 0) { out[d.id] = String(take); left = r2(left - take); }
-  }
-  return out;
-}
-
-/** Record money received from a customer (receipt) or paid to a vendor, and
- *  apply it to their open invoices / GRNs oldest first; the rest is an advance. */
-export function SettlePaymentModal({ kind, onClose }: { kind: Kind; onClose: () => void }) {
-  const cfg = CONFIG[kind];
+/** Bill to Bill (receipt) or Voucher (vendor payment): money in or out,
+ *  spread over the party's opening balance and open bills oldest first.
+ *  Every line can be changed; a discount closes a bill with a credit or
+ *  debit note; what isn't applied stays as an advance. */
+export function SettlePaymentModal({ kind, onClose, partyId: initialParty = "" }: { kind: Kind; onClose: () => void; partyId?: string }) {
+  const cfg = MONEY_CONFIG[kind];
   const qc = useQueryClient();
   const router = useRouter();
-  const [partyId, setPartyId] = useState("");
+  const [partyId, setPartyId] = useState(initialParty);
   const [paymentDate, setPaymentDate] = useState(localToday());
   const [amount, setAmount] = useState("");
   const [mode, setMode] = useState("neft");
+  const [accountId, setAccountId] = useState<string | null>(null);   // null: the default for the mode
   const [reference, setReference] = useState("");
-  const [bank, setBank] = useState("");
   const [notes, setNotes] = useState("");
-  const [applied, setApplied] = useState<Record<string, string>>({});
+  const [toPay, setToPay] = useState<Record<string, string>>({});
+  const [disc, setDisc] = useState<Record<string, string>>({});
+  const [remark, setRemark] = useState<Record<string, string>>({});
   const [manual, setManual] = useState(false);
   const [error, setError] = useState("");
 
-  // Parties: everyone the user may list, plus anyone with money open.
   const { data: parties } = useQuery({
     queryKey: kind === "receipt" ? ["customers-list", "all"] : ["vendors-list", "all"],
     queryFn: async () => kind === "receipt"
@@ -86,67 +99,90 @@ export function SettlePaymentModal({ kind, onClose }: { kind: Kind; onClose: () 
       : (await fetchAll<{ id: string; name: string }>("/purchase/vendors")).map((v) => ({ id: v.id, name: v.name })),
     retry: false,
   });
-  const { data: allOpen } = useQuery({
-    queryKey: [cfg.openKey],
-    queryFn: async (): Promise<OpenDoc[]> => {
-      const rows = (await api.get(cfg.openPath)).data.data as Record<string, string | null>[];
-      return rows.map((r) => kind === "receipt"
-        ? { id: r.id!, number: r.invoice_number!, partyId: r.customer_id!, partyName: r.customer_name, date: r.invoice_date!, extra: r.due_date ? formatDate(r.due_date) : null, total: n(r.total_amount), balance: n(r.balance_amount) }
-        : { id: r.id!, number: r.entry_number!, partyId: r.vendor_id!, partyName: r.vendor_name, date: r.entry_date!, extra: r.invoice_number, total: n(r.total_amount), balance: n(r.balance_amount) });
-    },
+  const { data: ageing } = useQuery({
+    queryKey: ["money", cfg.ageing],
+    queryFn: async () => (await api.get(cfg.ageing)).data.data as { party_id: string; party_name: string; outstanding: string }[],
+  });
+  const { data: accounts } = useQuery({
+    queryKey: ["bank-accounts"],
+    queryFn: async () => (await api.get("/admin/bank-accounts")).data.data as Account[],
+  });
+  const { data: b2b, isLoading: linesLoading } = useQuery({
+    queryKey: ["money", cfg.lines, partyId],
+    queryFn: async () => (await api.get(`${cfg.lines}${partyId}`)).data.data as BillToBill,
+    enabled: !!partyId,
   });
 
   const partyOptions = useMemo(() => {
-    const owed = new Map<string, number>();
-    for (const d of allOpen ?? []) owed.set(d.partyId, (owed.get(d.partyId) ?? 0) + d.balance);
+    const owed = new Map((ageing ?? []).map((a) => [a.party_id, n(a.outstanding)]));
     const names = new Map<string, string>();
     for (const p of parties ?? []) names.set(p.id, p.name);
-    for (const d of allOpen ?? []) if (!names.has(d.partyId)) names.set(d.partyId, d.partyName ?? "—");
+    for (const a of ageing ?? []) if (!names.has(a.party_id)) names.set(a.party_id, a.party_name);
     return Array.from(names, ([value, label]) => ({
       value, label, meta: owed.get(value) ? `${formatRupees(owed.get(value))} ${kind === "receipt" ? "due" : "owed"}` : undefined,
     })).sort((a, b) => a.label.localeCompare(b.label));
-  }, [parties, allOpen, kind]);
+  }, [parties, ageing, kind]);
 
-  const open = useMemo(() => (allOpen ?? []).filter((d) => d.partyId === partyId), [allOpen, partyId]);
+  const fits = useMemo(() => (accounts ?? []).filter((a) => a.is_active && (a.kind === "cash") === (mode === "cash")), [accounts, mode]);
+  const account = accountId === null
+    ? ((fits.find((a) => a.is_default) ?? fits[0])?.id ?? "")
+    : (fits.some((a) => a.id === accountId) ? accountId : "");
+
+  const rows = useMemo(() => b2b?.rows ?? [], [b2b]);
   const amt = n(amount);
+  const afterDate = (r: BillRow) => r.kind === "bill" && !!r.bill_date && !!paymentDate && r.bill_date > paymentDate;
 
-  // Until a line is edited by hand, the amount is applied oldest first.
-  useEffect(() => { if (!manual) setApplied(autoApply(amt, open)); }, [amt, open, manual]);
+  // Until a line is changed by hand, the server spreads the amount oldest first.
+  useEffect(() => {
+    if (manual || !partyId || !paymentDate) return;
+    if (!(amt > 0)) { setToPay({}); return; }
+    const t = setTimeout(async () => {
+      try {
+        const res = await api.post(cfg.preview, { party_id: partyId, amount: amt, payment_date: paymentDate });
+        const lines = res.data.data.lines as { id: string | null; take: string }[];
+        setToPay(Object.fromEntries(lines.filter((l) => n(l.take) > 0).map((l) => [l.id ?? "opening", String(n(l.take))])));
+      } catch { /* the grid stays as it is; Save shows any problem */ }
+    }, 250);
+    return () => clearTimeout(t);
+  }, [amt, partyId, paymentDate, manual, cfg.preview, b2b]);
 
-  const appliedTotal = r2(open.reduce((t, d) => t + n(applied[d.id]), 0));
-  const advance = r2(amt - appliedTotal);
+  const paidTotal = r2(rows.reduce((t, r) => t + n(toPay[keyOf(r)]), 0));
+  const discTotal = r2(rows.reduce((t, r) => t + n(disc[keyOf(r)]), 0));
+  const advance = r2(amt - paidTotal);
 
   const problem = (() => {
     if (!partyId) return cfg.partyMissing;
     if (!paymentDate) return "Enter the payment date.";
     if (!(amt > 0)) return `Enter the ${cfg.amountLabel.toLowerCase()}.`;
-    for (const d of open) {
-      const v = applied[d.id];
-      if (v === undefined || v === "") continue;
-      const x = n(v);
-      if (x < 0) return `${d.number}: enter 0 or more.`;
-      if (x > d.balance) return `${cfg.doc} ${d.number} has only ${formatRupees(d.balance)} left to pay, but ${formatRupees(x)} was applied.`;
-      if (x > 0 && d.date > paymentDate) return `${cfg.doc} ${d.number} is dated after this payment, so it can't be settled by it.`;
+    for (const r of rows) {
+      const p = n(toPay[keyOf(r)]), d = n(disc[keyOf(r)]);
+      if (p < 0 || d < 0) return `${r.number}: enter 0 or more.`;
+      if (p + d > n(r.balance) + 0.001) return `${r.number} has only ${formatRupees(r.balance)} left, but ${formatRupees(p + d)} was applied.`;
+      if ((p > 0 || d > 0) && afterDate(r)) return `${cfg.doc} ${r.number} is dated after this payment, so it can't be settled by it.`;
     }
-    if (appliedTotal > amt) return `${formatRupees(appliedTotal)} is applied, more than the ${formatRupees(amt)} ${kind === "receipt" ? "received" : "paid"}.`;
+    if (paidTotal > amt + 0.001) return `${formatRupees(paidTotal)} is applied, more than the ${formatRupees(amt)} ${kind === "receipt" ? "received" : "paid"}.`;
     return "";
   })();
 
   const mut = useMutation({
-    mutationFn: () => api.post(cfg.endpoint, {
-      ...(kind === "receipt" ? { customer_id: partyId } : { vendor_id: partyId }),
-      payment_date: paymentDate,
-      amount: amt,
-      payment_mode: mode,
-      reference: reference.trim() || null,
-      bank_account: bank.trim() || null,
-      notes: notes.trim() || null,
-      allocations: open.filter((d) => n(applied[d.id]) > 0).map((d) => kind === "receipt"
-        ? { invoice_id: d.id, allocated_amount: n(applied[d.id]) }
-        : { purchase_entry_id: d.id, allocated_amount: n(applied[d.id]) }),
-    }),
+    mutationFn: () => {
+      const extra = rows.filter((r) => remark[keyOf(r)]?.trim()).map((r) => `${r.number}: ${remark[keyOf(r)].trim()}`);
+      return api.post(cfg.endpoint, {
+        ...(kind === "receipt" ? { customer_id: partyId } : { vendor_id: partyId }),
+        payment_date: paymentDate,
+        amount: amt,
+        payment_mode: mode,
+        reference: reference.trim() || null,
+        bank_account_id: account || null,
+        notes: [notes.trim(), ...extra].filter(Boolean).join("\n") || null,
+        allocations: rows.filter((r) => n(toPay[keyOf(r)]) > 0 || n(disc[keyOf(r)]) > 0).map((r) => r.kind === "opening"
+          ? { kind: "opening", allocated_amount: n(toPay[keyOf(r)]) }
+          : { kind: "bill", ...(kind === "receipt" ? { invoice_id: r.id } : { purchase_entry_id: r.id }),
+              allocated_amount: n(toPay[keyOf(r)]), discount_amount: n(disc[keyOf(r)]) }),
+      });
+    },
     onSuccess: (res) => {
-      for (const key of [cfg.listKey, cfg.openKey, "invoices", "doc-invoice", "purchase-entries", "grn"]) qc.invalidateQueries({ queryKey: [key] });
+      for (const key of MONEY_KEYS) qc.invalidateQueries({ queryKey: [key] });
       onClose();
       const id = res.data?.data?.id;
       if (id) router.push(`${cfg.detail}${id}`);
@@ -155,23 +191,26 @@ export function SettlePaymentModal({ kind, onClose }: { kind: Kind; onClose: () 
   });
 
   const inputCls = "mt-1 w-full rounded border border-input bg-background px-3 py-1.5 text-sm focus:outline-none focus:ring-2 focus:ring-ring";
+  const cellInput = (bad: boolean) =>
+    `w-full rounded border bg-background px-1.5 py-1 text-xs text-right focus:outline-none focus:ring-1 focus:ring-ring disabled:opacity-40 ${bad ? "border-destructive" : "border-input"}`;
 
   return (
-    <ModalShell onClose={onClose} maxWidth="max-w-2xl">
+    <ModalShell onClose={onClose} maxWidth="max-w-6xl">
       <div className="flex items-center justify-between px-5 py-4 border-b">
         <h2 className="font-semibold text-base">{cfg.title}</h2>
         <button onClick={onClose} aria-label="Close" className="text-muted-foreground hover:text-foreground"><X className="h-4 w-4" /></button>
       </div>
-      <form className="p-5 space-y-4" onSubmit={(e) => { e.preventDefault(); setError(""); if (!problem) mut.mutate(); }}>
-        <div className="grid grid-cols-2 gap-3">
-          <div className="col-span-2">
+      <form aria-label={cfg.title} className="p-5 space-y-4" onSubmit={(e) => { e.preventDefault(); setError(""); if (!problem) mut.mutate(); }}>
+        <div className="grid grid-cols-2 md:grid-cols-4 gap-3">
+          <div className="col-span-2" aria-label={cfg.party}>
             <label className="text-xs font-medium text-muted-foreground">{cfg.party} *</label>
             <SearchableSelect
               value={partyId}
-              onChange={(v) => { setPartyId(v); setManual(false); setError(""); }}
+              onChange={(v) => { setPartyId(v); setManual(false); setDisc({}); setRemark({}); setError(""); }}
               placeholder={cfg.partyPlaceholder}
               accent={cfg.accent}
               options={partyOptions}
+              clearable
             />
           </div>
           <div>
@@ -183,59 +222,104 @@ export function SettlePaymentModal({ kind, onClose }: { kind: Kind; onClose: () 
             <input id="pm-amount" aria-label={cfg.amountLabel} type="number" min="0" step="0.01" value={amount}
               onChange={(e) => setAmount(e.target.value)} className={`${inputCls} text-right`} />
           </div>
-          <div>
+          <div aria-label="Mode">
             <label className="text-xs font-medium text-muted-foreground">Mode</label>
             <SearchableSelect value={mode} onChange={(v) => setMode(v || "neft")} options={PAYMENT_MODES} accent={cfg.accent} clearable={false} />
           </div>
-          <div>
-            <label className="text-xs font-medium text-muted-foreground" htmlFor="pm-ref">Reference (UTR / cheque no.)</label>
-            <input id="pm-ref" value={reference} onChange={(e) => setReference(e.target.value)} maxLength={100} className={inputCls} />
+          <div aria-label={cfg.accountLabel}>
+            <label className="text-xs font-medium text-muted-foreground">{cfg.accountLabel}</label>
+            <SearchableSelect
+              value={account}
+              onChange={(v) => setAccountId(v)}
+              options={fits.map((a) => ({ value: a.id, label: a.name, meta: a.kind === "cash" ? "Cash" : "Bank" }))}
+              placeholder={fits.length ? "Select account…" : mode === "cash" ? "No cash account" : "No bank account"}
+              accent={cfg.accent}
+              clearable
+            />
           </div>
           <div className="col-span-2">
-            <label className="text-xs font-medium text-muted-foreground" htmlFor="pm-bank">{cfg.bankLabel}</label>
-            <input id="pm-bank" value={bank} onChange={(e) => setBank(e.target.value)} maxLength={100} className={inputCls} />
+            <label className="text-xs font-medium text-muted-foreground" htmlFor="pm-ref">Reference (UTR / cheque no.)</label>
+            <input id="pm-ref" value={reference} onChange={(e) => setReference(e.target.value)} maxLength={100} className={inputCls} />
           </div>
         </div>
 
         {partyId && (
           <div>
             <div className="flex items-center justify-between">
-              <span className="text-xs font-medium text-muted-foreground">Apply to {cfg.docs} (oldest first)</span>
+              <span className="text-xs font-medium text-muted-foreground">
+                Pending bills, oldest first{b2b ? ` · outstanding ${formatRupees(b2b.outstanding)}` : ""}
+                {b2b && n(b2b.advances) > 0 ? ` · earlier advances ${formatRupees(b2b.advances)}` : ""}
+              </span>
               {manual && (
-                <button type="button" className="text-xs text-primary hover:underline" onClick={() => setManual(false)}>Apply oldest first again</button>
+                <button type="button" className="text-xs text-primary hover:underline" onClick={() => { setManual(false); setDisc({}); }}>
+                  Auto-fill oldest first
+                </button>
               )}
             </div>
-            {open.length === 0 ? (
+            {linesLoading ? (
+              <p className="text-xs text-muted-foreground mt-2">Loading bills…</p>
+            ) : rows.length === 0 ? (
               <p className="text-xs text-muted-foreground mt-2">{cfg.noDocs}</p>
             ) : (
-              <div className="border rounded mt-2">
-                <table className="w-full text-xs">
+              <div className="border rounded mt-2 overflow-x-auto">
+                <table className="w-full text-xs" aria-label="Pending bills">
                   <thead className="bg-muted/50">
                     <tr>
-                      <th className="text-left px-2 py-1.5 font-medium">{cfg.doc}</th>
+                      <th className="text-left px-2 py-1.5 font-medium">Bill No.</th>
                       <th className="text-left px-2 py-1.5 font-medium">Date</th>
-                      <th className="text-left px-2 py-1.5 font-medium">{cfg.extraHeader}</th>
-                      <th className="text-right px-2 py-1.5 font-medium">Total</th>
+                      <th className="text-left px-2 py-1.5 font-medium">Due</th>
+                      <th className="text-right px-2 py-1.5 font-medium">Amount</th>
+                      <th className="text-right px-2 py-1.5 font-medium">{cfg.credited}</th>
+                      <th className="text-right px-2 py-1.5 font-medium">{cfg.paidLabel}</th>
                       <th className="text-right px-2 py-1.5 font-medium">Balance</th>
-                      <th className="text-right px-2 py-1.5 font-medium w-28">Apply</th>
+                      <th className="text-right px-2 py-1.5 font-medium w-28">To pay</th>
+                      <th className="text-right px-2 py-1.5 font-medium w-24">{cfg.discount}</th>
+                      <th className="text-right px-2 py-1.5 font-medium">Current balance</th>
+                      <th className="text-left px-2 py-1.5 font-medium w-36">Remark</th>
                     </tr>
                   </thead>
                   <tbody>
-                    {open.map((d) => {
-                      const v = applied[d.id] ?? "";
-                      const over = v !== "" && (n(v) > d.balance || n(v) < 0);
+                    {rows.map((r) => {
+                      const k = keyOf(r);
+                      const p = toPay[k] ?? "", d = disc[k] ?? "";
+                      const bad = n(p) + n(d) > n(r.balance) + 0.001 || n(p) < 0 || n(d) < 0;
+                      const late = afterDate(r);
+                      const left = r2(n(r.balance) - n(p) - n(d));
                       return (
-                        <tr key={d.id} className="border-t">
-                          <td className="px-2 py-1 font-medium">{d.number}</td>
-                          <td className="px-2 py-1">{formatDate(d.date)}</td>
-                          <td className="px-2 py-1">{d.extra ?? "—"}</td>
-                          <td className="px-2 py-1 text-right tabular-nums">{formatRupees(d.total)}</td>
-                          <td className="px-2 py-1 text-right tabular-nums">{formatRupees(d.balance)}</td>
+                        <tr key={k} className="border-t">
+                          <td className="px-2 py-1 font-medium">
+                            {r.number}
+                            {r.reference && <span className="block text-[10px] text-muted-foreground">Bill {r.reference}</span>}
+                          </td>
+                          <td className="px-2 py-1">{r.bill_date ? formatDate(r.bill_date) : "—"}</td>
                           <td className="px-2 py-1">
-                            <input type="number" min="0" step="0.01" value={v}
-                              aria-label={`Apply to ${d.number}`} aria-invalid={over || undefined}
-                              onChange={(e) => { setManual(true); setApplied((m) => ({ ...m, [d.id]: e.target.value })); }}
-                              className={`w-full rounded border bg-background px-1.5 py-1 text-xs text-right focus:outline-none focus:ring-1 focus:ring-ring ${over ? "border-destructive" : "border-input"}`} />
+                            {r.due_date ? formatDate(r.due_date) : "—"}
+                            {r.overdue_days > 0 && <span className="block text-[10px] text-destructive">{r.overdue_days} days overdue</span>}
+                          </td>
+                          <td className="px-2 py-1 text-right tabular-nums">{formatRupees(r.amount)}</td>
+                          <td className="px-2 py-1 text-right tabular-nums">{n(r.credited) ? formatRupees(r.credited) : "—"}</td>
+                          <td className="px-2 py-1 text-right tabular-nums">{n(r.paid) ? formatRupees(r.paid) : "—"}</td>
+                          <td className="px-2 py-1 text-right tabular-nums">{formatRupees(r.balance)}</td>
+                          <td className="px-2 py-1">
+                            <input type="number" min="0" step="0.01" value={p} disabled={late}
+                              title={late ? "Dated after this payment" : undefined}
+                              aria-label={`To pay on ${r.number}`} aria-invalid={bad || undefined}
+                              onChange={(e) => { setManual(true); setToPay((m) => ({ ...m, [k]: e.target.value })); }}
+                              className={cellInput(bad)} />
+                          </td>
+                          <td className="px-2 py-1">
+                            {r.kind === "opening" ? <span className="block text-right text-muted-foreground">—</span> : (
+                              <input type="number" min="0" step="0.01" value={d} disabled={late}
+                                aria-label={`${cfg.discount} on ${r.number}`} aria-invalid={bad || undefined}
+                                onChange={(e) => { setManual(true); setDisc((m) => ({ ...m, [k]: e.target.value })); }}
+                                className={cellInput(bad)} />
+                            )}
+                          </td>
+                          <td className={`px-2 py-1 text-right tabular-nums ${left < 0 ? "text-destructive" : ""}`}>{formatRupees(left)}</td>
+                          <td className="px-2 py-1">
+                            <input value={remark[k] ?? ""} maxLength={200} aria-label={`Remark on ${r.number}`}
+                              onChange={(e) => setRemark((m) => ({ ...m, [k]: e.target.value }))}
+                              className="w-full rounded border border-input bg-background px-1.5 py-1 text-xs focus:outline-none focus:ring-1 focus:ring-ring" />
                           </td>
                         </tr>
                       );
@@ -244,8 +328,9 @@ export function SettlePaymentModal({ kind, onClose }: { kind: Kind; onClose: () 
                 </table>
               </div>
             )}
-            <div className="mt-2 flex justify-end gap-6 text-xs">
-              <span><span className="text-muted-foreground">Applied:</span> {formatRupees(appliedTotal)}</span>
+            <div className="mt-2 flex justify-end flex-wrap gap-6 text-xs" role="status" aria-label="Totals">
+              <span><span className="text-muted-foreground">Applied:</span> {formatRupees(paidTotal)}</span>
+              {discTotal > 0 && <span><span className="text-muted-foreground">{cfg.discount} ({cfg.discountNote}):</span> {formatRupees(discTotal)}</span>}
               <span><span className="text-muted-foreground">Advance (not applied):</span> {formatRupees(Math.max(advance, 0))}</span>
             </div>
           </div>
@@ -253,7 +338,7 @@ export function SettlePaymentModal({ kind, onClose }: { kind: Kind; onClose: () 
 
         <div>
           <label className="text-xs font-medium text-muted-foreground" htmlFor="pm-notes">Notes</label>
-          <textarea id="pm-notes" value={notes} onChange={(e) => setNotes(e.target.value)} rows={2} maxLength={5000}
+          <textarea id="pm-notes" value={notes} onChange={(e) => setNotes(e.target.value)} rows={2} maxLength={4000}
             className={`${inputCls} resize-none`} />
         </div>
         {problem && !error && <p className="text-xs text-muted-foreground">{problem}</p>}
