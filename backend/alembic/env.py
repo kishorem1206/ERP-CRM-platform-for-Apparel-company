@@ -33,7 +33,14 @@ def run_migrations_offline() -> None:
 
 
 def do_run_migrations(connection):
-    context.configure(connection=connection, target_metadata=target_metadata)
+    # The old instance keeps serving while a deploy migrates. Wait only briefly
+    # for a table lock (then fail, and start.sh retries) instead of queueing
+    # live queries behind an ALTER, and commit each migration on its own so a
+    # run never holds locks on many tables at once (which deadlocked 095 on
+    # the 2026-12-21 deploy) and a retry resumes after the last one that worked.
+    connection.exec_driver_sql(f"SET lock_timeout = '{os.environ.get('MIGRATION_LOCK_TIMEOUT', '10s')}'")
+    connection.commit()
+    context.configure(connection=connection, target_metadata=target_metadata, transaction_per_migration=True)
     with context.begin_transaction():
         context.run_migrations()
 

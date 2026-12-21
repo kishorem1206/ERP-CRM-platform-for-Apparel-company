@@ -8,7 +8,20 @@ set -euo pipefail
 cd /app/backend
 
 echo "[start] applying database migrations"
-python -m alembic upgrade head
+# A migration can lose a lock race with the instance still serving traffic
+# (lock timeout or deadlock). Each migration commits on its own, so a retry
+# carries on from where the last attempt stopped.
+for attempt in 1 2 3 4 5; do
+    if python -m alembic upgrade head; then
+        break
+    fi
+    if [ "$attempt" -eq 5 ]; then
+        echo "[start] migrations failed after $attempt attempts"
+        exit 1
+    fi
+    echo "[start] migration attempt $attempt failed; retrying in $((attempt * 5))s"
+    sleep $((attempt * 5))
+done
 
 echo "[start] ensuring base permissions/master data (idempotent)"
 python -m app.db.seed
