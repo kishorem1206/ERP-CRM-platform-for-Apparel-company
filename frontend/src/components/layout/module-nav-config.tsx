@@ -67,8 +67,8 @@ export const MODULE_NAV: ModuleNavEntry[] = [
     items: [
       { label: "Customers", href: "/sales/customers", icon: Users, group: "B2B", permission: "sales.view" },
       { label: "Quotations", href: "/sales/quotations", icon: FileText, group: "B2B", permission: "sales.view" },
-      { label: "Sales Orders", href: "/sales/orders", icon: ShoppingCart, group: "B2B", permission: "sales.view" },
-      { label: "Delivery Challans", href: "/sales/deliveries", icon: Truck, group: "B2B", permission: "sales.view" },
+      { label: "Order Forms", href: "/sales/orders", icon: ShoppingCart, group: "B2B", permission: "sales.view" },
+      { label: "Packing Lists", href: "/sales/deliveries", icon: Truck, group: "B2B", permission: "sales.view" },
       { label: "Returns", href: "/sales/returns", icon: FileMinus, group: "B2B", permission: "sales.view" },
       { label: "Invoices", href: "/sales/invoices", icon: Receipt, group: "B2B", permission: "sales.view" },
       { label: "Price Lists", href: "/sales/price-lists", icon: Tag, group: "B2B", permission: "sales.view" },

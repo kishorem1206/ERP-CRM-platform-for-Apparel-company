@@ -22,6 +22,7 @@ interface InvoiceDetail {
   cgst_amount: string;
   sgst_amount: string;
   igst_amount: string;
+  round_off?: string;
   total_amount: string;
   paid_amount: string;
   balance_amount: string;
@@ -83,6 +84,7 @@ export default function Page() {
                   <span><span className="text-muted-foreground">CGST:</span> {formatRupees(data.cgst_amount)}</span>
                   <span><span className="text-muted-foreground">SGST:</span> {formatRupees(data.sgst_amount)}</span>
                 </>}
+            {Number(data.round_off ?? 0) !== 0 && <span><span className="text-muted-foreground">Round off:</span> {formatRupees(data.round_off)}</span>}
             {overdue && <span className="text-destructive font-medium">Overdue since {fmtDate(data.due_date)}</span>}
             {data.notes && <span className="basis-full text-muted-foreground whitespace-pre-line">{data.notes}</span>}
           </div>

@@ -20,7 +20,7 @@ from app.models.purchase import (
 from app.models.sales import (
     Customer, CustomerAddress, CustomerContact, PriceList, PriceListItem,
     Quotation, QuotationItem,
-    SalesOrder, SalesOrderItem,
+    SalesOrder, SalesOrderCharge, SalesOrderItem,
     Delivery, DeliveryItem, Invoice,
 )
 from app.models.production import (
@@ -62,7 +62,7 @@ __all__ = [
     "PurchaseEntry", "PurchaseEntryItem",
     "Customer", "CustomerAddress", "CustomerContact", "PriceList", "PriceListItem",
     "Quotation", "QuotationItem",
-    "SalesOrder", "SalesOrderItem",
+    "SalesOrder", "SalesOrderCharge", "SalesOrderItem",
     "Delivery", "DeliveryItem", "Invoice",
     "Style", "SizeChart", "SizeChartItem", "StyleSize", "StyleColour", "StyleYarn", "StyleFabric",
     "ProcessMaster", "StyleProcess", "StyleSubProcess", "StyleTrim", "StyleTrimSize", "StylePackingMaterial", "StylePackingMaterialSize",

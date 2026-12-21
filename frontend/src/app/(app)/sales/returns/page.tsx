@@ -144,9 +144,9 @@ function AddReturnModal({ returns, onClose }: { returns: SalesReturn[]; onClose:
   const chosen = items.filter((it) => Number(itemQtys[it.id] ?? 0) > 0);
 
   const problem = (() => {
-    if (!deliveryId) return "Choose the delivery challan the goods came back from.";
+    if (!deliveryId) return "Choose the packing list the goods came back from.";
     if (!returnDate) return "Enter the return date.";
-    if (detail && returnDate < detail.delivery_date) return `The return date can't be before the challan date (${formatDate(detail.delivery_date)}).`;
+    if (detail && returnDate < detail.delivery_date) return `The return date can't be before the packing list date (${formatDate(detail.delivery_date)}).`;
     for (const it of items) {
       const raw = itemQtys[it.id];
       if (raw === undefined || raw === "") continue;
@@ -198,16 +198,16 @@ function AddReturnModal({ returns, onClose }: { returns: SalesReturn[]; onClose:
       >
         <div className="grid grid-cols-2 gap-3">
           <div className="col-span-2">
-            <label className="text-xs font-medium text-muted-foreground">Delivery Challan *</label>
+            <label className="text-xs font-medium text-muted-foreground">Packing List *</label>
             <SearchableSelect
               value={deliveryId}
               onChange={(v) => { setDeliveryId(v); setItemQtys({}); setItemDisposition({}); setError(""); }}
-              placeholder="Select delivery challan…"
+              placeholder="Select packing list…"
               accent={TEAL}
               options={options}
             />
             {challans && options.length === 0 && (
-              <p className="mt-1 text-xs text-muted-foreground">No challans have anything left to return.</p>
+              <p className="mt-1 text-xs text-muted-foreground">No packing lists have anything left to return.</p>
             )}
           </div>
           <div>
@@ -225,7 +225,7 @@ function AddReturnModal({ returns, onClose }: { returns: SalesReturn[]; onClose:
         {deliveryId && (
           <div>
             <span className="text-xs font-medium text-muted-foreground">
-              Items on {detail?.delivery_number ?? "the challan"}{detail?.customer_name ? ` · ${detail.customer_name}` : ""}
+              Items on {detail?.delivery_number ?? "the packing list"}{detail?.customer_name ? ` · ${detail.customer_name}` : ""}
             </span>
             {detailLoading ? (
               <p className="text-xs text-muted-foreground mt-2">Loading items…</p>

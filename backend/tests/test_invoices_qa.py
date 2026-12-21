@@ -48,7 +48,7 @@ def test_invoice_bills_goods_once(monkeypatch):
         cust, other = await customer("I", "QA INV"), await customer("O", "QA OTH")
 
         async def order(q=4, disc=0):
-            r = await c.post(f"{API}/sales/orders", headers=h, json={"customer_id": cust, "order_date": TODAY, "items": [
+            r = await c.post(f"{API}/sales/orders", headers=h, json={"customer_id": cust, "order_date": TODAY, "customer_po_number": f"PO-{uuid.uuid4().hex[:8]}", "items": [
                 {"product_id": str(product), "variant_id": str(variant), "unit_id": str(unit), "quantity": q,
                  "unit_price": 200, "discount_pct": disc, "gst_rate": 5}]})
             assert r.status_code == 201, r.text

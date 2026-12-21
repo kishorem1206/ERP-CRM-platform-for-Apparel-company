@@ -1,6 +1,12 @@
 "use client";
-import { ReactNode, useEffect, useState } from "react";
+import { ReactNode, useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
+
+// Open modals, oldest first. Only the newest one answers Escape, so closing a
+// dialog opened from another (e.g. "Select products" over an order form)
+// doesn't close the one underneath too.
+const openModals: number[] = [];
+let nextModalId = 0;
 
 export function ModalShell({
   children,
@@ -12,16 +18,23 @@ export function ModalShell({
   onClose?: () => void;
 }) {
   const [mounted, setMounted] = useState(false);
+  const id = useRef(0);
 
   useEffect(() => {
     setMounted(true);
-    return () => setMounted(false);
+    id.current = ++nextModalId;
+    openModals.push(id.current);
+    return () => {
+      setMounted(false);
+      const at = openModals.indexOf(id.current);
+      if (at >= 0) openModals.splice(at, 1);
+    };
   }, []);
 
   useEffect(() => {
     if (!onClose) return;
     const handler = (e: KeyboardEvent) => {
-      if (e.key === "Escape") onClose();
+      if (e.key === "Escape" && openModals[openModals.length - 1] === id.current) onClose();
     };
     window.addEventListener("keydown", handler);
     return () => window.removeEventListener("keydown", handler);

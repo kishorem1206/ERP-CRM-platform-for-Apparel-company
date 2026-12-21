@@ -22,6 +22,7 @@ ENTITY_FIELDS = {
     "fabric_production": "production_id",
     "production_lot": "production_lot_id",
     "production_stage": "stage_id",
+    "sales_order": "sales_order_id",
 }
 
 

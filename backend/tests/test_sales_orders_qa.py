@@ -27,7 +27,8 @@ def test_sales_order_rules_edit_cancel():
 
         def body(line=None, **head):
             ln = {"product_id": str(pv[0]), "unit_id": str(unit), "quantity": 3, "unit_price": 100, "gst_rate": 5, **(line or {})}
-            return {"customer_id": cust, "order_date": "2026-12-16", "items": [ln], **head}
+            return {"customer_id": cust, "order_date": "2026-12-16", "customer_po_number": f"PO-{uuid.uuid4().hex[:8]}",
+                    "items": [ln], **head}
 
         bad_lines = [{"quantity": 0}, {"quantity": -2}, {"unit_price": -5}, {"discount_pct": 150},
                      {"discount_pct": -1}, {"gst_rate": 150}, {"gst_rate": -5}, {"hsn_code": "9" * 30}]

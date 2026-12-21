@@ -87,8 +87,11 @@ async function fetchAllLots(status: string): Promise<Lot[]> {
   return rows;
 }
 
-function AddLotModal({ onClose }: { onClose: () => void }) {
+interface LotPlan { soId: string; productId: string }
+
+function AddLotModal({ onClose, plan }: { onClose: () => void; plan?: LotPlan | null }) {
   const qc = useQueryClient();
+  const router = useRouter();
   const [styleId, setStyleId] = useState("");
   const [customerId, setCustomerId] = useState("");
   const [orderRef, setOrderRef] = useState("");
@@ -103,10 +106,46 @@ function AddLotModal({ onClose }: { onClose: () => void }) {
   const [sizeRows, setSizeRows] = useState<LotSizeRow[]>([]);
   const [error, setError] = useState("");
 
+  // "Plan production" on an order form: the order form, its customer, due
+  // date and buyer PO, the product's style and the short pieces by size.
+  const { data: planOrder } = useQuery({
+    queryKey: ["lot-plan-order", plan?.soId],
+    queryFn: async () => (await api.get(`/sales/orders/${plan!.soId}`)).data.data as {
+      id: string; order_number: string; customer_po_number: string | null; customer_id: string; customer_name: string | null; expected_delivery: string | null;
+    },
+    enabled: !!plan,
+  });
+  const { data: planShort } = useQuery({
+    queryKey: ["lot-plan-shortage", plan?.soId],
+    queryFn: async () => (await api.get(`/sales/orders/${plan!.soId}/shortage`)).data.data as {
+      products: { product_id: string; short: string; style_id: string | null; style_name: string | null; sizes: { size_id: string; short: string }[] }[];
+    },
+    enabled: !!plan,
+  });
+  const planProduct = planShort?.products.find((p) => p.product_id === plan?.productId);
+  const [planApplied, setPlanApplied] = useState(false);
+  useEffect(() => {
+    if (!plan || planApplied || !planOrder || !planShort) return;
+    setPlanApplied(true);
+    setCustomerId(planOrder.customer_id);
+    setOrderRef(planOrder.customer_po_number || planOrder.order_number);
+    if (planOrder.expected_delivery) setDeliveryDate(planOrder.expected_delivery);
+    if (!planProduct) return;
+    if (planProduct.style_id) setStyleId(planProduct.style_id);
+    setPlannedQty(String(Math.ceil(Number(planProduct.short))));
+    setSizeRows(planProduct.sizes.map((x) => ({ size_id: x.size_id, qty: String(Math.ceil(Number(x.short))) })));
+  }, [plan, planApplied, planOrder, planShort, planProduct]);
+
   const { data: styles } = useQuery({
     queryKey: ["styles-list"],
     queryFn: async () => (await api.get("/production/styles")).data.data ?? [],
   });
+  // A planned lot takes the style's pieces per box, as picking the style does.
+  useEffect(() => {
+    if (!plan || !styleId || piecesPerBox) return;
+    const st = (styles ?? []).find((x: { id: string; pieces_per_box?: number | null }) => x.id === styleId);
+    if (st?.pieces_per_box) setPiecesPerBox(String(st.pieces_per_box));
+  }, [plan, styleId, styles, piecesPerBox]);
   const styleTargetPrice = (() => {
     const st = (styles ?? []).find((x: { id: string; target_price?: string | number | null }) => x.id === styleId);
     return st?.target_price != null ? Number(st.target_price) || null : null;
@@ -130,6 +169,7 @@ function AddLotModal({ onClose }: { onClose: () => void }) {
       api.post("/production/lots", {
         style_id: styleId || null,
         customer_id: customerId || null,
+        sales_order_id: plan?.soId || null,
         order_ref: orderRef || null,
         planned_qty: sizeRowsTotal(sizeRows) || parseInt(plannedQty) || 0,
         colour_id: colourId || null,
@@ -146,8 +186,10 @@ function AddLotModal({ onClose }: { onClose: () => void }) {
           party_vendor_id: c.cost_type === "agent_commission" && c.party_vendor_id ? c.party_vendor_id : undefined,
         })),
       }),
-    onSuccess: () => {
+    onSuccess: (res) => {
       qc.invalidateQueries({ queryKey: ["production-lots"] });
+      const id = res.data?.data?.id;
+      if (plan && id) { router.push(`/production/lots/${id}`); return; }
       onClose();
     },
     onError: (e: unknown) => setError(parseApiError(e, "Couldn't create the production lot")),
@@ -171,6 +213,16 @@ function AddLotModal({ onClose }: { onClose: () => void }) {
           className="p-5 space-y-3"
           onSubmit={(e) => { e.preventDefault(); setError(""); mut.mutate(); }}
         >
+          {plan && (
+            <div role="status" className="rounded-lg border border-[#0049A7]/30 bg-[#0049A7]/5 px-3 py-2 text-xs">
+              {!planOrder || !planShort ? "Loading the order form…"
+                : planProduct ? <>For order form <strong>{planOrder.customer_po_number || planOrder.order_number}</strong>
+                    {planOrder.customer_name ? ` (${planOrder.customer_name})` : ""}: {Number(planProduct.short)} pcs short
+                    {planProduct.style_name ? ` of ${planProduct.style_name}` : ""}. Change anything before saving.
+                    {!planProduct.style_id && " This product has no style yet: pick one."}</>
+                : <>Order form <strong>{planOrder.customer_po_number || planOrder.order_number}</strong> is no longer short of this product. The lot will still be linked to it.</>}
+            </div>
+          )}
           <div className="grid grid-cols-2 gap-3">
             <div>
               <label className="text-xs font-medium text-muted-foreground">Style</label>
@@ -210,6 +262,9 @@ function AddLotModal({ onClose }: { onClose: () => void }) {
                       value: c.id,
                       label: c.legal_name,
                     })),
+                    // The planned order form's customer, even past the first 200.
+                    ...(planOrder && !(customers ?? []).some((c: { id: string }) => c.id === planOrder.customer_id)
+                      ? [{ value: planOrder.customer_id, label: planOrder.customer_name ?? "Order form's customer" }] : []),
                   ]}
                 />
               </div>
@@ -261,6 +316,7 @@ function AddLotModal({ onClose }: { onClose: () => void }) {
           </div>
           <LotSizePlan
             styleId={styleId}
+            keepRowsForStyle={plan ? planProduct?.style_id ?? undefined : undefined}
             rows={sizeRows}
             onRowsChange={setSizeRows}
             plannedQty={plannedQty}
@@ -343,6 +399,14 @@ export default function ProductionLotsPage() {
   const [activeTab, setActiveTab] = useState("all");
   const [showAdd, setShowAdd] = useState(false);
   const [search, setSearch] = useState("");
+  const [plan, setPlan] = useState<LotPlan | null>(null);
+
+  // "Plan production" on an order form links here with ?plan_order=&product=.
+  useEffect(() => {
+    const q = new URLSearchParams(window.location.search);
+    const soId = q.get("plan_order"), productId = q.get("product");
+    if (soId && productId) { setPlan({ soId, productId }); setShowAdd(true); }
+  }, []);
 
   const { data, isLoading, isError, error, refetch } = useQuery({
     queryKey: ["production-lots", activeTab],
@@ -359,7 +423,10 @@ export default function ProductionLotsPage() {
 
   return (
     <div className="p-8 space-y-8">
-      {showAdd && <AddLotModal onClose={() => setShowAdd(false)} />}
+      {showAdd && <AddLotModal plan={plan} onClose={() => {
+        setShowAdd(false);
+        if (plan) { setPlan(null); router.replace("/production/lots"); }
+      }} />}
 
       {/* Page header */}
       <div className="flex items-start justify-between gap-4 flex-wrap">

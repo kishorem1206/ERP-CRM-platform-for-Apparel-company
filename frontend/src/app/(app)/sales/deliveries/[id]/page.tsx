@@ -1,13 +1,14 @@
 "use client";
 import Link from "next/link";
-import { useParams } from "next/navigation";
+import { useParams, useSearchParams } from "next/navigation";
 import { useState } from "react";
 import { useQuery } from "@tanstack/react-query";
-import { Printer } from "lucide-react";
+import { Printer, Receipt } from "lucide-react";
 import api from "@/lib/api";
 import { errorStatus, parseApiError, retryUnlessClientError } from "@/lib/api-error";
 import { downloadPackingSlip } from "@/components/sales/packing-slip";
 import { PdfDocumentPage, fmtDate } from "@/components/documents/pdf-document-page";
+import { Can } from "@/lib/permissions";
 
 interface DeliveryItem {
   id: string;
@@ -33,6 +34,10 @@ interface DeliveryDetail {
   delivery_number: string;
   sales_order_id: string;
   sales_order_number: string | null;
+  sales_order_po: string | null;
+  destination: string | null;
+  invoice_id: string | null;
+  invoice_number: string | null;
   carton_count: number | null;
   package_count: number | null;
   gross_weight: string | null;
@@ -57,7 +62,8 @@ const qty = (v: string | number) => Number(v).toLocaleString("en-IN", { maximumF
 
 export default function Page() {
   const { id } = useParams<{ id: string }>();
-  const [slipErr, setSlipErr] = useState("");
+  const printFailed = useSearchParams().get("print_error");
+  const [slipErr, setSlipErr] = useState(printFailed ? "The packing list was saved, but it could not be printed. Use Print Packing List to try again." : "");
   const [slipBusy, setSlipBusy] = useState(false);
   const { data, isLoading, isError, error, refetch } = useQuery({
     queryKey: ["doc-delivery", id],
@@ -67,27 +73,42 @@ export default function Page() {
 
   return (
     <PdfDocumentPage
-      title="Delivery challan"
+      title="Packing list"
       number={data?.delivery_number}
       status={data?.status}
       backHref="/sales/deliveries"
-      backLabel="Back to delivery challans"
+      backLabel="Back to packing lists"
       errorStatus={errorStatus(error)}
-      errorText={isError ? parseApiError(error, "This delivery challan could not be loaded.") : undefined}
+      errorText={isError ? parseApiError(error, "This packing list could not be loaded.") : undefined}
       onRetry={() => refetch()}
       actions={data && (
+        <>
+        {data.invoice_id ? (
+          <Link href={`/sales/invoices/${data.invoice_id}`}
+            className="inline-flex items-center gap-2 rounded-xl border border-input px-4 py-2 text-sm font-semibold hover:bg-muted">
+            <Receipt className="h-4 w-4" /> Invoice {data.invoice_number}
+          </Link>
+        ) : data.purpose === "sale" && (
+          <Can perm="sales.create">
+            <Link href={`/sales/invoices?delivery=${id}`}
+              className="inline-flex items-center gap-2 rounded-xl px-4 py-2 text-sm font-semibold text-white bg-[#0049A7] hover:opacity-90">
+              <Receipt className="h-4 w-4" /> Create Invoice
+            </Link>
+          </Can>
+        )}
         <button
           className="inline-flex items-center gap-2 rounded-xl border border-input px-4 py-2 text-sm font-semibold hover:bg-muted disabled:opacity-50"
           disabled={slipBusy}
           onClick={() => {
             setSlipErr(""); setSlipBusy(true);
             downloadPackingSlip(id, data.delivery_number)
-              .catch((e) => setSlipErr(parseApiError(e, "The packing slip could not be made.")))
+              .catch((e) => setSlipErr(parseApiError(e, "The packing list could not be made.")))
               .finally(() => setSlipBusy(false));
           }}
         >
-          <Printer className="h-4 w-4" /> {slipBusy ? "Preparing…" : "Packing Slip"}
+          <Printer className="h-4 w-4" /> {slipBusy ? "Preparing…" : "Print Packing List"}
         </button>
+        </>
       )}
       pdfPath={`/documents/deliveries/${id}/pdf`}
       pdfFields={[{ key: "dispatch_date", label: "Dispatch date" }]}
@@ -96,9 +117,11 @@ export default function Page() {
       error={isError}
       facts={[
         { label: "Customer", value: data?.customer_name },
-        { label: "Dispatch date", value: fmtDate(data?.delivery_date) },
+        { label: "Buyer PO", value: data?.sales_order_po },
+        { label: "Packing date", value: fmtDate(data?.delivery_date) },
         { label: "Purpose", value: data ? (PURPOSE_LABEL[data.purpose] ?? data.purpose) : null },
-        { label: "Transporter", value: data?.transporter },
+        { label: "Transport", value: data?.transporter },
+        { label: "Goods to", value: data?.destination },
         { label: "LR / Vehicle", value: [data?.lr_number, data?.vehicle_number].filter(Boolean).join(" · ") || null },
       ]}
       extra={
@@ -106,8 +129,8 @@ export default function Page() {
           <div className="space-y-4">
             {slipErr && <p role="alert" className="text-sm text-destructive">{slipErr}</p>}
             <div className="flex flex-wrap gap-x-6 gap-y-1 rounded-xl border border-border bg-card px-4 py-3 text-sm">
-              <span><span className="text-muted-foreground">Sales order:</span>{" "}
-                <Link href={`/sales/orders/${data.sales_order_id}`} className="text-primary hover:underline">{data.sales_order_number ?? "open"}</Link></span>
+              <span><span className="text-muted-foreground">Order form:</span>{" "}
+                <Link href={`/sales/orders/${data.sales_order_id}`} className="text-primary hover:underline">{data.sales_order_po || data.sales_order_number || "open"}</Link></span>
               {(data.carton_count != null || data.package_count != null) && (
                 <span><span className="text-muted-foreground">Packing:</span>{" "}
                   {[data.carton_count != null && `${data.carton_count} cartons`, data.package_count != null && `${data.package_count} packages`].filter(Boolean).join(", ")}</span>

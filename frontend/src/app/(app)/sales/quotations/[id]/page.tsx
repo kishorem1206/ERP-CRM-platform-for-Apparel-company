@@ -78,12 +78,15 @@ function ConvertModal({ q, onClose }: { q: Quotation; onClose: () => void }) {
   const router = useRouter();
   const [orderDate, setOrderDate] = useState(today() < q.quotation_date ? q.quotation_date : today());
   const [expected, setExpected] = useState("");
+  const [buyerPo, setBuyerPo] = useState("");
   const [err, setErr] = useState("");
   const problem = !orderDate ? "Pick the order date"
     : orderDate < q.quotation_date ? "The order date can't be before the quotation date"
-    : expected && expected < orderDate ? "Expected delivery can't be before the order date" : "";
+    : expected && expected < orderDate ? "Due date can't be before the order date" : "";
   const mut = useMutation({
-    mutationFn: () => api.post(`/sales/quotations/${q.id}/convert`, { order_date: orderDate, expected_delivery: expected || null }),
+    mutationFn: () => api.post(`/sales/quotations/${q.id}/convert`, {
+      order_date: orderDate, expected_delivery: expected || null, customer_po_number: buyerPo.trim() || null,
+    }),
     onMutate: () => setErr(""),
     onSuccess: (res) => {
       qc.invalidateQueries({ queryKey: ["doc-quotation", q.id] });
@@ -97,7 +100,7 @@ function ConvertModal({ q, onClose }: { q: Quotation; onClose: () => void }) {
   return (
     <ModalShell onClose={onClose}>
       <div className="flex items-center justify-between px-5 py-4 border-b">
-        <h2 className="font-semibold text-base">Convert {q.quotation_number} to a sales order</h2>
+        <h2 className="font-semibold text-base">Convert {q.quotation_number} to an order form</h2>
         <button onClick={onClose} aria-label="Close" className="text-muted-foreground hover:text-foreground"><X className="h-4 w-4" /></button>
       </div>
       <form className="p-5 space-y-4" onSubmit={(e) => { e.preventDefault(); if (!problem) mut.mutate(); }}>
@@ -111,15 +114,21 @@ function ConvertModal({ q, onClose }: { q: Quotation; onClose: () => void }) {
             <DatePicker value={orderDate} onChange={setOrderDate} required />
           </div>
           <div>
-            <label className="text-xs font-medium text-muted-foreground">Expected Delivery</label>
+            <label className="text-xs font-medium text-muted-foreground">Due Date</label>
             <DatePicker value={expected} onChange={setExpected} />
           </div>
+          <label className="col-span-2 block">
+            <span className="text-xs font-medium text-muted-foreground">Buyer PO No.</span>
+            <input value={buyerPo} maxLength={100} onChange={(e) => setBuyerPo(e.target.value)}
+              placeholder="The buyer's order number, if you have it"
+              className="mt-1 w-full rounded border border-input bg-background px-3 py-1.5 text-sm" />
+          </label>
         </div>
         {(problem || err) && <p className="text-xs text-destructive">{problem || err}</p>}
         <div className="flex justify-end gap-2">
           <button type="button" onClick={onClose} className="px-4 py-1.5 rounded border border-input text-sm hover:bg-muted">Cancel</button>
           <button type="submit" disabled={mut.isPending || !!problem} className="px-4 py-1.5 rounded bg-primary text-primary-foreground text-sm disabled:opacity-60">
-            {mut.isPending ? "Creating order…" : "Create Sales Order"}
+            {mut.isPending ? "Creating order…" : "Create Order Form"}
           </button>
         </div>
       </form>

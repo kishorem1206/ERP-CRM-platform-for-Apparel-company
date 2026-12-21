@@ -1,5 +1,5 @@
 "use client";
-import { useEffect } from "react";
+import { useEffect, useRef } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { AlertTriangle, CheckCircle2, X } from "lucide-react";
 import api from "@/lib/api";
@@ -28,9 +28,12 @@ export function sizeRowsPayload(rows: LotSizeRow[]) {
  * quantity, Planned Qty is their sum; with none, it is typed directly.
  */
 export function LotSizePlan({
-  styleId, rows, onRowsChange, plannedQty, onPlannedQtyChange,
+  styleId, rows, onRowsChange, plannedQty, onPlannedQtyChange, keepRowsForStyle,
 }: {
   styleId: string;
+  /** Rows the caller filled in for this style (a lot planned from an order
+   *  form's shortage): kept the first time that style loads, not reset. */
+  keepRowsForStyle?: string;
   rows: LotSizeRow[];
   onRowsChange: (rows: LotSizeRow[]) => void;
   plannedQty: string;
@@ -49,9 +52,11 @@ export function LotSizePlan({
   });
 
   // A new style choice resets the rows to that style's sizes.
+  const kept = useRef(false);
   useEffect(() => {
     if (!styleId) { onRowsChange([]); return; }
     if (!styleDetail) return;
+    if (!kept.current && keepRowsForStyle && styleId === keepRowsForStyle) { kept.current = true; return; }
     onRowsChange(styleDetail.sizes.map((s) => ({ size_id: s.size_id, qty: s.quantity != null ? String(Math.round(s.quantity)) : "" })));
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [styleId, styleDetail]);

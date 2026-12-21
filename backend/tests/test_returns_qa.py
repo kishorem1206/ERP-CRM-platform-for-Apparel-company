@@ -42,7 +42,7 @@ def test_return_takes_back_only_what_the_challan_sent():
             assert r.status_code == 201, r.text
             return r.json()["data"]["id"]
         cust, other = await customer("R"), await customer("O")
-        r = await c.post(f"{API}/sales/orders", headers=h, json={"customer_id": cust, "order_date": TODAY, "items": [
+        r = await c.post(f"{API}/sales/orders", headers=h, json={"customer_id": cust, "order_date": TODAY, "customer_po_number": f"PO-{uuid.uuid4().hex[:8]}", "items": [
             {"product_id": str(product), "variant_id": str(variant), "unit_id": str(unit), "quantity": 8, "unit_price": 100}]})
         assert r.status_code == 201, r.text
         so = r.json()["data"]

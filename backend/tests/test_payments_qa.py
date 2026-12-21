@@ -38,7 +38,7 @@ def test_receipt_applies_only_what_is_owed():
             return r.json()["data"]["id"]
 
         async def invoice(cust):  # 1 × ₹200 + 5% GST = ₹210
-            so = (await c.post(f"{API}/sales/orders", headers=h, json={"customer_id": cust, "order_date": TODAY, "items": [
+            so = (await c.post(f"{API}/sales/orders", headers=h, json={"customer_id": cust, "order_date": TODAY, "customer_po_number": f"PO-{uuid.uuid4().hex[:8]}", "items": [
                 {"product_id": str(product), "variant_id": str(variant), "unit_id": str(unit), "quantity": 1,
                  "unit_price": 200, "gst_rate": 5}]})).json()["data"]
             dc = (await c.post(f"{API}/sales/deliveries", headers=h, json={

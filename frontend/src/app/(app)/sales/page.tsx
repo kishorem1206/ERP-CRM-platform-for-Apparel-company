@@ -26,15 +26,15 @@ const CARDS = [
   {
     href: "/sales/orders",
     icon: ShoppingCart,
-    title: "Sales Orders",
-    description: "Confirmed orders — track status and delivery progress",
+    title: "Order Forms",
+    description: "Buyers' orders booked by their PO number — track packing and billing",
     accent: BLUE,
   },
   {
     href: "/sales/deliveries",
     icon: Truck,
-    title: "Delivery Challans",
-    description: "Dispatch goods and record inventory outflow",
+    title: "Packing Lists",
+    description: "Pack what is ready from open order forms, print and send",
     accent: TEAL,
   },
   {

@@ -41,7 +41,7 @@ OWNER: dict[str, str] = {
         "lot_dispatch_lines", "lot_dispatches", "lot_material_allocations", "material_issues", "notifications", "payments", "price_lists", "process_masters",
         "production_lots", "production_mistake_logs", "production_outputs", "production_stage_sub_processes", "products", "purchase_entries",
         "purchase_orders", "quotations", "retail_coupons", "retail_customers", "retail_estimates", "retail_invoices",
-        "retail_payments", "retail_returns", "roles", "sales_orders", "sales_returns", "size_charts", "sizes",
+        "retail_payments", "retail_returns", "roles", "sales_order_charges", "sales_orders", "sales_returns", "size_charts", "sizes",
         "style_images", "style_parts", "styles", "sub_categories", "units", "users", "vendor_payments", "vendor_types",
         "vendors", "warehouses", "whatsapp_automation_rules", "whatsapp_contacts", "whatsapp_messages",
         "whatsapp_templates",
@@ -160,6 +160,7 @@ FIELD_TABLES: dict[str, tuple[str, ...]] = {
     "row_id": ("fabric_production_knitting", "fabric_production_compacting", "fabric_production_po_yarns"),
     "rule_id": ("crm_lead_assignment_rules", "crm_lead_scoring_rules", "whatsapp_automation_rules"),
     "sales_order_id": ("sales_orders",), "so_id": ("sales_orders",), "so_item_id": ("sales_order_items",),
+    "ship_to_address_id": ("customer_addresses",),
     "size_id": ("sizes",), "source_id": ("crm_lead_sources",), "spend_id": ("crm_ad_spend",),
     "staff_id": ("internal_workers",), "worker_id": ("internal_workers",),
     "stage_id": ("production_stages", "crm_pipeline_stages"), "sub_process_id": ("production_stage_sub_processes",), "style_fabric_id": ("style_fabrics",),
@@ -170,6 +171,7 @@ FIELD_TABLES: dict[str, tuple[str, ...]] = {
 }
 # Plural list fields check like their singular.
 PLURALS = {"category_ids": "category_id", "lead_ids": "lead_id", "product_ids": "product_id", "role_ids": "role_id",
+           "colour_ids": "colour_id", "size_ids": "size_id",
            "loyalty_excluded_category_ids": "category_id"}
 OWNER.setdefault("fabric_production_receipt_lines",
                  "JOIN fabric_production_receipts p ON p.id = x.receipt_id")

@@ -10,6 +10,7 @@ import { formatDate } from "@/lib/format";
 import { ModalShell } from "@/components/shared/modal-shell";
 import { PriceListItemModal, PriceListItemEntry } from "@/components/sales/price-list-item-modal";
 import { DatePicker } from "@/components/shared/date-picker";
+import { SearchableSelect } from "@/components/shared/searchable-select";
 import { Can } from "@/lib/permissions";
 
 const INDIGO = "#0049A7";
@@ -19,6 +20,7 @@ const inputCls =
 interface PriceListSummary {
   id: string;
   name: string;
+  kind?: "wholesale" | "retail";
   is_default: boolean;
   valid_from: string | null;
   valid_to: string | null;
@@ -102,6 +104,9 @@ export default function PriceListsPage() {
                   <div>
                     <div className="flex items-center gap-2">
                       <Link href={`/sales/price-lists/${pl.id}`} onClick={(e) => e.stopPropagation()} className="font-semibold hover:underline">{pl.name}</Link>
+                      <span className="text-[11px] font-semibold px-2 py-0.5 rounded bg-muted text-muted-foreground">
+                        {pl.kind === "retail" ? "Retail" : "Wholesale"}
+                      </span>
                       {pl.is_default && (
                         <span className="text-[11px] font-bold px-2 py-0.5 rounded" style={{ background: `${INDIGO}18`, color: INDIGO }}>
                           Default
@@ -333,6 +338,7 @@ function PriceListFormModal({ initial, onClose }: { initial?: PriceListSummary; 
   const queryClient = useQueryClient();
   const [name, setName] = useState(initial?.name ?? "");
   const [isDefault, setIsDefault] = useState(initial?.is_default ?? false);
+  const [kind, setKind] = useState<string>(initial?.kind ?? "wholesale");
   const [validFrom, setValidFrom] = useState(initial?.valid_from ?? "");
   const [validTo, setValidTo] = useState(initial?.valid_to ?? "");
   const [error, setError] = useState("");
@@ -340,8 +346,8 @@ function PriceListFormModal({ initial, onClose }: { initial?: PriceListSummary; 
   const mutation = useMutation({
     mutationFn: async () => {
       const payload = initial
-        ? { name: name.trim(), is_default: isDefault, valid_from: validFrom || null, valid_to: validTo || null }
-        : { name: name.trim(), is_default: isDefault, valid_from: validFrom || undefined, valid_to: validTo || undefined };
+        ? { name: name.trim(), kind, is_default: isDefault, valid_from: validFrom || null, valid_to: validTo || null }
+        : { name: name.trim(), kind, is_default: isDefault, valid_from: validFrom || undefined, valid_to: validTo || undefined };
       if (initial) {
         await api.patch(`/sales/price-lists/${initial.id}`, payload);
       } else {
@@ -367,6 +373,18 @@ function PriceListFormModal({ initial, onClose }: { initial?: PriceListSummary; 
             Name <span className="text-destructive">*</span>
           </label>
           <input className={inputCls} placeholder="e.g. Wholesale 2026" maxLength={200} value={name} onChange={(e) => setName(e.target.value)} />
+        </div>
+        <div>
+          <label className="block text-xs font-medium text-muted-foreground mb-1">For</label>
+          <SearchableSelect
+            value={kind}
+            onChange={(v) => setKind(v || "wholesale")}
+            accent={INDIGO}
+            options={[
+              { value: "wholesale", label: "Wholesale", meta: "Dealers and distributors" },
+              { value: "retail", label: "Retail", meta: "Retailers and shops" },
+            ]}
+          />
         </div>
         <label className="flex items-center gap-2 text-sm cursor-pointer">
           <input type="checkbox" checked={isDefault} onChange={(e) => setIsDefault(e.target.checked)} />

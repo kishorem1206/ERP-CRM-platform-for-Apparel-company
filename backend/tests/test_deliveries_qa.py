@@ -45,7 +45,7 @@ def test_delivery_takes_only_what_the_order_needs():
         cust = (await c.post(f"{API}/sales/customers", headers=h, json={"code": f"D{tag}", "legal_name": f"QA DC {tag}"})).json()["data"]["id"]
 
         async def order(q=4):
-            r = await c.post(f"{API}/sales/orders", headers=h, json={"customer_id": cust, "order_date": TODAY, "items": [
+            r = await c.post(f"{API}/sales/orders", headers=h, json={"customer_id": cust, "order_date": TODAY, "customer_po_number": f"PO-{uuid.uuid4().hex[:8]}", "items": [
                 {"product_id": str(product), "variant_id": str(variant), "unit_id": str(unit), "quantity": q, "unit_price": 100}]})
             assert r.status_code == 201, r.text
             return r.json()["data"]

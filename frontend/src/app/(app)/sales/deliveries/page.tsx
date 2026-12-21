@@ -48,6 +48,8 @@ type Delivery = Record<string, unknown> & {
   id: string;
   delivery_number: string;
   sales_order_number: string | null;
+  sales_order_po: string | null;
+  destination: string | null;
   customer_name: string | null;
   delivery_date: string;
   purpose: string;
@@ -61,6 +63,8 @@ type Row = Delivery & { pieces: number };
 
 interface SOItemOut {
   id: string;
+  is_free?: boolean;
+  pieces_per_box?: number | null;
   product_id: string;
   variant_id: string | null;
   unit_id: string;
@@ -70,9 +74,13 @@ interface SOItemOut {
   product_name?: string;
   sku?: string | null;
 }
-interface SOListRow {
-  id: string; order_number: string; customer_name?: string | null; status: string; order_date: string;
-  items: { quantity: string; delivered_qty: string }[];
+interface SODetail {
+  id: string; order_number: string; customer_po_number: string | null; customer_id: string; order_date: string; status: string;
+  transport_name: string | null; destination: string | null; items: SOItemOut[];
+}
+interface OpenForm {
+  id: string; order_number: string; customer_po_number: string | null; order_date: string; status: string;
+  qty_ordered: string; qty_left: string; boxes_left: string; transport_name: string | null; destination: string | null;
 }
 
 interface StockBalanceRow {
@@ -104,8 +112,8 @@ function PackingSlipButton({ id, number }: { id: string; number: string }) {
         downloadPackingSlip(id, number).catch(() => setFailed(true)).finally(() => setBusy(false));
       }}
       disabled={busy}
-      aria-label={`Download packing slip for ${number}`}
-      title={failed ? "The packing slip could not be made. Try again." : "Download packing slip"}
+      aria-label={`Print packing list ${number}`}
+      title={failed ? "The packing list could not be made. Try again." : "Print packing list"}
       className={`p-1.5 rounded-lg hover:bg-muted transition-colors ${failed ? "text-destructive" : "text-muted-foreground hover:text-foreground"}`}
     >
       <Printer className="h-3.5 w-3.5" />
@@ -114,13 +122,14 @@ function PackingSlipButton({ id, number }: { id: string; number: string }) {
 }
 
 const columns: Column<Row>[] = [
-  { key: "delivery_number", header: "DC Number", sortable: true },
-  { key: "sales_order_number", header: "Order", sortable: true, render: (row) => row.sales_order_number || "—" },
+  { key: "delivery_number", header: "Packing List No.", sortable: true },
+  { key: "sales_order_po", header: "Buyer PO", sortable: true, render: (row) => row.sales_order_po || row.sales_order_number || "—" },
   { key: "customer_name", header: "Customer", sortable: true, render: (row) => row.customer_name || "—" },
   { key: "delivery_date", header: "Date", sortable: true, render: (row) => formatDate(row.delivery_date) },
   { key: "purpose", header: "Purpose", sortable: true, render: (row) => PURPOSE_LABEL[row.purpose] ?? row.purpose },
   { key: "pieces", header: "Qty", sortable: true, className: "text-right", render: (row) => qty(row.pieces) },
-  { key: "transporter", header: "Transporter", sortable: true, render: (row) => row.transporter || "—" },
+  { key: "transporter", header: "Transport", sortable: true, render: (row) => row.transporter || "—" },
+  { key: "destination", header: "Goods To", sortable: true, render: (row) => row.destination || "—" },
   { key: "lr_number", header: "LR / Vehicle", sortable: true, render: (row) => [row.lr_number, row.vehicle_number].filter(Boolean).join(" · ") || "—" },
   { key: "status", header: "Status", sortable: true, render: (row) => <StatusDot status={row.status} /> },
   { key: "id", header: "", className: "w-10", render: (row) => <PackingSlipButton id={row.id} number={row.delivery_number} /> },
@@ -129,14 +138,20 @@ const columns: Column<Row>[] = [
 const input = "mt-1 w-full rounded border border-input bg-background px-3 py-1.5 text-sm focus:outline-none focus:ring-2 focus:ring-ring";
 
 // ── Modal ─────────────────────────────────────────────────────────────────────
+// A packing list is made from one of the customer's open order forms: it
+// takes what is still left, the user keeps only what is ready to go (change
+// the quantity, take lines off, add them back), and saving takes that stock
+// out. "Mark the order form completed" closes whatever this list leaves.
 function AddDeliveryModal({ onClose, initialSoId = "" }: { onClose: () => void; initialSoId?: string }) {
   const qc = useQueryClient();
   const router = useRouter();
+  const [customerId, setCustomerId] = useState("");
   const [soId, setSoId] = useState(initialSoId);
   const [warehouseId, setWarehouseId] = useState("");
   const [deliveryDate, setDeliveryDate] = useState(localToday());
   const [purpose, setPurpose] = useState("sale");
   const [transporter, setTransporter] = useState("");
+  const [destination, setDestination] = useState("");
   const [lrNumber, setLrNumber] = useState("");
   const [vehicleNumber, setVehicleNumber] = useState("");
   const [cartonCount, setCartonCount] = useState("");
@@ -146,24 +161,29 @@ function AddDeliveryModal({ onClose, initialSoId = "" }: { onClose: () => void; 
   const [packingMarks, setPackingMarks] = useState("");
   const [notes, setNotes] = useState("");
   const [itemQtys, setItemQtys] = useState<Record<string, string>>({});
+  const [removed, setRemoved] = useState<Set<string>>(new Set());
   const [itemReturnable, setItemReturnable] = useState<Record<string, boolean>>({});
+  const [closeRest, setCloseRest] = useState(false);
+  const [closeReason, setCloseReason] = useState("");
+  const [printAfter, setPrintAfter] = useState(true);
   const [error, setError] = useState("");
 
-  // Orders with something left to deliver (confirmed or partly delivered).
-  const { data: salesOrders } = useQuery({
-    queryKey: ["sales-orders", "all"],
-    queryFn: () => fetchAll<SOListRow>("/sales/orders"),
+  const { data: customers } = useQuery({
+    queryKey: ["customers-list", "all"],
+    queryFn: () => fetchAll<{ id: string; legal_name: string; code?: string | null }>("/sales/customers"),
   });
-  const openOrders = (salesOrders ?? []).filter((o) =>
-    (o.status === "confirmed" || o.status === "processing" || o.status === "partial")
-    && o.items.some((i) => pendingOf(i) > 0));
+  const { data: openForms, isLoading: formsLoading } = useQuery({
+    queryKey: ["open-for-packing", customerId],
+    queryFn: async () => ((await api.get("/sales/orders/open-for-packing", { params: { customer_id: customerId } })).data.data ?? []) as OpenForm[],
+    enabled: !!customerId,
+  });
   const { data: warehouses } = useQuery({
     queryKey: ["warehouses-list"],
     queryFn: async () => ((await api.get("/master/warehouses")).data.data ?? []) as { id: string; name: string; is_active?: boolean }[],
   });
   const { data: soDetail, isLoading: soLoading } = useQuery({
     queryKey: ["so-detail", soId],
-    queryFn: async () => (await api.get(`/sales/orders/${soId}`)).data.data as { order_number: string; order_date: string; status: string; items: SOItemOut[] },
+    queryFn: async () => (await api.get(`/sales/orders/${soId}`)).data.data as SODetail,
     enabled: !!soId,
   });
   const { data: balances, isError: balanceHidden } = useQuery({
@@ -173,7 +193,32 @@ function AddDeliveryModal({ onClose, initialSoId = "" }: { onClose: () => void; 
     retry: false,
   });
 
+  // An order form opened from its own page brings its customer along.
+  useEffect(() => {
+    if (soDetail && !customerId) setCustomerId(soDetail.customer_id);
+  }, [soDetail, customerId]);
+  // Transport and destination start from the order form.
+  const loadedFor = soDetail?.id;
+  useEffect(() => {
+    if (!soDetail) return;
+    setTransporter(soDetail.transport_name ?? "");
+    setDestination(soDetail.destination ?? "");
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [loadedFor]);
+
+  function pickCustomer(v: string) {
+    setCustomerId(v);
+    if (soDetail && soDetail.customer_id !== v) pickOrder("");
+  }
+  function pickOrder(v: string) {
+    setSoId(v); setItemQtys({}); setRemoved(new Set()); setItemReturnable({}); setCloseRest(false); setCloseReason("");
+    if (!v) { setTransporter(""); setDestination(""); }
+  }
+
   const soItems: SOItemOut[] = soDetail?.items ?? [];
+  const leftLines = soItems.filter((it) => pendingOf(it) > 0);
+  const onList = leftLines.filter((it) => !removed.has(it.id));
+  const offList = leftLines.filter((it) => removed.has(it.id));
   // Stock of the exact SKU (product + variant) in the chosen warehouse.
   const available = (it: SOItemOut): number | null => {
     if (!warehouseId || !balances) return null;
@@ -181,21 +226,27 @@ function AddDeliveryModal({ onClose, initialSoId = "" }: { onClose: () => void; 
       .reduce((t, b) => t + Number(b.balance), 0);
   };
   const qtyFor = (it: SOItemOut) => itemQtys[it.id] ?? String(pendingOf(it));
-  const chosen = soItems.filter((it) => Number(qtyFor(it)) > 0);
+  const packOf = (it: SOItemOut) => { const v = qtyFor(it).trim(); return v === "" ? 0 : Number(v); };
+  const boxesOf = (it: SOItemOut) => it.pieces_per_box ? packOf(it) / it.pieces_per_box : null;
+  const chosen = onList.filter((it) => packOf(it) > 0);
+  const packedQty = chosen.reduce((t, it) => t + packOf(it), 0);
+  const packedBoxes = chosen.reduce((t, it) => t + (boxesOf(it) ?? 0), 0);
+  const leftAfter = leftLines.reduce((t, it) => t + pendingOf(it), 0) - packedQty;
 
-  const lineIssue = soItems.map((it, i) => {
-    const v = qtyFor(it);
-    const n = v.trim() === "" ? 0 : Number(v);
-    if (!(n >= 0)) return `Line ${i + 1}: quantity can't be negative`;
-    if (n > pendingOf(it)) return `Line ${i + 1}: only ${qty(pendingOf(it))} left to deliver`;
+  const lineIssue = onList.map((it) => {
+    const n = packOf(it);
+    const name = it.sku ?? it.product_name ?? "A line";
+    if (!(n >= 0)) return `${name}: the quantity can't be negative`;
+    if (n > pendingOf(it)) return `${name}: only ${qty(pendingOf(it))} left to pack`;
     return "";
   }).find(Boolean);
-  const problem = !soId ? "Pick a sales order"
+  const problem = !customerId ? "Pick the customer"
+    : !soId ? "Pick the order form to pack"
     : !warehouseId ? "Pick the warehouse the goods leave from"
-    : !deliveryDate ? "Pick the delivery date"
-    : soDetail && deliveryDate < soDetail.order_date ? "The delivery date can't be before the order date"
+    : !deliveryDate ? "Pick the packing date"
+    : soDetail && deliveryDate < soDetail.order_date ? "The packing date can't be before the order form date"
     : lineIssue ? lineIssue
-    : soItems.length > 0 && chosen.length === 0 ? "Enter a quantity on at least one line"
+    : soDetail && chosen.length === 0 ? "Pack a quantity on at least one line"
     : [cartonCount, packageCount, grossWeight, netWeight].some((v) => v !== "" && !(Number(v) >= 0)) ? "Packing figures can't be negative"
     : "";
 
@@ -207,6 +258,7 @@ function AddDeliveryModal({ onClose, initialSoId = "" }: { onClose: () => void; 
         delivery_date: deliveryDate,
         purpose,
         transporter: transporter.trim() || null,
+        destination: destination.trim() || null,
         lr_number: lrNumber.trim() || null,
         vehicle_number: vehicleNumber.trim() || null,
         carton_count: cartonCount ? Number(cartonCount) : null,
@@ -215,35 +267,55 @@ function AddDeliveryModal({ onClose, initialSoId = "" }: { onClose: () => void; 
         net_weight: netWeight ? Number(netWeight) : null,
         packing_marks: packingMarks.trim() || null,
         notes: notes.trim() || null,
+        close_order: closeRest && leftAfter > 0,
+        close_reason: closeRest && leftAfter > 0 ? closeReason.trim() || null : null,
         items: chosen.map((it) => ({
           so_item_id: it.id,
           product_id: it.product_id,
           variant_id: it.variant_id,
-          quantity: Number(qtyFor(it)),
+          quantity: packOf(it),
           returnable: itemReturnable[it.id] ?? true,
         })),
       }),
     onMutate: () => setError(""),
-    onSuccess: (res) => {
+    onSuccess: async (res) => {
       qc.invalidateQueries({ queryKey: ["deliveries"] });
       qc.invalidateQueries({ queryKey: ["sales-orders"] });
+      qc.invalidateQueries({ queryKey: ["open-for-packing"] });
       qc.invalidateQueries({ queryKey: ["doc-sales-order", soId] });
       qc.invalidateQueries({ queryKey: ["so-deliveries", soId] });
-      const id = res.data?.data?.id;
-      if (id) router.push(`/sales/deliveries/${id}`); else onClose();
+      qc.invalidateQueries({ queryKey: ["so-detail", soId] });
+      const saved = res.data?.data as { id?: string; delivery_number?: string } | undefined;
+      if (!saved?.id) { onClose(); return; }
+      let printFailed = false;
+      if (printAfter) await downloadPackingSlip(saved.id, saved.delivery_number ?? "").catch(() => { printFailed = true; });
+      router.push(`/sales/deliveries/${saved.id}${printFailed ? "?print_error=1" : ""}`);
     },
     onError: (e: unknown) => {
       const err = (e as { response?: { data?: { error?: { available?: string; shortage?: string } } } })?.response?.data?.error;
       const extra = err && typeof err === "object" && err.shortage && Number(err.shortage) > 0
         ? ` (available: ${qty(err.available ?? 0)}, short by: ${qty(err.shortage)})` : "";
-      setError(parseApiError(e, "The delivery challan could not be saved.") + extra);
+      setError(parseApiError(e, "The packing list could not be saved.") + extra);
     },
   });
 
+  const formOptions = [
+    { value: "", label: "Select an order form…" },
+    ...(openForms ?? []).map((f) => ({
+      value: f.id,
+      label: f.customer_po_number || f.order_number,
+      meta: `${formatDate(f.order_date)} · ${qty(f.qty_left)} of ${qty(f.qty_ordered)} left`
+        + `${Number(f.boxes_left) > 0 ? ` · ${qty(f.boxes_left)} boxes` : ""}${f.status === "partial" ? " · part packed" : ""}`,
+    })),
+    // An order form passed in the link stays visible even if it isn't in the list.
+    ...(soId && soDetail && !(openForms ?? []).some((f) => f.id === soId)
+      ? [{ value: soId, label: soDetail.customer_po_number || soDetail.order_number }] : []),
+  ];
+
   return (
-    <ModalShell onClose={onClose} maxWidth="max-w-3xl">
+    <ModalShell onClose={onClose} maxWidth="max-w-4xl">
       <div className="flex items-center justify-between px-5 py-4 border-b">
-        <h2 className="font-semibold text-base">New Delivery Challan</h2>
+        <h2 className="font-semibold text-base">New Packing List</h2>
         <button onClick={onClose} aria-label="Close" className="text-muted-foreground hover:text-foreground"><X className="h-4 w-4" /></button>
       </div>
       <form
@@ -251,28 +323,32 @@ function AddDeliveryModal({ onClose, initialSoId = "" }: { onClose: () => void; 
         onSubmit={(e) => { e.preventDefault(); if (!problem) mut.mutate(); }}
       >
         <div className="grid grid-cols-2 gap-3">
-          <div className="col-span-2">
-            <label className="text-xs font-medium text-muted-foreground">Sales Order *</label>
+          <div>
+            <label className="text-xs font-medium text-muted-foreground">Customer *</label>
             <SearchableSelect
-              value={soId}
-              onChange={(v) => { setSoId(v); setItemQtys({}); setItemReturnable({}); }}
-              placeholder="Select an order with goods to deliver…"
+              value={customerId}
+              onChange={pickCustomer}
+              placeholder="Select customer…"
               accent="#8174F5"
               options={[
-                { value: "", label: "Select an order with goods to deliver…" },
-                ...openOrders.map((s) => {
-                  const left = s.items.reduce((t, i) => t + pendingOf(i), 0);
-                  return {
-                    value: s.id,
-                    label: s.customer_name ? `${s.order_number} — ${s.customer_name}` : s.order_number,
-                    meta: `${qty(left)} to deliver${s.status === "partial" ? " · part delivered" : ""}`,
-                  };
-                }),
-                // Keep an order passed in the link visible even while the list loads.
-                ...(soId && soDetail && !openOrders.some((o) => o.id === soId)
-                  ? [{ value: soId, label: soDetail.order_number }] : []),
+                { value: "", label: "Select customer…" },
+                ...(customers ?? []).map((c) => ({ value: c.id, label: c.legal_name, meta: c.code ?? undefined })),
               ]}
             />
+          </div>
+          <div>
+            <label className="text-xs font-medium text-muted-foreground">Order Form (buyer PO) *</label>
+            <SearchableSelect
+              value={soId}
+              onChange={pickOrder}
+              placeholder={customerId ? "Select an order form…" : "Pick the customer first"}
+              accent="#8174F5"
+              disabled={!customerId}
+              options={formOptions}
+            />
+            {customerId && !formsLoading && openForms && openForms.length === 0 && !soId && (
+              <p className="mt-1 text-xs text-muted-foreground">No open order forms for this customer: everything is packed, billed whole or closed.</p>
+            )}
           </div>
           <div>
             <label className="text-xs font-medium text-muted-foreground">Warehouse *</label>
@@ -288,8 +364,24 @@ function AddDeliveryModal({ onClose, initialSoId = "" }: { onClose: () => void; 
             />
           </div>
           <div>
-            <label className="text-xs font-medium text-muted-foreground">Delivery Date *</label>
+            <label className="text-xs font-medium text-muted-foreground">Packing Date *</label>
             <DatePicker value={deliveryDate} onChange={(v) => setDeliveryDate(v)} required />
+          </div>
+          <div>
+            <label className="text-xs font-medium text-muted-foreground">Transport</label>
+            <input value={transporter} maxLength={200} onChange={(e) => setTransporter(e.target.value)} className={input} placeholder="Transport company name" />
+          </div>
+          <div>
+            <label className="text-xs font-medium text-muted-foreground">Goods To (destination)</label>
+            <input value={destination} maxLength={150} onChange={(e) => setDestination(e.target.value)} className={input} placeholder="City or place" />
+          </div>
+          <div>
+            <label className="text-xs font-medium text-muted-foreground">LR Number</label>
+            <input value={lrNumber} maxLength={100} onChange={(e) => setLrNumber(e.target.value)} className={input} placeholder="Lorry receipt number" />
+          </div>
+          <div>
+            <label className="text-xs font-medium text-muted-foreground">Vehicle Number</label>
+            <input value={vehicleNumber} maxLength={30} onChange={(e) => setVehicleNumber(e.target.value.toUpperCase())} className={input} placeholder="TN39AB1234" />
           </div>
           <div>
             <label className="text-xs font-medium text-muted-foreground">Purpose</label>
@@ -302,19 +394,118 @@ function AddDeliveryModal({ onClose, initialSoId = "" }: { onClose: () => void; 
               options={PURPOSE_OPTIONS}
             />
           </div>
-          <div>
-            <label className="text-xs font-medium text-muted-foreground">Transporter</label>
-            <input value={transporter} maxLength={200} onChange={(e) => setTransporter(e.target.value)} className={input} placeholder="Transport company name" />
-          </div>
-          <div>
-            <label className="text-xs font-medium text-muted-foreground">LR Number</label>
-            <input value={lrNumber} maxLength={100} onChange={(e) => setLrNumber(e.target.value)} className={input} placeholder="Lorry receipt number" />
-          </div>
-          <div>
-            <label className="text-xs font-medium text-muted-foreground">Vehicle Number</label>
-            <input value={vehicleNumber} maxLength={30} onChange={(e) => setVehicleNumber(e.target.value.toUpperCase())} className={input} placeholder="MH12AB1234" />
-          </div>
         </div>
+
+        {soId && (
+          <div>
+            <span className="text-xs font-medium text-muted-foreground">What goes in this packing list (change a quantity, or take a line off for later)</span>
+            {soLoading ? (
+              <p className="text-xs text-muted-foreground mt-2">Loading the order form…</p>
+            ) : leftLines.length === 0 ? (
+              <p className="text-xs text-muted-foreground mt-2">Nothing is left to pack on this order form.</p>
+            ) : (
+              <div className="border rounded mt-2 overflow-x-auto">
+                <table className="w-full text-xs" aria-label="Packing list lines">
+                  <thead className="bg-muted/50">
+                    <tr>
+                      <th className="text-left px-2 py-1.5 font-medium">Product / SKU</th>
+                      <th className="text-right px-2 py-1.5 font-medium">Ordered</th>
+                      <th className="text-right px-2 py-1.5 font-medium">Left</th>
+                      <th className="text-right px-2 py-1.5 font-medium">In stock</th>
+                      <th className="text-right px-2 py-1.5 font-medium">Pack Qty</th>
+                      <th className="text-right px-2 py-1.5 font-medium">Boxes</th>
+                      <th className="text-center px-2 py-1.5 font-medium">Returnable</th>
+                      <th className="w-8" />
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {onList.length === 0 && (
+                      <tr><td colSpan={8} className="px-2 py-3 text-center text-muted-foreground">Every line is taken off. Add one back below.</td></tr>
+                    )}
+                    {onList.map((it) => {
+                      const name = it.sku ?? it.product_name ?? "line";
+                      const requested = packOf(it) || 0;
+                      const avail = available(it);
+                      const short = avail !== null && requested > avail;
+                      const boxes = boxesOf(it);
+                      return (
+                        <tr key={it.id} className="border-t">
+                          <td className="px-2 py-1">
+                            {it.product_name ?? "—"}
+                            {it.is_free && <span className="ml-1.5 rounded bg-emerald-50 px-1.5 py-0.5 text-[10px] font-semibold text-emerald-700">Free</span>}
+                            {it.sku && <div className="text-[11px] text-muted-foreground">SKU {it.sku}</div>}
+                          </td>
+                          <td className="px-2 py-1 text-right text-muted-foreground tabular-nums">{qty(it.quantity)}</td>
+                          <td className="px-2 py-1 text-right tabular-nums">{qty(pendingOf(it))}</td>
+                          <td className="px-2 py-1 text-right tabular-nums" style={short ? { color: "#1D0DB0", fontWeight: 600 } : undefined}>
+                            {avail === null ? (balanceHidden ? "n/a" : "—") : qty(avail)}
+                            {short && <span className="block text-[10px]">short {qty(requested - avail!)}</span>}
+                          </td>
+                          <td className="px-2 py-1">
+                            <input
+                              type="number" min="0" step="any" max={pendingOf(it)}
+                              aria-label={`Pack quantity for ${name}`}
+                              value={qtyFor(it)}
+                              onChange={(e) => setItemQtys((q) => ({ ...q, [it.id]: e.target.value }))}
+                              className="w-24 rounded border border-input bg-background px-1.5 py-1 text-xs text-right focus:outline-none focus:ring-1 focus:ring-ring float-right"
+                            />
+                          </td>
+                          <td className="px-2 py-1 text-right tabular-nums">
+                            {boxes === null ? "—" : qty(Math.round(boxes * 100) / 100)}
+                            {it.pieces_per_box ? <span className="block text-[10px] text-muted-foreground">{it.pieces_per_box}/box</span> : null}
+                          </td>
+                          <td className="px-2 py-1 text-center">
+                            <input
+                              type="checkbox"
+                              aria-label={`${name} returnable`}
+                              checked={itemReturnable[it.id] ?? true}
+                              onChange={(e) => setItemReturnable((r) => ({ ...r, [it.id]: e.target.checked }))}
+                            />
+                          </td>
+                          <td className="px-1 py-1 text-center">
+                            <button type="button" aria-label={`Take ${name} off this packing list`} title="Take off this packing list"
+                              onClick={() => setRemoved((s) => new Set(s).add(it.id))}
+                              className="rounded p-1 text-muted-foreground hover:bg-muted hover:text-foreground">
+                              <X className="h-3.5 w-3.5" />
+                            </button>
+                          </td>
+                        </tr>
+                      );
+                    })}
+                  </tbody>
+                  <tfoot className="border-t bg-muted/30">
+                    <tr>
+                      <td className="px-2 py-1.5 font-medium" colSpan={4}>{chosen.length} line{chosen.length !== 1 ? "s" : ""} packed</td>
+                      <td className="px-2 py-1.5 text-right font-semibold tabular-nums" aria-label="Packed quantity">{qty(packedQty)}</td>
+                      <td className="px-2 py-1.5 text-right font-semibold tabular-nums" aria-label="Packed boxes">{packedBoxes ? qty(Math.round(packedBoxes * 100) / 100) : "—"}</td>
+                      <td colSpan={2} />
+                    </tr>
+                  </tfoot>
+                </table>
+              </div>
+            )}
+            {offList.length > 0 && (
+              <div className="mt-2 rounded border border-dashed px-3 py-2">
+                <div className="flex items-center justify-between">
+                  <span className="text-[11px] font-semibold uppercase tracking-wide text-muted-foreground">Taken off ({offList.length})</span>
+                  <button type="button" className="text-xs text-primary hover:underline" onClick={() => setRemoved(new Set())}>Add all back</button>
+                </div>
+                <div className="mt-1.5 flex flex-wrap gap-1.5">
+                  {offList.map((it) => {
+                    const name = it.sku ?? it.product_name ?? "line";
+                    return (
+                      <button type="button" key={it.id} aria-label={`Add ${name} back`}
+                        onClick={() => setRemoved((s) => { const n = new Set(s); n.delete(it.id); return n; })}
+                        className="inline-flex items-center gap-1 rounded-full border px-2 py-0.5 text-xs hover:bg-muted">
+                        <Plus className="h-3 w-3" /> {name} · {qty(pendingOf(it))}
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+            )}
+          </div>
+        )}
 
         <div>
           <p className="text-xs font-semibold text-muted-foreground uppercase tracking-wide mb-2">Packing Details</p>
@@ -342,75 +533,33 @@ function AddDeliveryModal({ onClose, initialSoId = "" }: { onClose: () => void; 
           </div>
         </div>
 
-        {soId && (
-          <div>
-            <span className="text-xs font-medium text-muted-foreground">Items from the sales order (set a line to 0 to leave it for later)</span>
-            {soLoading ? (
-              <p className="text-xs text-muted-foreground mt-2">Loading items…</p>
-            ) : soItems.length === 0 ? (
-              <p className="text-xs text-muted-foreground mt-2">No items found in this order.</p>
-            ) : (
-              <div className="border rounded mt-2 overflow-x-auto">
-                <table className="w-full text-xs">
-                  <thead className="bg-muted/50">
-                    <tr>
-                      <th className="text-left px-2 py-1.5 font-medium">Product / SKU</th>
-                      <th className="text-right px-2 py-1.5 font-medium">Ordered</th>
-                      <th className="text-right px-2 py-1.5 font-medium">Delivered</th>
-                      <th className="text-right px-2 py-1.5 font-medium">Pending</th>
-                      <th className="text-right px-2 py-1.5 font-medium">In stock</th>
-                      <th className="text-right px-2 py-1.5 font-medium">Deliver Qty</th>
-                      <th className="text-center px-2 py-1.5 font-medium">Returnable</th>
-                    </tr>
-                  </thead>
-                  <tbody>
-                    {soItems.map((it, i) => {
-                      const requested = Number(qtyFor(it)) || 0;
-                      const avail = available(it);
-                      const short = avail !== null && requested > avail;
-                      return (
-                        <tr key={it.id} className="border-t">
-                          <td className="px-2 py-1">{it.product_name ?? "—"}{it.sku && <div className="text-[11px] text-muted-foreground">SKU {it.sku}</div>}</td>
-                          <td className="px-2 py-1 text-right text-muted-foreground tabular-nums">{qty(it.quantity)}</td>
-                          <td className="px-2 py-1 text-right text-muted-foreground tabular-nums">{qty(it.delivered_qty)}</td>
-                          <td className="px-2 py-1 text-right tabular-nums">{qty(pendingOf(it))}</td>
-                          <td className="px-2 py-1 text-right tabular-nums" style={short ? { color: "#1D0DB0", fontWeight: 600 } : undefined}>
-                            {avail === null ? (balanceHidden ? "n/a" : "—") : qty(avail)}
-                            {short && <span className="block text-[10px]">short {qty(requested - avail!)}</span>}
-                          </td>
-                          <td className="px-2 py-1">
-                            <input
-                              type="number" min="0" step="any" max={pendingOf(it)}
-                              aria-label={`Line ${i + 1} deliver quantity`}
-                              value={qtyFor(it)}
-                              disabled={pendingOf(it) === 0}
-                              onChange={(e) => setItemQtys((q) => ({ ...q, [it.id]: e.target.value }))}
-                              className="w-24 rounded border border-input bg-background px-1.5 py-1 text-xs text-right focus:outline-none focus:ring-1 focus:ring-ring float-right disabled:opacity-50"
-                            />
-                          </td>
-                          <td className="px-2 py-1 text-center">
-                            <input
-                              type="checkbox"
-                              aria-label={`Line ${i + 1} returnable`}
-                              checked={itemReturnable[it.id] ?? true}
-                              onChange={(e) => setItemReturnable((r) => ({ ...r, [it.id]: e.target.checked }))}
-                            />
-                          </td>
-                        </tr>
-                      );
-                    })}
-                  </tbody>
-                </table>
-              </div>
-            )}
-          </div>
-        )}
-
         <div>
           <label className="text-xs font-medium text-muted-foreground">Notes</label>
           <textarea value={notes} maxLength={5000} onChange={(e) => setNotes(e.target.value)} rows={2}
             className="mt-1 w-full rounded border border-input bg-background px-3 py-1.5 text-sm focus:outline-none focus:ring-2 focus:ring-ring resize-none" />
         </div>
+
+        <div className="space-y-2 rounded-lg border bg-muted/20 px-3 py-2.5">
+          {soDetail && leftAfter > 0 && (
+            <div>
+              <label className="flex items-start gap-2 text-sm">
+                <input type="checkbox" className="mt-0.5" checked={closeRest} onChange={(e) => setCloseRest(e.target.checked)} />
+                <span>Mark the order form completed
+                  <span className="block text-xs text-muted-foreground">The {qty(leftAfter)} not packed here won&apos;t be sent; the order form leaves the open list.</span>
+                </span>
+              </label>
+              {closeRest && (
+                <input value={closeReason} maxLength={500} onChange={(e) => setCloseReason(e.target.value)} className={input}
+                  aria-label="Why the rest won't be sent" placeholder="Why the rest won't be sent (optional)" />
+              )}
+            </div>
+          )}
+          <label className="flex items-center gap-2 text-sm">
+            <input type="checkbox" checked={printAfter} onChange={(e) => setPrintAfter(e.target.checked)} />
+            Print the packing list after saving
+          </label>
+        </div>
+
         {error ? <p role="alert" className="text-xs text-destructive">{error}</p>
           : problem && <p className="text-xs text-muted-foreground">{problem}</p>}
         <div className="flex justify-end gap-2 pt-1">
@@ -418,7 +567,7 @@ function AddDeliveryModal({ onClose, initialSoId = "" }: { onClose: () => void; 
             className="px-4 py-1.5 rounded border border-input text-sm hover:bg-muted">Cancel</button>
           <button type="submit" disabled={mut.isPending || !!problem}
             className="px-4 py-1.5 rounded bg-primary text-primary-foreground text-sm hover:bg-primary/90 disabled:opacity-60">
-            {mut.isPending ? "Saving…" : "Create Delivery"}
+            {mut.isPending ? "Saving…" : "Save Packing List"}
           </button>
         </div>
       </form>
@@ -434,7 +583,7 @@ export default function DeliveriesPage() {
   const [showAdd, setShowAdd] = useState(false);
   const [presetSoId, setPresetSoId] = useState("");
 
-  // "Create Delivery Challan" on a sales order links here with ?order=<id>.
+  // "Create Packing List" on an order form links here with ?order=<id>.
   useEffect(() => {
     const order = new URLSearchParams(window.location.search).get("order");
     if (order) { setPresetSoId(order); setShowAdd(true); }
@@ -455,14 +604,14 @@ export default function DeliveriesPage() {
     const s = search.trim().toLowerCase();
     return (data ?? [])
       .filter((d) => !purposeFilter || d.purpose === purposeFilter)
-      .filter((d) => !s || [d.delivery_number, d.sales_order_number, d.customer_name, d.transporter, d.lr_number, d.vehicle_number]
+      .filter((d) => !s || [d.delivery_number, d.sales_order_number, d.sales_order_po, d.customer_name, d.transporter, d.destination, d.lr_number, d.vehicle_number]
         .some((v) => (v ?? "").toLowerCase().includes(s)))
       .map((d) => ({ ...d, pieces: (d.items ?? []).reduce((t, i) => t + Number(i.quantity), 0) }));
   }, [data, purposeFilter, search]);
 
   const emptyMessage = search.trim()
-    ? `No challans match "${search.trim()}".`
-    : purposeFilter ? `No ${PURPOSE_LABEL[purposeFilter]?.toLowerCase()} challans.` : "No delivery challans yet. Open a sales order and use Create Delivery Challan.";
+    ? `No packing lists match "${search.trim()}".`
+    : purposeFilter ? `No ${PURPOSE_LABEL[purposeFilter]?.toLowerCase()} packing lists.` : "No packing lists yet. Use New Packing List to pack an order form.";
 
   return (
     <div className="p-8 space-y-8">
@@ -471,16 +620,16 @@ export default function DeliveriesPage() {
       {/* Page header */}
       <div className="flex items-start justify-between gap-4 flex-wrap">
         <div>
-          <p className="text-[11px] font-semibold uppercase tracking-widest text-muted-foreground mb-1">SALES / DELIVERIES</p>
-          <h1 className="text-2xl font-bold tracking-tight">Delivery Challans</h1>
-          <p className="text-sm text-muted-foreground mt-1">Goods sent out against sales orders. Each challan takes the stock out of the warehouse.</p>
+          <p className="text-[11px] font-semibold uppercase tracking-widest text-muted-foreground mb-1">SALES / PACKING LISTS</p>
+          <h1 className="text-2xl font-bold tracking-tight">Packing Lists</h1>
+          <p className="text-sm text-muted-foreground mt-1">What is packed and sent from each order form. Saving one takes the stock out of the warehouse.</p>
         </div>
         <Can perm="sales.create"><button
           onClick={() => setShowAdd(true)}
           className="flex items-center gap-2 px-4 py-2 rounded-xl text-sm font-semibold text-white transition-all hover:opacity-90 active:scale-95"
           style={{ background: TEAL }}
         >
-          <Plus className="h-4 w-4" /> New Delivery
+          <Plus className="h-4 w-4" /> New Packing List
         </button></Can>
       </div>
 
@@ -506,14 +655,14 @@ export default function DeliveriesPage() {
       <div className="bg-card border border-border rounded-2xl overflow-hidden">
         <div className="flex items-center justify-between gap-4 px-6 py-4 border-b border-border flex-wrap">
           <div>
-            <p className="text-[11px] font-semibold uppercase tracking-widest text-muted-foreground">ALL DELIVERY CHALLANS</p>
+            <p className="text-[11px] font-semibold uppercase tracking-widest text-muted-foreground">ALL PACKING LISTS</p>
             <p className="text-sm font-medium mt-0.5">{rows.length} record{rows.length !== 1 ? "s" : ""}</p>
           </div>
           <input
             type="search"
             className="w-full max-w-xs rounded-xl border border-input bg-background px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-ring"
-            placeholder="Search DC, order, customer, LR, vehicle"
-            aria-label="Search delivery challans"
+            placeholder="Search number, buyer PO, customer, transport, LR"
+            aria-label="Search packing lists"
             value={search}
             onChange={(e) => setSearch(e.target.value)}
           />
@@ -526,7 +675,7 @@ export default function DeliveriesPage() {
             rowKey={(row) => row.id}
             onRowClick={(row) => router.push(`/sales/deliveries/${row.id}`)}
             emptyMessage={emptyMessage}
-            error={isError ? parseApiError(error, "The delivery challans could not be loaded.") : null}
+            error={isError ? parseApiError(error, "The packing lists could not be loaded.") : null}
             onRetry={() => refetch()}
           />
         </div>

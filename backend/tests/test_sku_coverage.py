@@ -120,7 +120,8 @@ def test_purchase_sales_and_stock_lines_carry_name_and_sku():
         _assert_lines(q["items"], "quotation")
         _assert_lines((await c.get(f"{API}/sales/quotations", headers=w.B)).json()["data"][0]["items"], "quotation list")
         r = await c.post(f"{API}/sales/orders", headers=w.B, json={
-            "customer_id": str(customer), "order_date": str(date.today()), "items": [line]})
+            "customer_id": str(customer), "order_date": str(date.today()),
+            "customer_po_number": f"PO-{uuid4().hex[:8]}", "items": [line]})
         assert r.status_code == 201, r.text
         _assert_lines(r.json()["data"]["items"], "sales order")
 

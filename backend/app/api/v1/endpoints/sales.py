@@ -3,8 +3,8 @@ from datetime import date, datetime, timezone
 from decimal import Decimal
 from uuid import UUID
 
-from fastapi import APIRouter, HTTPException, Query, Response
-from sqlalchemy import func, select
+from fastapi import APIRouter, File, Form, HTTPException, Query, Response, UploadFile
+from sqlalchemy import and_, func, or_, select
 from sqlalchemy.orm import selectinload
 
 from app.api.v1.deps import AuthUser, DBSession
@@ -17,20 +17,22 @@ from app.schemas.base import ApiResponse, PaginatedMeta
 from app.schemas.sales import (
     CustomerCreate, CustomerListOut, CustomerOut, CustomerUpdate,
     DeliveryCreate, DeliveryItemOut, DeliveryOut,
-    InvoiceCreate, InvoiceOut,
+    InvoiceCreate, InvoiceOut, OpenOrderForPacking, OrderChargeOut, OrderCloseIn, OrderTotalsIn, OrderTotalsOut,
     NatureOfBusinessOut,
     PriceHistoryOut, PriceListCreate, PriceListItemCreate, PriceListItemOut,
     PriceListItemUpdate, PriceListOut, PriceListUpdate, PriceResolveOut,
     QuotationConvert, QuotationCreate, QuotationItemOut, QuotationOut, QuotationUpdate,
-    SalesOrderCreate, SalesOrderOut, SalesOrderUpdate, SOItemOut, StockCheckOut,
+    OrderFormContextOut, OrderFormCreate, SalesOrderOut, SalesOrderUpdate, SOItemOut, StockCheckOut,
+    SkuPickerOut, SkuPickerQuery, SkuRatesQuery,
     SalesReturnCreate, SalesReturnOut, SalesReturnItemOut,
 )
 from app.services.inventory import InventoryService
 from app.services.packing_slip import packing_slip_filename, render_packing_slip_pdf
 from app.services.pricing import PricingService
 from app.services.finance import FinanceService
-from app.services.sales import SalesService, QuantityValidationError
+from app.services.sales import SalesService, QuantityValidationError, address_text
 from app.services.sku import attach_skus
+from app.utils.dates import business_today
 
 
 def _now() -> datetime:
@@ -80,8 +82,39 @@ def _so_out(so: SalesOrder) -> SalesOrderOut:
         total_amount=so.total_amount, notes=so.notes,
         customer_po_number=so.customer_po_number, customer_po_quantity=so.customer_po_quantity,
         po_tolerance_pct=so.po_tolerance_pct,
+        ship_to_address_id=so.ship_to_address_id,
+        ship_to=address_text(so.ship_to_address) if so.ship_to_address else None,
+        agent_id=so.agent_id, agent_name=(so.agent.full_name or so.agent.email) if so.agent else None,
+        agent_commission_pct=so.agent_commission_pct,
+        transport_name=so.transport_name, destination=so.destination,
+        price_list_id=so.price_list_id, price_list_name=so.price_list.name if so.price_list else None,
+        intrastate=so.intrastate, round_off=so.round_off or Decimal("0"),
+        received_amount=so.received_amount or Decimal("0"),
+        total_qty=so.total_qty or Decimal("0"), total_boxes=so.total_boxes or Decimal("0"),
+        closed_short_at=so.closed_short_at, close_reason=so.close_reason,
         items=[SOItemOut.model_validate(i) for i in so.items],
+        charges=[OrderChargeOut.model_validate(c) for c in so.charges],
     )
+
+
+async def _with_invoiced(db, outs: list[SalesOrderOut]) -> list[SalesOrderOut]:
+    """Each order's invoiced value: invoices on it (whole or by challan),
+    not cancelled."""
+    ids = [o.id for o in outs]
+    if not ids:
+        return outs
+    challan_so = select(Delivery.id, Delivery.sales_order_id).where(Delivery.sales_order_id.in_(ids)).subquery()
+    rows = (await db.execute(
+        select(func.coalesce(Invoice.sales_order_id, challan_so.c.sales_order_id), func.sum(Invoice.total_amount))
+        .outerjoin(challan_so, challan_so.c.id == Invoice.delivery_id)
+        .where(Invoice.status != "cancelled",
+               or_(Invoice.sales_order_id.in_(ids), challan_so.c.sales_order_id.isnot(None)))
+        .group_by(func.coalesce(Invoice.sales_order_id, challan_so.c.sales_order_id))
+    )).all()
+    billed = {so_id: amt for so_id, amt in rows}
+    for o in outs:
+        o.invoiced_amount = billed.get(o.id, Decimal("0"))
+    return outs
 
 
 def _delivery_out(d: Delivery) -> DeliveryOut:
@@ -93,6 +126,8 @@ def _delivery_out(d: Delivery) -> DeliveryOut:
         warehouse_id=d.warehouse_id, delivery_date=d.delivery_date, status=d.status,
         purpose=d.purpose,
         transporter=d.transporter, lr_number=d.lr_number, vehicle_number=d.vehicle_number,
+        destination=d.destination,
+        sales_order_po=d.sales_order.customer_po_number if "sales_order" in d.__dict__ and d.sales_order else None,
         notes=d.notes, dispatched_at=d.dispatched_at,
         carton_count=d.carton_count, package_count=d.package_count, packing_marks=d.packing_marks,
         gross_weight=d.gross_weight, net_weight=d.net_weight,
@@ -155,6 +190,15 @@ async def _enrich_delivery_out(db: DBSession, d: Delivery, out: DeliveryOut) -> 
     svc = SalesService(db)
     returns = await svc.list_sales_returns_for_delivery(d.id, d.company_id)
     out.returns = [_sales_return_out(r) for r in returns]
+    billed = (await db.execute(
+        select(Invoice.id, Invoice.invoice_number)
+        .where(Invoice.company_id == d.company_id, Invoice.status != "cancelled",
+               or_(Invoice.delivery_id == d.id,
+                   and_(Invoice.delivery_id.is_(None), Invoice.sales_order_id == d.sales_order_id)))
+        .order_by(Invoice.created_at).limit(1)
+    )).first()
+    if billed:
+        out.invoice_id, out.invoice_number = billed
     return out
 
 
@@ -179,9 +223,10 @@ def _invoice_out(inv: Invoice) -> InvoiceOut:
         sales_order_number=inv.sales_order.order_number if "sales_order" in inv.__dict__ and inv.sales_order else None,
         delivery_number=inv.delivery.delivery_number if "delivery" in inv.__dict__ and inv.delivery else None,
         invoice_date=inv.invoice_date, due_date=inv.due_date, status=inv.status,
-        subtotal=inv.subtotal, taxable_amount=inv.taxable_amount,
+        subtotal=inv.subtotal, discount_amount=inv.discount_amount or Decimal("0"),
+        taxable_amount=inv.taxable_amount,
         cgst_amount=inv.cgst_amount, sgst_amount=inv.sgst_amount, igst_amount=inv.igst_amount,
-        total_amount=inv.total_amount, paid_amount=inv.paid_amount,
+        round_off=inv.round_off or Decimal("0"), total_amount=inv.total_amount, paid_amount=inv.paid_amount,
         balance_amount=inv.balance_amount, notes=inv.notes,
     )
 
@@ -361,7 +406,7 @@ async def convert_quotation(quotation_id: UUID, body: QuotationConvert, db: DBSe
     current = await _quotation_or_404(svc, quotation_id, user.company_id)
     so = await svc.convert_quotation_to_so(
         quotation_id, user.company_id, user.user_id,
-        body.order_date, body.expected_delivery, body.intrastate,
+        body.order_date, body.expected_delivery, body.intrastate, body.customer_po_number,
     )
     if not so:
         raise _wrong_state(current, "converted to an order", "draft, sent or approved")
@@ -381,27 +426,212 @@ async def _order_or_404(svc: SalesService, so_id: UUID, company_id: UUID) -> Sal
 async def list_sales_orders(
     db: DBSession, user: AuthUser,
     status: str | None = None, customer_id: UUID | None = None,
+    search: str | None = Query(None, max_length=100),
     page: int = Query(1, ge=1), page_size: int = Query(50, ge=1, le=200),
 ):
     user.require("sales.view")
     svc = SalesService(db)
     orders, total = await svc.list_sales_orders(
-        user.company_id, status=status, customer_id=customer_id, page=page, page_size=page_size,
+        user.company_id, status=status, customer_id=customer_id, page=page, page_size=page_size, search=search,
     )
-    return ApiResponse(success=True, data=await _with_skus(db, [_so_out(so) for so in orders]),
+    outs = await _with_invoiced(db, [_so_out(so) for so in orders])
+    return ApiResponse(success=True, data=await _with_skus(db, outs),
                        meta=PaginatedMeta(page=page, page_size=page_size, total=total))
 
 
+@router.get("/orders/open-for-packing")
+async def orders_open_for_packing(customer_id: UUID, db: DBSession, user: AuthUser):
+    """A customer's order forms with goods left to pack and not invoiced as a
+    whole, oldest first. Registered before GET /orders/{so_id}."""
+    user.require("sales.view")
+    rows = await SalesService(db).open_for_packing(user.company_id, customer_id)
+    return ApiResponse(success=True, data=[OpenOrderForPacking(**r) for r in rows])
+
+
+@router.post("/orders/{so_id}/close")
+async def close_order_rest(so_id: UUID, body: OrderCloseIn, db: DBSession, user: AuthUser):
+    """Close what is left of a part-packed order form (marked completed)."""
+    user.require("sales.edit")
+    try:
+        so = await SalesService(db).close_order_rest(so_id, body.reason, user.company_id, user.user_id)
+    except LookupError as e:
+        raise HTTPException(404, str(e))
+    return ApiResponse(success=True, data=await _with_skus(db, _so_out(so)))
+
+
+
+@router.get("/orders/{so_id}/work-copy")
+async def order_work_copy(so_id: UUID, db: DBSession, user: AuthUser):
+    """The order form for the team, without prices: product and colour with
+    the sizes ordered, qty, boxes and what is still left to pack."""
+    user.require("sales.view")
+    from app.services.packing_slip import packing_groups, render_work_copy_pdf, work_copy_filename
+    so = await _order_or_404(SalesService(db), so_id, user.company_id)
+    company = (await db.execute(select(Company).where(Company.id == user.company_id))).scalar_one_or_none()
+    rows = [{"product_id": i.product_id, "variant_id": i.variant_id, "unit_id": i.unit_id, "qty": i.quantity,
+             "per_box": i.pieces_per_box, "is_free": i.is_free} for i in so.items]
+    lines = await _print_lines(db, rows)
+    groups = packing_groups(lines)
+    closed = so.status == "cancelled" or so.closed_short_at is not None
+    left_lines = [] if closed else [
+        {**l, "qty": max(i.quantity - i.delivered_qty, Decimal("0")), "boxes": None}
+        for l, i in zip(lines, so.items) if i.quantity - i.delivered_qty > 0]
+    left = {(g["product"], g["colour"], g["free"], g["unit"]): g for g in packing_groups(left_lines)}
+    for g in groups:
+        lg = left.get((g["product"], g["colour"], g["free"], g["unit"]))
+        g["ordered_text"] = g["sizes"] or g["qty"]
+        g["left"] = (lg["sizes"] or lg["qty"]) if lg else None
+    boxed = [l["boxes"] for l in lines if l["boxes"] is not None]
+    left_qty = sum((l["qty"] for l in left_lines), Decimal("0"))
+    totals = {"qty": f"{sum((l['qty'] for l in lines), Decimal('0')).normalize():f}",
+              "boxes": f"{sum(boxed, Decimal('0')).normalize():f}" if boxed else None,
+              "left": f"{left_qty.normalize():f}" if left_qty else "Nothing"}
+    from app.models.sales import CustomerAddress
+    addrs = (await db.execute(select(CustomerAddress).where(CustomerAddress.customer_id == so.customer_id)
+                              .order_by(CustomerAddress.is_default.desc()))).scalars().all()
+    a = next((x for x in addrs if x.id == so.ship_to_address_id), None) or (addrs[0] if addrs else None)
+    city = ", ".join(x for x in (a.city, a.state) if x) or None if a else None
+    pdf = render_work_copy_pdf(
+        company={"name": company.name if company else None,
+                 "address": ", ".join(x for x in (company.address, company.city, company.pincode) if x) if company else None},
+        order={"po_number": so.customer_po_number, "order_number": so.order_number,
+               "order_date": so.order_date.strftime("%d %b %Y"),
+               "due_date": so.expected_delivery.strftime("%d %b %Y") if so.expected_delivery else None,
+               "customer": so.customer.legal_name if so.customer else None, "city": city,
+               "transport": so.transport_name, "destination": so.destination, "notes": so.notes,
+               "closed": (so.closed_short_at.strftime("%d %b %Y") if so.closed_short_at else None),
+               "close_reason": so.close_reason},
+        groups=groups, totals=totals)
+    return Response(content=pdf, media_type="application/pdf", headers={
+        "Content-Disposition": f'attachment; filename="{work_copy_filename(so.customer_po_number or so.order_number)}"'})
+
+
+@router.get("/orders/{so_id}/costing")
+async def order_costing(so_id: UUID, db: DBSession, user: AuthUser):
+    """Cost per SKU and margin of a saved order form. Costs need inventory.value."""
+    user.require("sales.view")
+    user.require("inventory.value")
+    from app.services.order_costing import margins, sku_costs
+    so = await _order_or_404(SalesService(db), so_id, user.company_id)
+    costs = await sku_costs(db, user.company_id, [(i.product_id, i.variant_id, i.quantity) for i in so.items])
+    data = margins([{"quantity": i.quantity, "taxable_amount": i.taxable_amount, "is_free": i.is_free} for i in so.items], costs)
+    for row, i in zip(data["lines"], so.items):
+        row["so_item_id"] = i.id
+    return ApiResponse(success=True, data=data)
+
+
+@router.get("/orders/{so_id}/shortage")
+async def order_shortage(so_id: UUID, db: DBSession, user: AuthUser):
+    """What each line still needs against the stock free for it (stock less
+    what the company's other open order forms hold), and the short pieces per
+    product with its style, for planning a production lot."""
+    user.require("sales.view")
+    from app.services.order_costing import shortage
+    so = await _order_or_404(SalesService(db), so_id, user.company_id)
+    return ApiResponse(success=True, data=await shortage(db, user.company_id, so))
+
+@router.get("/orders/import-template")
+async def order_import_template(user: AuthUser):
+    """A CSV showing the layout the buyer-order import reads."""
+    user.require("sales.create")
+    from app.services.order_import import TEMPLATE
+    return Response(content=TEMPLATE, media_type="text/csv", headers={
+        "Content-Disposition": 'attachment; filename="buyer-order-template.csv"'})
+
+
+@router.post("/orders/import-preview")
+async def order_import_preview(
+    db: DBSession, user: AuthUser,
+    file: UploadFile = File(...),
+    customer_id: UUID | None = Form(None),
+    price_list_id: UUID | None = Form(None),
+    order_date: date | None = Form(None),
+):
+    """Read a buyer's order (CSV or .xlsx) into order form lines: each row
+    matched to an SKU, or listed with the reason it wasn't. Rates from the
+    order's price list (else the customer's). Saves nothing. (Form fields
+    aren't seen by the tenant guard, so the customer and list are checked
+    here.)"""
+    user.require("sales.create")
+    from app.services import order_import
+    if customer_id and not (await db.execute(select(Customer.id).where(
+            Customer.id == customer_id, Customer.company_id == user.company_id))).first():
+        raise HTTPException(404, "Customer not found")
+    if price_list_id and not (await db.execute(select(PriceList.id).where(
+            PriceList.id == price_list_id, PriceList.company_id == user.company_id))).first():
+        raise HTTPException(404, "Price list not found")
+    data = await file.read(order_import.MAX_BYTES + 1)
+    result = await order_import.preview(
+        db, user.company_id, data, file.filename or "", customer_id=customer_id, price_list_id=price_list_id,
+        on_date=order_date or business_today())
+    result["po_taken"] = bool(customer_id and result["po_number"] and await SalesService(db)._buyer_po_taken(
+        user.company_id, customer_id, result["po_number"]))
+    return ApiResponse(success=True, data=result)
+
+
+@router.post("/orders/totals")
+async def order_form_totals(body: OrderTotalsIn, db: DBSession, user: AuthUser):
+    """The order form's totals as saving would work them out: other entries
+    and coupons applied, free lines, tax and round-off. A refused entry or
+    coupon comes back as {error: {code, message}}. Saves nothing."""
+    user.require("sales.create")
+    await _check_line_variants(db, body.items)
+    data = await SalesService(db).order_totals(user.company_id, body)
+    # Cost and margin only for users who may see stock value.
+    if user.has_permission("inventory.value") and body.items:
+        from app.services.order_costing import margins, sku_costs
+        costs = await sku_costs(db, user.company_id, [(i.product_id, i.variant_id, i.quantity) for i in body.items])
+        data["costs"] = margins([{"quantity": i.quantity, "taxable_amount": l["taxable_amount"], "is_free": i.is_free}
+                                 for i, l in zip(body.items, data["lines"])], costs)
+    return ApiResponse(success=True, data=OrderTotalsOut(**data))
+
+
 @router.post("/orders", status_code=201)
-async def create_sales_order(body: SalesOrderCreate, db: DBSession, user: AuthUser):
+async def create_sales_order(body: OrderFormCreate, db: DBSession, user: AuthUser):
     user.require("sales.create")
     await _check_line_variants(db, body.items)
     svc = SalesService(db)
-    try:
-        so = await svc.create_sales_order(body, user.company_id, user.user_id)
-    except BusinessRulesError as e:
-        raise HTTPException(422, str(e))
+    # A refused rule comes back as {error: {code, message}} (global handler).
+    so = await svc.create_sales_order(body, user.company_id, user.user_id)
     return ApiResponse(success=True, data=await _with_skus(db, _so_out(so)))
+
+
+@router.get("/orders/form-context")
+async def order_form_context(customer_id: UUID, db: DBSession, user: AuthUser):
+    """What a new order form fills in for the customer: price list, agent,
+    addresses and ship-to, tax type, last transport and destination, and
+    unpaid invoices. Registered before GET /orders/{so_id}."""
+    user.require("sales.view")
+    data = await SalesService(db).order_form_context(customer_id, user.company_id)
+    return ApiResponse(success=True, data=OrderFormContextOut(**data))
+
+
+@router.post("/sku-picker")
+async def sku_picker(body: SkuPickerQuery, db: DBSession, user: AuthUser):
+    """"Select products" on the order form: SKUs by product, brand,
+    category, sub-category, colours and sizes, each with its rate from the
+    order's price list, stock, what open orders hold and pieces per box."""
+    user.require("sales.create")
+    from app.services.sku_picker import PickerFilters, picker
+    data = await picker(db, user.company_id, PickerFilters(**body.model_dump(exclude={"on_date"})),
+                        on_date=body.on_date or business_today())
+    return ApiResponse(success=True, data=SkuPickerOut(**data))
+
+
+@router.post("/sku-picker/rates")
+async def sku_picker_rates(body: SkuRatesQuery, db: DBSession, user: AuthUser):
+    """The rate for each picked SKU at its quantity (price breaks apply), in
+    the order given."""
+    user.require("sales.create")
+    results = await PricingService(db).get_prices(
+        user.company_id, [(ln.product_id, ln.variant_id, ln.quantity) for ln in body.lines],
+        customer_id=body.customer_id, on_date=body.on_date or business_today(), price_list_id=body.price_list_id,
+    )
+    return ApiResponse(success=True, data=[
+        PriceResolveOut(unit_price=r.unit_price, discount_pct=r.discount_pct, discount_amount=r.discount_amount,
+                        taxable_amount=r.taxable_amount, source=r.source)
+        for r in results
+    ])
 
 
 @router.get("/orders/stock-check")
@@ -433,7 +663,8 @@ async def check_order_stock(
 async def get_sales_order(so_id: UUID, db: DBSession, user: AuthUser):
     user.require("sales.view")
     so = await _order_or_404(SalesService(db), so_id, user.company_id)
-    return ApiResponse(success=True, data=await _with_skus(db, _so_out(so)))
+    out = (await _with_invoiced(db, [_so_out(so)]))[0]
+    return ApiResponse(success=True, data=await _with_skus(db, out))
 
 
 @router.patch("/orders/{so_id}")
@@ -543,90 +774,100 @@ async def get_sales_return(return_id: UUID, db: DBSession, user: AuthUser):
     return ApiResponse(success=True, data=await _with_skus(db, _sales_return_out(r)))
 
 
+async def _print_lines(db, rows: list[dict]) -> list[dict]:
+    """Lines for a printed packing list or work copy: product, colour, size
+    (with its order), SKU, qty, unit, boxes and free - for packing_groups."""
+    from app.models.master import Colour, Size
+    product_ids = {r["product_id"] for r in rows}
+    variant_ids = {r["variant_id"] for r in rows if r["variant_id"]}
+    products = {p.id: p for p in (await db.execute(select(Product).where(Product.id.in_(product_ids)))).scalars()} if product_ids else {}
+    variants = {}
+    if variant_ids:
+        for v, colour, size, order in (await db.execute(
+            select(ProductVariant, Colour.name, Size.name, Size.sort_order)
+            .outerjoin(Colour, Colour.id == ProductVariant.colour_id)
+            .outerjoin(Size, Size.id == ProductVariant.size_id)
+            .where(ProductVariant.id.in_(variant_ids))
+        )).all():
+            variants[v.id] = (v, colour, size, order)
+    unit_ids = {r["unit_id"] for r in rows if r["unit_id"]}
+    units = {u.id: u for u in (await db.execute(select(Unit).where(Unit.id.in_(unit_ids)))).scalars()} if unit_ids else {}
+    lines = []
+    for r in rows:
+        product = products.get(r["product_id"])
+        v, colour, size, order = variants.get(r["variant_id"], (None, None, None, 0))
+        per_box = r.get("per_box")
+        lines.append({
+            "product_name": product.name if product else None, "colour": colour, "size": size, "size_order": order,
+            "sku": (v.sku if v else None) or (product.code if product else None),
+            "qty": r["qty"], "unit": units[r["unit_id"]].abbreviation if r["unit_id"] in units else None,
+            "boxes": (r["qty"] / per_box).quantize(Decimal("0.01")) if per_box else None,
+            "is_free": bool(r.get("is_free")),
+        })
+    return lines
+
+
 @router.get("/deliveries/{delivery_id}/packing-slip")
 async def get_packing_slip(delivery_id: UUID, db: DBSession, user: AuthUser):
-    """Printable Packing Slip (ERP Upgrade §4), generated server-side from
-    the existing Delivery record - no second source of truth, no new
-    fields required from the caller."""
+    """The printed Packing List of a challan: billed-to and shipped-to with
+    state code and GSTIN, the buyer's order number, transport and
+    destination, and what was packed grouped by product and colour with the
+    sizes summed up ("S-9, M-10"), quantity, unit and boxes."""
     user.require("sales.view")
+    from app.models.sales import CustomerAddress, SalesOrderItem
+    from app.services.packing_slip import packing_groups
     svc = SalesService(db)
     d = await svc.get_delivery(delivery_id, user.company_id)
     if not d:
         raise HTTPException(404, "Delivery not found")
-
     company = (await db.execute(select(Company).where(Company.id == user.company_id))).scalar_one_or_none()
+    so_lines = {l.id: l for l in (await db.execute(
+        select(SalesOrderItem).where(SalesOrderItem.id.in_({i.so_item_id for i in d.items}))
+    )).scalars()} if d.items else {}
+    lines = await _print_lines(db, [
+        {"product_id": i.product_id, "variant_id": i.variant_id, "unit_id": i.unit_id, "qty": i.quantity,
+         "per_box": so_lines[i.so_item_id].pieces_per_box if i.so_item_id in so_lines else None,
+         "is_free": bool(i.so_item_id in so_lines and so_lines[i.so_item_id].is_free)}
+        for i in d.items])
+    groups = packing_groups(lines)
+    boxed = [l["boxes"] for l in lines if l["boxes"] is not None]
+    totals = {"qty": f"{sum((l['qty'] for l in lines), Decimal('0')).normalize():f}",
+              "boxes": f"{sum(boxed, Decimal('0')).normalize():f}" if boxed else None}
 
-    product_ids = {i.product_id for i in d.items}
-    variant_ids = {i.variant_id for i in d.items if i.variant_id}
-    unit_ids = {i.unit_id for i in d.items}
-
-    products = {}
-    if product_ids:
-        rows = await db.execute(
-            select(Product).where(Product.id.in_(product_ids)).options(selectinload(Product.hsn))
-        )
-        products = {p.id: p for p in rows.scalars()}
-
-    variants = {}
-    if variant_ids:
-        rows = await db.execute(select(ProductVariant).where(ProductVariant.id.in_(variant_ids)))
-        variants = {v.id: v for v in rows.scalars()}
-
-    units = {}
-    if unit_ids:
-        rows = await db.execute(select(Unit).where(Unit.id.in_(unit_ids)))
-        units = {u.id: u for u in rows.scalars()}
-
-    item_rows = []
-    for i in d.items:
-        product = products.get(i.product_id)
-        variant = variants.get(i.variant_id) if i.variant_id else None
-        unit = units.get(i.unit_id)
-        item_rows.append({
-            "product_name": product.name if product else None,
-            "sku_or_hsn": (variant.sku if variant else None) or (product.code if product else None) or (product.hsn.hsn if product and product.hsn else None),
-            "quantity": str(i.quantity),
-            "unit": unit.abbreviation if unit else None,
-        })
-
-    customer_dict = None
+    def party(name, gstin, phone, a):
+        return {"name": name, "gstin": gstin, "phone": phone,
+                "address": address_text(a) if a else None,
+                "state": a.state if a else None, "state_code": a.state_code if a else None}
+    billed_to = shipped_to = None
     if d.customer:
-        default_addr = next((a for a in d.customer.addresses if a.is_default), d.customer.addresses[0] if d.customer.addresses else None)
-        address_str = None
-        if default_addr:
-            parts = [default_addr.line1, default_addr.line2, default_addr.city, default_addr.state, default_addr.pincode]
-            address_str = ", ".join(p for p in parts if p)
-        customer_dict = {
-            "name": d.customer.legal_name,
-            "address": address_str,
-            "gstin": d.customer.gstin,
-            "phone": d.customer.mobile,
-        }
+        addrs = d.customer.addresses
+        bill = (next((a for a in addrs if a.address_type == "billing" and a.is_default), None)
+                or next((a for a in addrs if a.address_type == "billing"), None)
+                or next((a for a in addrs if a.is_default), None) or (addrs[0] if addrs else None))
+        billed_to = party(d.customer.legal_name, d.customer.gstin, d.customer.mobile, bill)
+        ship = None
+        if d.sales_order and d.sales_order.ship_to_address_id:
+            ship = (await db.execute(select(CustomerAddress).where(
+                CustomerAddress.id == d.sales_order.ship_to_address_id))).scalar_one_or_none()
+        if ship is not None and (bill is None or ship.id != bill.id):
+            shipped_to = party(d.customer.legal_name, d.customer.gstin, None, ship)
 
-    sales_order_dict = None
-    if d.sales_order:
-        sales_order_dict = {"order_number": d.sales_order.order_number, "order_date": str(d.sales_order.order_date)}
-
-    delivery_dict = {
-        "delivery_number": d.delivery_number,
-        "delivery_date": str(d.delivery_date),
-        "carton_count": d.carton_count,
-        "package_count": d.package_count,
-        "packing_marks": d.packing_marks,
-        "gross_weight": str(d.gross_weight) if d.gross_weight is not None else None,
-        "net_weight": str(d.net_weight) if d.net_weight is not None else None,
-        "transporter": d.transporter,
-        "lr_number": d.lr_number,
-        "vehicle_number": d.vehicle_number,
-        "dispatched_at": d.dispatched_at.strftime("%d %b %Y, %H:%M") if d.dispatched_at else None,
-    }
-
+    so = d.sales_order
     pdf_bytes = render_packing_slip_pdf(
-        company_name=company.name if company else None,
-        delivery=delivery_dict,
-        sales_order=sales_order_dict,
-        customer=customer_dict,
-        items=item_rows,
+        company={"name": company.name if company else None, "gstin": company.gstin if company else None,
+                 "address": ", ".join(x for x in (company.address, company.city, company.pincode) if x) if company else None,
+                 "state": company.state if company else None, "state_code": company.state_code if company else None},
+        delivery={
+            "delivery_number": d.delivery_number, "delivery_date": d.delivery_date.strftime("%d %b %Y"),
+            "carton_count": d.carton_count, "package_count": d.package_count, "packing_marks": d.packing_marks,
+            "gross_weight": str(d.gross_weight) if d.gross_weight is not None else None,
+            "net_weight": str(d.net_weight) if d.net_weight is not None else None,
+            "transporter": d.transporter, "lr_number": d.lr_number, "vehicle_number": d.vehicle_number,
+            "destination": d.destination, "notes": d.notes,
+        },
+        sales_order={"order_number": so.order_number, "po_number": so.customer_po_number,
+                     "order_date": so.order_date.strftime("%d %b %Y")} if so else None,
+        billed_to=billed_to, shipped_to=shipped_to, groups=groups, totals=totals,
     )
     filename = packing_slip_filename(d.delivery_number)
     return Response(
@@ -728,7 +969,7 @@ async def list_price_lists(db: DBSession, user: AuthUser):
         .order_by(PriceList.name)
     )
     return ApiResponse(success=True, data=[
-        PriceListOut(id=pl.id, name=pl.name, is_default=pl.is_default,
+        PriceListOut(id=pl.id, name=pl.name, kind=pl.kind, is_default=pl.is_default,
                       valid_from=pl.valid_from, valid_to=pl.valid_to, item_count=count)
         for pl, count in result.all()
     ])
@@ -741,7 +982,7 @@ async def create_price_list(body: PriceListCreate, db: DBSession, user: AuthUser
     if not name:
         raise HTTPException(400, "Price list name is required")
     await _price_list_name_free(db, user.company_id, name)
-    pl = PriceList(company_id=user.company_id, name=name, is_default=body.is_default,
+    pl = PriceList(company_id=user.company_id, name=name, kind=body.kind, is_default=body.is_default,
                     valid_from=body.valid_from, valid_to=body.valid_to)
     db.add(pl)
     await db.flush()
@@ -750,7 +991,7 @@ async def create_price_list(body: PriceListCreate, db: DBSession, user: AuthUser
     await db.commit()
     await db.refresh(pl)
     return ApiResponse(success=True, data=PriceListOut(
-        id=pl.id, name=pl.name, is_default=pl.is_default, valid_from=pl.valid_from, valid_to=pl.valid_to,
+        id=pl.id, name=pl.name, kind=pl.kind, is_default=pl.is_default, valid_from=pl.valid_from, valid_to=pl.valid_to,
     ), message="Price list created")
 
 
@@ -764,6 +1005,8 @@ async def update_price_list(price_list_id: UUID, body: PriceListUpdate, db: DBSe
     changes = body.model_dump(exclude_unset=True)
     if changes.get("name") is None:
         changes.pop("name", None)   # the name can't be cleared
+    if changes.get("kind") is None:
+        changes.pop("kind", None)
     if "name" in changes:
         await _price_list_name_free(db, user.company_id, changes["name"], exclude_id=pl.id)
     valid_from = changes.get("valid_from", pl.valid_from)
@@ -777,7 +1020,7 @@ async def update_price_list(price_list_id: UUID, body: PriceListUpdate, db: DBSe
     await db.commit()
     await db.refresh(pl)
     return ApiResponse(success=True, data=PriceListOut(
-        id=pl.id, name=pl.name, is_default=pl.is_default, valid_from=pl.valid_from, valid_to=pl.valid_to,
+        id=pl.id, name=pl.name, kind=pl.kind, is_default=pl.is_default, valid_from=pl.valid_from, valid_to=pl.valid_to,
     ), message="Price list updated")
 
 
@@ -894,12 +1137,13 @@ async def delete_price_list_item(item_id: UUID, db: DBSession, user: AuthUser):
 async def resolve_price(
     db: DBSession, user: AuthUser,
     product_id: UUID, variant_id: UUID | None = None, customer_id: UUID | None = None,
-    quantity: Decimal = Decimal("1"), on_date: date | None = None,
+    quantity: Decimal = Decimal("1"), on_date: date | None = None, price_list_id: UUID | None = None,
 ):
     user.require("master_data.view")
     result = await PricingService(db).get_price(
         company_id=user.company_id, product_id=product_id, variant_id=variant_id,
-        customer_id=customer_id, quantity=quantity, on_date=on_date or date.today(),
+        customer_id=customer_id, quantity=quantity, on_date=on_date or business_today(),
+        price_list_id=price_list_id,
     )
     return ApiResponse(success=True, data=PriceResolveOut(
         unit_price=result.unit_price, discount_pct=result.discount_pct,

@@ -2,6 +2,7 @@
 import re
 from datetime import date, datetime
 from decimal import Decimal
+from typing import Literal
 from uuid import UUID
 
 from pydantic import BaseModel, Field, field_validator, model_validator
@@ -354,7 +355,9 @@ class QuotationUpdate(BaseModel):
 
 
 class QuotationConvert(BaseModel):
+    model_config = {"str_strip_whitespace": True}
     order_date: date
+    customer_po_number: str | None = Field(None, max_length=100)
     expected_delivery: date | None = None
     # Left out, the order keeps the quotation's tax type (IGST → interstate).
     intrastate: bool | None = None
@@ -402,6 +405,88 @@ class SOItemCreate(BaseModel):
     discount_pct: Decimal = Field(Decimal("0"), ge=0, le=100)
     gst_rate: Decimal = Field(Decimal("0"), ge=0, le=100)
     hsn_code: str | None = Field(None, max_length=8)
+    # Left out, pieces per box come from the product's style and boxes are
+    # quantity ÷ pieces per box.
+    pieces_per_box: int | None = Field(None, ge=1, le=100000)
+    boxes: Decimal | None = Field(None, ge=0, max_digits=15, decimal_places=2)
+    # A complement (free) item: no price, discount or tax, but it is packed
+    # and leaves stock like any other line.
+    is_free: bool = False
+
+    @model_validator(mode="after")
+    def _free_has_no_price(self):
+        if self.is_free and (self.unit_price or self.discount_pct):
+            raise ValueError("A free (complement) item can't have a rate or discount")
+        return self
+
+
+class OrderChargeIn(BaseModel):
+    """An order form's other entry: a named % or fixed discount or charge on
+    the paid lines, or a coupon code (whose own rules set the amount)."""
+    model_config = {"str_strip_whitespace": True}
+    name: str | None = Field(None, max_length=100)
+    kind: Literal["discount", "charge"] = "discount"
+    pct: Decimal | None = Field(None, gt=0, le=100, max_digits=5, decimal_places=2)
+    amount: Decimal | None = Field(None, gt=0, max_digits=15, decimal_places=2)
+    coupon_code: str | None = Field(None, max_length=50)
+
+    @model_validator(mode="after")
+    def _one_basis(self):
+        if self.coupon_code:
+            if self.kind != "discount":
+                raise ValueError("A coupon can only be a discount")
+            if self.pct is not None or self.amount is not None:
+                raise ValueError("A coupon sets its own amount; leave % and amount empty")
+            return self
+        if not self.name:
+            raise ValueError("Give the entry a name")
+        if (self.pct is None) == (self.amount is None):
+            raise ValueError(f"Give {self.name} either a % or an amount")
+        return self
+
+
+class OrderTotalsIn(BaseModel):
+    """The order form's lines and other entries, for its totals (nothing is saved)."""
+    items: list[SOItemCreate] = Field(min_length=1, max_length=2000)
+    charges: list[OrderChargeIn] = Field(default_factory=list, max_length=20)
+    intrastate: bool = True
+
+
+class OrderTotalsLine(BaseModel):
+    order_discount_amount: Decimal
+    taxable_amount: Decimal
+    tax_amount: Decimal
+    total_amount: Decimal
+
+
+class OrderTotalsOut(BaseModel):
+    lines: list[OrderTotalsLine]
+    charges: list[Decimal]
+    charge_names: list[str]
+    subtotal: Decimal
+    discount_amount: Decimal
+    charges_amount: Decimal
+    taxable_amount: Decimal
+    cgst_amount: Decimal
+    sgst_amount: Decimal
+    igst_amount: Decimal
+    round_off: Decimal
+    total_amount: Decimal
+    # Only for users with inventory.value: cost per line and the margin
+    # (see services/order_costing.py).
+    costs: dict | None = None
+
+
+class OrderChargeOut(BaseModel):
+    id: UUID
+    seq: int
+    name: str
+    kind: str
+    pct: Decimal | None
+    amount: Decimal | None
+    applied_amount: Decimal
+    coupon_id: UUID | None = None
+    model_config = {"from_attributes": True}
 
 
 class SOItemOut(BaseModel):
@@ -416,6 +501,7 @@ class SOItemOut(BaseModel):
     unit_id: UUID
     unit_price: Decimal
     discount_pct: Decimal
+    discount_amount: Decimal | None = None
     taxable_amount: Decimal
     gst_rate: Decimal
     cgst_amount: Decimal
@@ -423,34 +509,118 @@ class SOItemOut(BaseModel):
     igst_amount: Decimal
     total_amount: Decimal
     hsn_code: str | None
+    is_free: bool = False
+    pieces_per_box: int | None = None
+    boxes: Decimal | None = None
+    line_no: int | None = None
+    order_discount_amount: Decimal | None = None
     model_config = {"from_attributes": True}
 
 
-class SalesOrderCreate(BaseModel):
+class _OrderFormFields(BaseModel):
+    """Order Booking Form header fields, shared by create and edit."""
+    ship_to_address_id: UUID | None = None
+    agent_id: UUID | None = None
+    agent_commission_pct: Decimal | None = Field(None, ge=0, le=100)
+    transport_name: str | None = Field(None, max_length=150)
+    destination: str | None = Field(None, max_length=150)
+
+
+class SalesOrderCreate(_OrderFormFields):
     model_config = {"str_strip_whitespace": True}
     customer_id: UUID
     quotation_id: UUID | None = None
     order_date: date
     expected_delivery: date | None = None
     notes: str | None = Field(None, max_length=5000)
-    intrastate: bool = True
+    # Left out, it is worked out from the company's and the ship-to (else
+    # billing) address's states.
+    intrastate: bool | None = None
     customer_po_number: str | None = Field(None, max_length=100)
     customer_po_quantity: Decimal | None = Field(None, gt=0)
     po_tolerance_pct: Decimal = Field(Decimal("5"), ge=0, le=100)
-    items: list[SOItemCreate] = Field(min_length=1)
+    # Left out, the customer's price list.
+    price_list_id: UUID | None = None
+    items: list[SOItemCreate] = Field(min_length=1, max_length=2000)
+    # Other entries: order-level discounts and charges, spread over the paid
+    # lines before tax.
+    charges: list[OrderChargeIn] = Field(default_factory=list, max_length=20)
+    # An advance received with the order: saved as a receipt linked to it.
+    received_amount: Decimal | None = Field(None, gt=0, max_digits=15, decimal_places=2)
+    receipt_mode: Literal["cash", "cheque", "neft", "rtgs", "upi", "other"] = "cash"
+    receipt_reference: str | None = Field(None, max_length=100)
 
     @model_validator(mode="after")
     def _delivery_after_order(self):
         if self.expected_delivery and self.expected_delivery < self.order_date:
-            raise ValueError("Expected delivery can't be before the order date")
+            raise ValueError("Due date can't be before the create date")
+        codes = [c.coupon_code.upper() for c in self.charges if c.coupon_code]
+        if len(codes) != len(set(codes)):
+            raise ValueError("A coupon can only be used once on an order form")
         return self
 
 
-class SalesOrderUpdate(BaseModel):
+class OrderFormCreate(SalesOrderCreate):
+    """A new order form (POST /sales/orders): the buyer's PO number is its
+    number, so it is required. Orders made from a quotation take it when
+    given."""
+    customer_po_number: str = Field(min_length=1, max_length=100)
+
+
+class SalesOrderUpdate(_OrderFormFields):
     model_config = {"str_strip_whitespace": True}
     expected_delivery: date | None = None
     notes: str | None = Field(None, max_length=5000)
-    customer_po_number: str | None = Field(None, max_length=100)
+    customer_po_number: str | None = Field(None, min_length=1, max_length=100)
+
+
+class OrderCloseIn(BaseModel):
+    model_config = {"str_strip_whitespace": True}
+    reason: str | None = Field(None, max_length=500)
+
+
+class OpenOrderForPacking(BaseModel):
+    id: UUID
+    order_number: str
+    customer_po_number: str | None
+    order_date: date
+    expected_delivery: date | None
+    status: str
+    qty_ordered: Decimal
+    qty_left: Decimal
+    boxes_left: Decimal
+    transport_name: str | None
+    destination: str | None
+
+
+class OrderFormAddress(BaseModel):
+    id: UUID
+    address_type: str
+    text: str
+    state: str | None = None
+    state_code: int | None = None
+    is_default: bool = False
+
+
+class OrderFormPerson(BaseModel):
+    id: UUID
+    name: str
+
+
+class OrderFormContextOut(BaseModel):
+    """What the order form fills in for a customer."""
+    company_state_code: int | None = None
+    price_list_id: UUID | None = None
+    price_list_name: str | None = None
+    agent_id: UUID | None = None
+    agent_commission_pct: Decimal | None = None
+    addresses: list[OrderFormAddress] = []
+    ship_to_address_id: UUID | None = None
+    intrastate: bool = True
+    transport_name: str | None = None
+    destination: str | None = None
+    unpaid_balance: Decimal = Decimal("0")
+    agents: list[OrderFormPerson] = []
 
 
 class SalesOrderOut(BaseModel):
@@ -473,7 +643,25 @@ class SalesOrderOut(BaseModel):
     customer_po_number: str | None = None
     customer_po_quantity: Decimal | None = None
     po_tolerance_pct: Decimal | None = None
+    ship_to_address_id: UUID | None = None
+    ship_to: str | None = None
+    agent_id: UUID | None = None
+    agent_name: str | None = None
+    agent_commission_pct: Decimal | None = None
+    transport_name: str | None = None
+    destination: str | None = None
+    price_list_id: UUID | None = None
+    price_list_name: str | None = None
+    intrastate: bool = True
+    round_off: Decimal = Decimal("0")
+    received_amount: Decimal = Decimal("0")
+    total_qty: Decimal = Decimal("0")
+    total_boxes: Decimal = Decimal("0")
+    invoiced_amount: Decimal | None = None
+    closed_short_at: datetime | None = None
+    close_reason: str | None = None
     items: list[SOItemOut] = []
+    charges: list[OrderChargeOut] = []
     model_config = {"from_attributes": True}
 
 
@@ -531,6 +719,11 @@ class DeliveryCreate(BaseModel):
     packing_marks: str | None = Field(None, max_length=2000)
     gross_weight: Decimal | None = Field(None, ge=0, max_digits=10, decimal_places=3)
     net_weight: Decimal | None = Field(None, ge=0, max_digits=10, decimal_places=3)
+    destination: str | None = Field(None, max_length=150)
+    # "Mark the order form completed": whatever this packing list leaves
+    # unpacked is closed and won't be sent.
+    close_order: bool = False
+    close_reason: str | None = Field(None, max_length=500)
     items: list[DeliveryItemCreate] = Field(min_length=1)
 
     @field_validator("purpose")
@@ -556,6 +749,12 @@ class DeliveryOut(BaseModel):
     transporter: str | None
     lr_number: str | None
     vehicle_number: str | None
+    destination: str | None = None
+    sales_order_po: str | None = None
+    # Detail only: the live invoice that bills these goods (this packing
+    # list's own, or one for the whole order).
+    invoice_id: UUID | None = None
+    invoice_number: str | None = None
     notes: str | None
     dispatched_at: datetime | None
     carton_count: int | None = None
@@ -688,10 +887,12 @@ class InvoiceOut(BaseModel):
     due_date: date | None
     status: str
     subtotal: Decimal
+    discount_amount: Decimal = Decimal("0")
     taxable_amount: Decimal
     cgst_amount: Decimal
     sgst_amount: Decimal
     igst_amount: Decimal
+    round_off: Decimal = Decimal("0")
     total_amount: Decimal
     paid_amount: Decimal
     balance_amount: Decimal
@@ -707,9 +908,13 @@ def _dates_in_order(valid_from: date | None, valid_to: date | None) -> None:
         raise ValueError("Valid to can't be before valid from")
 
 
+PriceListKind = Literal["wholesale", "retail"]
+
+
 class PriceListCreate(BaseModel):
     model_config = {"str_strip_whitespace": True}
     name: str = Field(min_length=1, max_length=200)
+    kind: PriceListKind = "wholesale"
     is_default: bool = False
     valid_from: date | None = None
     valid_to: date | None = None
@@ -723,6 +928,7 @@ class PriceListCreate(BaseModel):
 class PriceListUpdate(BaseModel):
     model_config = {"str_strip_whitespace": True}
     name: str | None = Field(None, min_length=1, max_length=200)
+    kind: PriceListKind | None = None
     is_default: bool | None = None
     valid_from: date | None = None
     valid_to: date | None = None
@@ -736,6 +942,7 @@ class PriceListUpdate(BaseModel):
 class PriceListOut(BaseModel):
     id: UUID
     name: str
+    kind: str = "wholesale"
     is_default: bool
     valid_from: date | None
     valid_to: date | None
@@ -820,3 +1027,72 @@ class PriceHistoryOut(BaseModel):
     changed_by_name: str | None = None
     changed_at: datetime
     model_config = {"from_attributes": True}
+
+
+# ── Order form SKU picker ────────────────────────────────────────────────────
+
+class SkuPickerQuery(BaseModel):
+    model_config = {"str_strip_whitespace": True}
+    search: str | None = Field(None, max_length=100)
+    brand_id: UUID | None = None
+    category_id: UUID | None = None
+    sub_category_id: UUID | None = None
+    colour_ids: list[UUID] = Field(default_factory=list, max_length=200)
+    size_ids: list[UUID] = Field(default_factory=list, max_length=200)
+    customer_id: UUID | None = None
+    price_list_id: UUID | None = None
+    on_date: date | None = None
+
+
+class SkuPickerRow(BaseModel):
+    product_id: UUID
+    variant_id: UUID | None
+    product_name: str
+    product_code: str | None
+    sku: str | None
+    colour_id: UUID | None
+    colour_name: str | None
+    size_id: UUID | None
+    size_name: str | None
+    unit_id: UUID | None
+    hsn_code: str | None
+    gst_rate: Decimal | None
+    pieces_per_box: int | None
+    rate: Decimal
+    rate_source: str
+    stock: Decimal
+    committed: Decimal
+    free: Decimal
+
+
+class SkuPickerFacet(BaseModel):
+    id: UUID
+    name: str
+
+
+class SkuPickerFacets(BaseModel):
+    brands: list[SkuPickerFacet] = []
+    categories: list[SkuPickerFacet] = []
+    sub_categories: list[SkuPickerFacet] = []
+    colours: list[SkuPickerFacet] = []
+    sizes: list[SkuPickerFacet] = []
+
+
+class SkuPickerOut(BaseModel):
+    rows: list[SkuPickerRow]
+    total: int
+    truncated: bool
+    facets: SkuPickerFacets
+
+
+class SkuRateLine(BaseModel):
+    product_id: UUID
+    variant_id: UUID | None = None
+    quantity: Decimal = Field(gt=0, max_digits=15, decimal_places=4)
+
+
+class SkuRatesQuery(BaseModel):
+    customer_id: UUID | None = None
+    price_list_id: UUID | None = None
+    on_date: date | None = None
+    lines: list[SkuRateLine] = Field(min_length=1, max_length=2000)

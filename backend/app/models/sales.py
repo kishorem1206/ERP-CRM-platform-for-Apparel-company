@@ -128,6 +128,7 @@ class PriceList(Base):
     is_default: Mapped[bool] = mapped_column(Boolean, default=False)
     valid_from: Mapped[Optional[date]] = mapped_column(Date)
     valid_to: Mapped[Optional[date]] = mapped_column(Date)
+    kind: Mapped[str] = mapped_column(String(20), nullable=False, default="wholesale")   # wholesale / retail
 
     items: Mapped[list["PriceListItem"]] = relationship(back_populates="price_list", cascade="all, delete-orphan")
 
@@ -245,12 +246,34 @@ class SalesOrder(Base):
     customer_po_number: Mapped[Optional[str]] = mapped_column(String(100))
     customer_po_quantity: Mapped[Optional[Decimal]] = mapped_column(Numeric(15, 4))
     po_tolerance_pct: Mapped[Optional[Decimal]] = mapped_column(Numeric(5, 2))
+    # Order Booking Form (094)
+    ship_to_address_id: Mapped[Optional[uuid.UUID]] = mapped_column(UUID(as_uuid=True), ForeignKey("customer_addresses.id", ondelete="SET NULL"))
+    agent_id: Mapped[Optional[uuid.UUID]] = mapped_column(UUID(as_uuid=True), ForeignKey("users.id"))
+    agent_commission_pct: Mapped[Optional[Decimal]] = mapped_column(Numeric(5, 2))
+    transport_name: Mapped[Optional[str]] = mapped_column(String(150))
+    destination: Mapped[Optional[str]] = mapped_column(String(150))
+    price_list_id: Mapped[Optional[uuid.UUID]] = mapped_column(UUID(as_uuid=True), ForeignKey("price_lists.id", ondelete="SET NULL"))
+    intrastate: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True)
+    round_off: Mapped[Decimal] = mapped_column(Numeric(15, 2), default=Decimal("0"))
+    received_amount: Mapped[Decimal] = mapped_column(Numeric(15, 2), default=Decimal("0"))
+    total_qty: Mapped[Decimal] = mapped_column(Numeric(15, 4), default=Decimal("0"))
+    total_boxes: Mapped[Decimal] = mapped_column(Numeric(15, 2), default=Decimal("0"))
+    # The rest closed from a packing list (096): what was left no longer counts.
+    closed_short_at: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True))
+    close_reason: Mapped[Optional[str]] = mapped_column(String(500))
+    closed_by: Mapped[Optional[uuid.UUID]] = mapped_column(UUID(as_uuid=True), ForeignKey("users.id"))
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
     created_by: Mapped[Optional[uuid.UUID]] = mapped_column(UUID(as_uuid=True), ForeignKey("users.id"))
 
     customer: Mapped["Customer"] = relationship(back_populates="sales_orders")
-    items: Mapped[list["SalesOrderItem"]] = relationship(back_populates="sales_order", cascade="all, delete-orphan")
+    items: Mapped[list["SalesOrderItem"]] = relationship(
+        back_populates="sales_order", cascade="all, delete-orphan", order_by="SalesOrderItem.line_no")
+    ship_to_address: Mapped[Optional["CustomerAddress"]] = relationship(lazy="selectin")
+    agent: Mapped[Optional["User"]] = relationship(foreign_keys=[agent_id], lazy="selectin")
+    price_list: Mapped[Optional["PriceList"]] = relationship(lazy="selectin")
+    charges: Mapped[list["SalesOrderCharge"]] = relationship(
+        back_populates="sales_order", cascade="all, delete-orphan", order_by="SalesOrderCharge.seq", lazy="selectin")
     deliveries: Mapped[list["Delivery"]] = relationship(back_populates="sales_order")
     invoices: Mapped[list["Invoice"]] = relationship(back_populates="sales_order")
 
@@ -275,8 +298,34 @@ class SalesOrderItem(Base):
     igst_amount: Mapped[Decimal] = mapped_column(Numeric(15, 2), default=Decimal("0"))
     total_amount: Mapped[Decimal] = mapped_column(Numeric(15, 2), default=Decimal("0"))
     hsn_code: Mapped[Optional[str]] = mapped_column(String(8))
+    is_free: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
+    pieces_per_box: Mapped[Optional[int]] = mapped_column(Integer)
+    boxes: Mapped[Optional[Decimal]] = mapped_column(Numeric(15, 2))
+    line_no: Mapped[Optional[int]] = mapped_column(SmallInteger)
+    order_discount_amount: Mapped[Decimal] = mapped_column(Numeric(15, 2), default=Decimal("0"))
 
     sales_order: Mapped["SalesOrder"] = relationship(back_populates="items")
+
+
+class SalesOrderCharge(Base):
+    """An order form's other entry: a named % or fixed discount or charge
+    on the paid lines (095). `applied_amount` is what it came to; it is
+    spread over the lines before tax, so the lines carry it."""
+    __tablename__ = "sales_order_charges"
+
+    id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
+    company_id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), ForeignKey("companies.id"), nullable=False)
+    sales_order_id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), ForeignKey("sales_orders.id", ondelete="CASCADE"), nullable=False)
+    seq: Mapped[int] = mapped_column(SmallInteger, nullable=False, default=0)
+    name: Mapped[str] = mapped_column(String(100), nullable=False)
+    kind: Mapped[str] = mapped_column(String(10), nullable=False, default="discount")
+    pct: Mapped[Optional[Decimal]] = mapped_column(Numeric(5, 2))
+    amount: Mapped[Optional[Decimal]] = mapped_column(Numeric(15, 2))
+    applied_amount: Mapped[Decimal] = mapped_column(Numeric(15, 2), nullable=False, default=Decimal("0"))
+    coupon_id: Mapped[Optional[uuid.UUID]] = mapped_column(UUID(as_uuid=True), ForeignKey("retail_coupons.id", ondelete="SET NULL"))
+    created_at: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True))
+
+    sales_order: Mapped["SalesOrder"] = relationship(back_populates="charges")
 
 
 class Delivery(Base):
@@ -294,6 +343,7 @@ class Delivery(Base):
     transporter: Mapped[Optional[str]] = mapped_column(String(200))
     lr_number: Mapped[Optional[str]] = mapped_column(String(100))
     vehicle_number: Mapped[Optional[str]] = mapped_column(String(30))
+    destination: Mapped[Optional[str]] = mapped_column(String(150))
     notes: Mapped[Optional[str]] = mapped_column(Text)
     dispatched_at: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True))
     carton_count: Mapped[Optional[int]] = mapped_column(Integer)
@@ -350,6 +400,7 @@ class Invoice(Base):
     sgst_amount: Mapped[Decimal] = mapped_column(Numeric(15, 2), default=Decimal("0"))
     igst_amount: Mapped[Decimal] = mapped_column(Numeric(15, 2), default=Decimal("0"))
     cess_amount: Mapped[Decimal] = mapped_column(Numeric(15, 2), default=Decimal("0"))
+    round_off: Mapped[Decimal] = mapped_column(Numeric(15, 2), default=Decimal("0"))
     total_amount: Mapped[Decimal] = mapped_column(Numeric(15, 2), default=Decimal("0"))
     paid_amount: Mapped[Decimal] = mapped_column(Numeric(15, 2), default=Decimal("0"))
     balance_amount: Mapped[Decimal] = mapped_column(Numeric(15, 2), default=Decimal("0"))

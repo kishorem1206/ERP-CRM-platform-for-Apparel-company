@@ -4059,3 +4059,534 @@ The older test `test_qa_fixes.py::test_shared_hsn_codes_are_read_only_for_compan
 **Caught in the full suite:** an older test asked for 500 POs a page, and two pages (dyeing, yarn to fabric) ask for 500 vendors. POs and GRNs stay at a maximum of 200 (the test now asks for 200). Vendors and customers allow up to 1,000, so the pickers keep working.
 
 **Open, wider than these pages:** other pickers still load the first 200 products: styles, price lists, CRM quotes and leads, retail coupons, and Add Yarn. A searchable picker that asks the server as you type would remove the limit everywhere. Today no company has more than 56 active products locally.
+
+## 72. Change request: Order Booking Form, phase 1: header, price list, tax (21 Dec 2026)
+
+The client books every buyer order as an **Order Booking Form (OBF)**, numbered by the buyer's PO number. It is built on the existing Sales Order, so challans, invoices, returns and lot links keep working. The plan has six phases:
+1. header, price list and tax;
+2. SKU picker;
+3. discounts, complement items and totals;
+4. buyer order import;
+5. packing list;
+6. work copy and cost per SKU.
+
+**Migration `094_order_booking_form`** only adds things:
+- **Sales orders:**
+  - ship-to address, agent and commission, transport, destination, price list;
+  - `intrastate`, filled from the existing IGST;
+  - round-off, received amount, total qty and boxes.
+- **Order lines:** free (complement) flag, pieces per box, boxes, line number, share of order-level discounts.
+- **Price lists:** a kind, wholesale or retail.
+- **A unique index on the buyer PO number** per customer, ignoring case, among orders that aren't cancelled. There are no local duplicates; check production read-only before deploying.
+
+| Item | What changed |
+|---|---|
+| Number | `POST /sales/orders` (`OrderFormCreate`) requires the buyer PO number (1–100 characters, trimmed). The same PO for the same customer, in any case, is refused: "Buyer PO … is already booked for …". A cancelled form frees its number. An edit can't clear it or duplicate it. `SO…` stays as the internal order ref. Quotation conversion takes an optional buyer PO. |
+| Dates | Create date and due date. The due date can't be before the create date, on create or edit. |
+| Ship-to | Must be one of the customer's addresses (422). Left out, it is the customer's shipping address, else its default, else its first. |
+| Tax | Left out, `intrastate` comes from the company's state code against the ship-to's: CGST + SGST unless both are known and differ. The form ticks IGST the same way when the ship-to changes, and the user can untick it. Edits never change the tax type. |
+| Price list | Defaults to the customer's list. `PricingService.get_price(price_list_id=…)` and `/sales/price-lists/resolve?price_list_id=` use the given list instead. The form re-prices suggested rates when the list or customer changes; typed rates stay. MRP isn't shown. |
+| Agent | Defaults to the customer's agent and commission. The agent is a user, as on the customer master (the plan said vendors; the customer master uses users). Clearing the agent clears the commission. |
+| Lines | HSN is filled from the product master when blank. Pieces per box come from the product's style. Boxes are qty ÷ pieces per box unless typed. Lines are numbered and shown in entry order. |
+| Form defaults | `GET /sales/orders/form-context?customer_id=` returns: <ul><li>the customer's price list, agent and commission;</li><li>its addresses and default ship-to, and the tax type;</li><li>the transport and destination of its last order form;</li><li>its unpaid invoices;</li><li>the company's users, as agents.</li></ul> |
+| List | Titled "Order Forms" (nav and Sales hub too). Columns: <ul><li>Buyer PO No. (order ref under it), customer;</li><li>created, due;</li><li>qty, boxes, packed %;</li><li>Invoiced (Not yet / Part / Invoiced, from `invoiced_amount`);</li><li>status, net total.</li></ul>`search` on the API matches buyer PO, order ref or customer, with `%` and `_` taken literally. |
+| Form | "New Order Form": <ul><li>customer, with unpaid invoices shown, and buyer PO no.;</li><li>create and due dates;</li><li>ship-to, price list (with its kind) and the IGST tick;</li><li>agent and commission, transport, Goods To;</li><li>tabs for Items, Other details (PO quantity and tolerance) and Notes;</li><li>a footer with count, qty and net total.</li></ul> |
+| Detail / PDF | **Detail:** numbered by the buyer PO, showing the order ref, ship-to, agent, transport, goods to, price list, tax type, qty and boxes. Lines show HSN and boxes. **Edit:** ship-to, agent, commission, transport and destination. **PDF:** titled "Order form", numbered by the buyer PO, with a Ship to party and the agent, transport, destination and price list. |
+| Price lists | Each list has a kind, wholesale or retail, picked on the form ("For") and shown on the list. Any other kind is a 422. |
+
+**Tests:**
+- `tests/test_obf_header.py` passes.
+- It fails with each of six parts removed in turn:
+  - the state rule;
+  - the duplicate PO check;
+  - the ship-to check;
+  - the customer's price list default;
+  - HSN from the master;
+  - the price list given to pricing.
+- Six older tests now send a buyer PO number: `test_sales_orders_qa`, `test_invoices_qa`, `test_deliveries_qa`, `test_returns_qa`, `test_payments_qa`, `test_credit_notes_qa`.
+- One SKU test does too: `test_sku_coverage::test_purchase_sales_and_stock_lines_carry_name_and_sku`.
+- In `test_sales_orders_qa` the default body now carries a PO, so its "bad line → 422" checks still test the line and not the missing PO.
+
+**Harness:** `obf-header.mjs` passes 44 of 44, run twice.
+- **API checks:**
+  - a missing PO and a due date before the create date are refused;
+  - another company's customer gets a 404 on the form defaults, both ways.
+- **Pages:**
+  - the list and nav say Order Forms;
+  - the customer dropdown: options, isolation, search, add-new;
+  - the ship-to dropdown: default, options, IGST on and off, clear;
+  - the price list dropdown: default, kinds, search, and re-pricing from 111 to 222;
+  - the agent dropdown: default with commission, options, isolation;
+  - HSN from the master, the blocked save with its reason, tabs, footer;
+  - save, then the detail page;
+  - edit, with a blank PO blocked;
+  - the duplicate PO message;
+  - the last transport and destination offered;
+  - the price list kind.
+- **Cleanup:** it cancels its order forms, removes its lists and switches its customer off.
+
+**Local QA logins:** the QA users' password file was lost with the old scratchpad. The four local QA users (`qa-a-*`, `qa-b-*`) were given a new random password in the local database only.
+
+**Found, not fixed (CRM is deferred):** converting a CRM lead to an order (`crm.py`) builds a `SalesOrderCreate` with no lines, which the schema has always refused. That conversion fails before this change and after it.
+
+## 73. Change request: Order Booking Form, phase 2: SKU picker (21 Dec 2026)
+
+"Select products" on the order form picks many SKUs at once.
+
+**Backend**
+- `POST /sales/sku-picker` (`app/services/sku_picker.py`, permission `sales.create`) takes filters as JSON:
+  - search over product name, code or SKU (`%` and `_` literal, ≤ 100 characters);
+  - brand, category, sub-category, colours (≤ 200), sizes (≤ 200), customer, price list and date.
+- It returns one row per active variant, and one per product with no variants; switched-off variants are left out. Each row carries:
+  - the rate and its source;
+  - stock in hand, what open order forms hold, and free stock (the difference);
+  - pieces per box from the product's style;
+  - HSN and GST from the master.
+- Rows are sorted by product, colour, size order. At most 1,000 come back, with `truncated` and `total` so the page can say "narrow the filters".
+- **Facets:** each filter's choices come from the SKUs matching every *other* filter, so a category narrows the colours and sizes, a colour narrows the sizes, and so on. A chosen value stays in its own list.
+- `POST /sales/sku-picker/rates` prices the chosen SKUs at their quantities, in one call, so price breaks apply when they're added.
+- **Pricing:** `PricingService.get_prices` resolves many lines in a fixed number of queries. `get_price` (and `/price-lists/resolve`) now calls it, so the picker and the line suggestion always agree. When several list prices fit, the choice is fixed, where before it was whichever row the database returned first:
+  1. the customer's own price;
+  2. then the SKU's own price;
+  3. then the highest quantity break that applies.
+- The tenant guard checks `colour_ids` and `size_ids` like `colour_id` and `size_id`. Another company's brand, colour or product is a 404.
+
+**Frontend** (`components/sales/sku-picker.tsx`)
+- **Filters:** a Product search, then Brand, Category and Sub Category (SearchableSelect each). Colour and Size are multi-pick: a SearchableSelect adds a chip, and each chip has a labelled remove button.
+- **Grid:** Product / SKU, Colour, Size, Qty, Rate, Stock (free; hovering shows in hand and held), Pcs / box, Boxes. There's no MRP column. A qty over free stock turns amber.
+- **Footer:**
+  - selected SKUs, total selected qty, boxes;
+  - "Add N to order".
+- **Behaviour:**
+  - picked quantities survive filter changes;
+  - a negative qty blocks adding, with the reason;
+  - the same SKU adds to its existing line;
+  - new SKUs become lines carrying rate, HSN, GST and pieces per box.
+- **Order lines:** the order form's line editor gains Boxes (qty ÷ pieces per box, editable; typed boxes are kept) and Amount columns. The footer adds boxes.
+
+| Defect | Fix |
+|---|---|
+| D-321 | Escape closed every open dialog at once. Escape in a dialog opened from another (quick-add customer, or Select products over an order form) also closed the form underneath and lost what was typed. `ModalShell` now keeps a stack, and only the newest dialog answers Escape. |
+
+**Tests:**
+- `tests/test_sku_picker.py` passes. It covers:
+  - rows and sort, and switched-off SKUs left out;
+  - each filter, the facet narrowing, and size order;
+  - rates from the customer's own price, the SKU's own price, the product's price and the master wholesale price, plus another list;
+  - free stock net of an open order, pieces per box, HSN and GST;
+  - rates at quantity with a price break, equal to `/price-lists/resolve` for each line;
+  - limits and isolation.
+- It fails with each of seven parts removed in turn:
+  - facets narrowed by their own filter;
+  - free stock not net of orders;
+  - switched-off SKUs offered;
+  - size order by name;
+  - the lowest price break chosen;
+  - open orders not counted;
+  - the colour filter ignored.
+- While writing it, a filter in the picker turned out never to change anything (a product with variants can't yield a variant-less row), and it was removed.
+
+**Harness:** `obf-picker.mjs` passes 33 of 33, run twice.
+- **Picker and filters:**
+  - Escape closes only the picker, and the form keeps the PO;
+  - search;
+  - rates of 100, 120 and 55, free stock of 30, no MRP column;
+  - Brand: options, isolation from B's brand, search, filter, clear;
+  - Category, and Sub Category narrowed by it;
+  - Colour chip and its remove button; Size narrowed by colour; Colour narrowed by size.
+- **Adding to the order:**
+  - the footer total;
+  - a negative qty blocked with the reason;
+  - quantities kept across filter changes;
+  - three lines added with their rates and no blank line;
+  - the same SKU merges into its line (12 + 8);
+  - the Boxes column;
+  - saved with 29 pieces.
+- **API:**
+  - B sees nothing of A's, and B naming A's brand gets a 404;
+  - a zero qty is refused.
+- **Cleanup:** it cancels the order form, removes the list, switches off its products and customer, and reverses its stock.
+
+## 74. Change request: Order Booking Form, phase 3: other entries, free items, totals, advance (21 Dec 2026)
+
+**What changed:**
+- **Migration `095_order_charges`** (adds only):
+  - a `sales_order_charges` table (with the `tenant_isolation` policy, and listed in `tenant.py`);
+  - `payments.sales_order_id`;
+  - `invoices.round_off`.
+- **Other entries:** an order form can carry up to 20 named discounts or charges.
+  - Each one is a % of the priced items or a fixed amount.
+  - The server works out what each comes to. It then shares it over the priced lines in proportion to their value, before tax.
+  - The last line takes the paise left over, so the lines add up to each entry exactly. Each line keeps its share (`order_discount_amount`).
+  - Refused:
+    - a fixed discount above the items' value;
+    - discounts that together take a line below zero;
+    - an entry with nothing priced to apply to.
+- **Coupons:** a retail coupon code can be an entry.
+  - It is checked with the retail rules: switched on, in its dates (as of today), not used up, its minimum purchase, the products and categories it covers, and its cap.
+  - A coupon kept for one retail customer, or limited per customer, is refused on an order form (`COUPON_RETAIL_ONLY`).
+  - Uses on order forms that aren't cancelled count towards the coupon's uses. A cancelled order form frees its use.
+- **Free (complement) items:** a line can be marked Free.
+  - It has no rate, discount or tax: a rate sent with it is refused.
+  - It counts in qty and boxes, is picked and packed like any line, and is left out of the PO quantity tolerance.
+- **Totals:**
+  - Sub total, discount (line and order) and charges;
+  - taxable value and tax;
+  - **round-off** to the nearest rupee (half up, so it stays within ±0.50);
+  - **net total**.
+- **Received amount:**
+  - An advance given with the order is saved as a receipt (mode and reference), dated the order date and linked to the order.
+  - More than the net total is refused.
+  - When the order is invoiced (whole or by challan), the advance settles the invoice up to its balance.
+- **Invoices:** an invoice for the whole order carries its discount and round-off. A challan's invoice already carries the lines' share of the entries; rounding of challan invoices comes with the packing list (phase 5).
+- **The form's totals come from the server:**
+  - `POST /sales/orders/totals` works them out exactly as saving would, and saves nothing.
+  - The New Order Form calls it as lines and entries change, so the footer, each entry's amount and any refusal (an expired coupon, too big a discount) show before saving, and Save stays off until they are fixed.
+  - This replaces the planned copy of the calculation in the browser, so the form and the saved order can't disagree.
+- **Errors:** `POST /sales/orders` now returns refusals as `{error: {code, message}}`, through the global handler. Before, it turned them into plain text. The messages are the same.
+- **Screens:**
+  - New Order Form: a **Free** tick under each line's rate, and an **Other entries** tab. The tab holds the entry table (name, Type, By, value, amount), a coupon box with Apply, and Received Amount with Mode and Reference. The footer shows Count, Qty, Boxes, Sub Total, Discount, Charges, Tax, Round Off and Net Total.
+  - Order detail: Free lines, each line's share of the entries, the entries, round off, net total, and the amount received with the order.
+  - Order form PDF: each line's amount before entries, then the items total, the entries, taxes, round off and received. Free lines read "Free".
+  - Invoice page and PDF: round off.
+
+**Left as they are (noted, not changed):**
+- Lines and entries are fixed once the order form is saved, as lines already were.
+- Cancelling an order form leaves its advance receipt with the customer, on account.
+- There is still no way to apply an on-account receipt to an invoice after the fact; only advances linked to the order are applied automatically.
+
+**Tests:**
+- `tests/test_obf_totals.py` passes, 4 tests:
+  - the worked example: 10% trade discount, ₹50 freight and a free carry bag come to ₹2,007.00 with −0.23 round-off;
+  - 200 random orders whose entries add up exactly, with no negative lines and the round-off within ±0.50;
+  - the entry rules;
+  - the API: bad entries, a free line with a rate, too big a discount and too much received are all refused with nothing saved; the totals preview matches the save; six coupon refusals by code, a duplicate coupon, the cap, used up, and freed by cancelling; the advance receipt; the invoice with round-off and the advance applied; both PDFs; isolation.
+- It fails with each of nine parts removed in turn:
+  - the last line taking the rounding;
+  - half-up round-off;
+  - GST cleared on free lines;
+  - cancelled orders not counted for coupon use;
+  - per-customer coupons allowed;
+  - the negative-line check;
+  - the advance applied only when dated before the invoice;
+  - charges added rather than taken off;
+  - the received-amount check.
+- These also pass: the phase 1 and 2 tests, the sales, invoice, delivery, return, payment, credit note, quotation and price list tests, the retail tests (coupon use now counts order forms), and the tenant and RLS tests (the new table has its policy).
+
+**Harness:** `obf-totals.mjs` passes 32 of 32, run twice. `obf-header.mjs` (44) and `obf-picker.mjs` (33) still pass.
+- **Lines:**
+  - three lines from the picker, with 333.33 from the list;
+  - Free locks the rate, discount and GST at 0, and the amount reads Free;
+  - the footer from the server before any entries (₹2,170.00).
+- **Other entries:**
+  - an empty table;
+  - an unnamed entry blocks Save;
+  - Type and By dropdowns: options, search, and no Clear because they are always set;
+  - amounts of −₹200.00 and +₹50.00;
+  - the footer (discount, charges, round off −0.23, net ₹2,007.00);
+  - too big a discount shows the server's reason and turns Save off.
+- **Coupons:**
+  - an expired coupon shows the reason and turns Save off;
+  - the same coupon twice is stopped;
+  - the coupon row is capped at ₹150.
+- **Received:**
+  - Mode stays off until an amount is entered;
+  - more than the net total is refused;
+  - Mode offers six options, and search picks one;
+  - Escape on a dropdown leaves the form open.
+- **Saved:**
+  - the net total equals the form's;
+  - the entries, free bag and ₹500 are saved;
+  - the receipt is linked to the order;
+  - the detail page shows them all;
+  - the PDF prints;
+  - the coupon is used up afterwards.
+- **Isolation:** B can't open the order form or price A's products.
+- **Cleanup:** it cancels the order form, removes its receipt and list, and switches off its products, customer and coupons.
+- Two harness mistakes, not app defects:
+  - the second SKU needed its own size (SKUs of a product must differ in size, colour or part);
+  - the harness looked for a Clear button on a required dropdown.
+
+**Defects found:** none in the app.
+
+## 75. Change request: Order Booking Form, phase 4: importing the buyer's order (21 Dec 2026)
+
+**What changed:**
+- **`POST /sales/orders/import-preview`** reads a buyer's order from Excel (.xlsx, first sheet) or CSV (comma, semicolon or tab). It saves nothing.
+- **Finding the table:**
+  - The table is found by its headings anywhere in the first 30 rows. It needs a Qty column and an SKU or Product column, under any of the usual names (SKU / item code / barcode; product / style / item / description / code; colour / color / shade; size; qty / quantity / pcs; rate / price).
+  - The buyer's PO number and date are picked up from labelled cells above the table ("PO No | 1234" or "PO No: 1234"; dates like 16/12/2026, 16-Dec-2026, or an Excel date).
+- **Matching rows:** each row is matched to one of the company's SKUs:
+  - by SKU (a product without variants by its code);
+  - or by product name or code, plus colour and size, ignoring case.
+  - Blank rows and Total rows are skipped.
+- **Rows not matched:** every other row comes back with its reason, so nothing is dropped without saying. The reasons are:
+  - no SKU or product called that;
+  - more than one product called that;
+  - no such colour or size, or the colour and size needed;
+  - colours given for a product without them;
+  - the SKU is switched off;
+  - qty missing, not a number, 0 or less, or too many digits;
+  - rate not a number or negative.
+- **Rates** come from the order's price list (else the customer's list, then the master), as on the form. A rate in the file is returned beside the list rate.
+- **The PO number** is flagged when it is already booked for the customer.
+- **Limits:**
+  - 5 MB, and 50 MB once an Excel file is unzipped;
+  - 2,000 item rows;
+  - .xlsx or .csv only (an old .xls is told to be saved as .xlsx or .csv).
+  - Each is refused with the reason.
+- **Checks on who owns what:** the customer and price list sent with the file are checked against the company here, because form fields aren't seen by the tenant guard.
+- **`GET /sales/orders/import-template`** gives a CSV showing the layout.
+- **Attachments:** files can be attached to an order form (`entity_type = sales_order`), checked against the order's company like the other attachment types.
+- **Screens:**
+  - New Order Form: **Import buyer order** (on once a customer is picked) opens a dialog. It has the file picker and the template download, then a summary ("Read 5 rows: 3 matched (16 pcs), 2 not matched"), the matched rows with list rate and buyer's rate, and the rows not matched with why.
+  - The dialog's options:
+    - use the buyer's PO as the form's number (ticked when the form's PO is empty and the number isn't taken);
+    - use the PO date as the create date;
+    - use the buyer's rates (off by default, because rates come from the price list; the count that differ is shown);
+    - attach the file to the order form when it is saved (on).
+  - Matched rows become lines as the buyer wrote them, one per row. The form notes "Imported from …".
+  - After saving, the file is attached to the order form. If attaching fails, the order page says so, and the order itself stays saved.
+  - Order detail: a **Buyer's order** section lists the attached files, opens them, attaches more and removes them (it asks first).
+- Reading PDFs or photos of a buyer's order is not part of this phase.
+
+**Tests:**
+- `tests/test_obf_import.py` passes. It covers:
+  - a CSV with a title, PO No and Date above the table, a serial-number column, and every reason above;
+  - an Excel file with a numeric PO, a date cell, an all-digit SKU written with ".0" on the end, a decimal qty and a rate;
+  - a given price list winning over the customer's;
+  - eight files refused by code;
+  - the PO already booked;
+  - attaching and listing the file;
+  - isolation (customer, price list, SKUs and attachments);
+  - the template.
+- It fails with each of eight parts removed in turn:
+  - blank rows not skipped;
+  - Total rows not skipped;
+  - colour matched with case;
+  - whole numbers from Excel kept as "880.0";
+  - switched-off SKUs matched;
+  - two products with one name allowed;
+  - the customer's company not checked;
+  - the row limit.
+- The first try at the "880.0" case didn't really test it: openpyxl writes whole numbers as integers. The test now edits the sheet's XML so the cell reads back as a float, as files from other programs do.
+
+**Harness:** `obf-import.mjs` passes 28 of 28, run twice.
+- **The dialog:**
+  - Import stays off until a customer is picked;
+  - the dialog opens over the form, and the template downloads;
+  - Add is off before a file is read;
+  - an .xls is refused with the reason;
+  - Escape closes only the dialog.
+- **Reading a file:**
+  - the summary (5 read, 3 matched, 16 pcs, 2 not matched);
+  - both reasons shown;
+  - list and buyer's rates shown;
+  - PO ticked, date not, buyer's rates off with "1 differ", attach ticked.
+- **Adding lines:**
+  - three lines at 100, 95 (buyer's) and 40;
+  - the PO filled in;
+  - the "Imported from" note.
+- **Saved:**
+  - with the PO, the PO date and 16 pieces;
+  - the file attached and listed on the order page;
+  - remove asks first and removes it;
+  - attached again from the order page.
+- **Isolation:** B can't import against A's customer, can't attach to A's order form, and sees none of its files.
+- **Cleanup:** it removes the files, cancels the order form, removes the list, and switches off the products and customer.
+
+**Noted, not changed:** `POST /attachments/upload` checks only that the record is the company's. It doesn't check a permission for that kind of record, and this was so before this change. The order page shows attach and remove only to users with `sales.edit`.
+
+**Defects found:** none in the app.
+
+## 76. Change request: Order Booking Form, phase 5: packing lists (21 Dec 2026)
+
+**What changed:**
+- **Packing Lists** (the page that was Delivery Challans; same records, same stock-out) are made from a customer's open order forms.
+  - Pick the customer, then one of their order forms. Each shows its buyer PO, date, how much is left of what was ordered, and boxes.
+  - The lines fill with what is still left. The user changes quantities, takes lines off (and adds them back) and keeps only what is ready to go. Free lines come along, marked Free.
+  - Transport and Goods To (destination, new on the packing list) start from the order form.
+  - "Print the packing list after saving" is on by default.
+- **Which order forms are open for packing** (`GET /sales/orders/open-for-packing?customer_id=`): confirmed, processing or part packed; not closed; not invoiced as a whole order; something left to pack. An order form billed from its packing lists stays open for the rest.
+- **Closing the rest:**
+  - "Mark the order form completed" on a packing list, or "Close the rest" on a part-packed order form (`POST /sales/orders/{id}/close`), closes what is left.
+  - The order form becomes completed, with when, who and why (migration `096_packing_lists`: `closed_short_at`, `close_reason`, `closed_by`). It leaves the open list and no longer holds stock, so the stock check and the SKU picker show that stock free again.
+  - Closing needs something packed first (`NOTHING_PACKED`; cancel an untouched order form instead), and a closed form can't be packed or closed again (`ORDER_CLOSED`).
+  - The order form's page shows that it was closed, when and why.
+- **Packing on save** now locks the order form row, so two packing lists saved at once can't both take the last pieces.
+- **The packing list print** (`/sales/deliveries/{id}/packing-slip`, now `PackingList_<no>.pdf`):
+  - Billed To and Shipped To (the order form's ship-to when it differs), each with state and GSTIN;
+  - buyer PO, packing list number, date, transport, destination, LR and vehicle;
+  - lines grouped by product and colour with the sizes summed up in size order ("S-9, M-10"), qty, unit and boxes; free goods on their own line;
+  - total qty and boxes; cartons, weights, marks and notes.
+- **Invoice from a packing list:**
+  - "Create Invoice" on the packing list opens New Invoice with it chosen. Once billed, the packing list links to its invoice instead.
+  - A packing list's invoice is rounded to the rupee (half a rupee up) and keeps the round off, like the order form's. The invoice dialog's preview shows the round off.
+  - The lines already carry their share of the order form's discounts, so nothing else changes.
+- **Wording:** "Packing Lists" in the nav and hub; the invoice and return dialogs say packing list and order form.
+
+**Backend tests** (`tests/test_packing_list.py`, 2 tests, both pass):
+- **The print's grouping:** sizes summed in size order, colours apart, free goods apart from paid ones of the same colour, SKU shown when there are no sizes.
+- **The whole flow:**
+  - only the customer's open order forms are listed; one invoiced whole, a cancelled one and another customer's are not;
+  - what's left and boxes;
+  - a partial packing list leaves the rest open; stock goes out; more than is left is refused;
+  - the print;
+  - the invoice from it: 1,350 taxable after the 10% entry, IGST because it ships to Karnataka, 1,417.50 rounded to 1,418;
+  - the order form stays open after that invoice;
+  - "Mark completed" closes the rest with its reason trimmed, frees the held stock, and drops it from the open list; packing it again is refused;
+  - closing from the order form: refused before anything is packed, then closes; a second close is refused;
+  - an invoice of 94.50 rounds to 95 (half a rupee up, not to even);
+  - isolation: another company gets 404 for the open list, the close and the print.
+- **Mutation checks:** it fails with each of seven parts removed in turn:
+  - closed forms still counted as holding stock;
+  - forms invoiced from a packing list dropped from the open list (the first try didn't catch this; a check was added);
+  - "Mark completed" ignored;
+  - closing allowed before anything is packed;
+  - rounding half to even (the first try's 1,417.50 rounds the same both ways; the 94.50 invoice was added);
+  - sizes not in size order;
+  - free goods grouped with paid ones (a case was added).
+- **Two survivors are equivalent:**
+  - the "not closed" filter on the open list (a closed form is already completed, which the status filter drops);
+  - trimming the reason in the service (both request schemas already trim).
+
+**Harness:** `obf-packing.mjs` passes 54 of 54, run twice.
+- **Page and dialog:**
+  - the page and nav are called Packing Lists;
+  - Save is off and says what's missing;
+  - Order Form is off until a customer is picked.
+- **Customer dropdown:** both QA customers listed, no add-new (a new customer has no order forms), search narrows, % taken literally, B's customers not offered, Escape closes only the dropdown, Clear empties it and locks the order form again.
+- **Order form dropdown:**
+  - follows the customer;
+  - lists only the customer's open forms by buyer PO, with "18 of 18 left · 3.2 boxes";
+  - search narrows; Clear empties the lines.
+- **Lines:**
+  - everything left comes in, the bag marked Free;
+  - transport and Goods To from the order form;
+  - warehouse options;
+  - totals follow the quantities (16, 2.8 boxes);
+  - more than is left is stopped;
+  - take a line off and add it back;
+  - Mark completed offered for the 2 left;
+  - print on save on.
+- **Saved:**
+  - the PDF downloads as PackingList_….pdf;
+  - 3 lines, 16 pieces, to Erode;
+  - stock out by 4; the order form part packed;
+  - the detail shows the PO and Goods To and prints again;
+  - the list finds it by buyer PO.
+- **Invoice:**
+  - Create Invoice opens the dialog with the packing list chosen;
+  - the preview shows 1,330 taxable, CGST and SGST 33.25, round off 0.50 and total 1,397;
+  - the invoice saves at 1,397 with 0.50 round off;
+  - the packing list then links its invoice;
+  - the order form stays open for packing.
+- **Close the rest:**
+  - offered on the part-packed order form, which lists its packing lists;
+  - asks first ("The 2 not yet packed won't be sent"); Escape keeps it open;
+  - closes with the trimmed reason; the page shows when and why;
+  - Create Packing List goes, and the form leaves the open list.
+- **From an order form's page:**
+  - Create Packing List opens the dialog with the customer and order form filled in;
+  - saving with Mark completed closes the rest with its reason;
+  - the customer then has no open forms, and the dialog says so.
+- **Isolation:** B can't list A's customer's order forms, open or print A's packing list, or close A's order form.
+- **Also:** no console errors.
+- **Cleanup:** open order forms are cancelled and the products and customers switched off. Packing lists and the invoice can't be cancelled, so they stay as tagged QA records in QA Co A.
+- **Harness bugs fixed while writing it:**
+  - a cleared dropdown shows its empty option's label, not "";
+  - the "Taken off" heading is CSS-uppercased.
+
+**Noted:**
+- The older `deliveries.mjs` and `orders.mjs` harnesses look for the old "Delivery Challan" labels. They are kept as the evidence of their own runs.
+- A packing list made from an order form's own page still works for an order form billed whole, as before. Only the open list leaves those out.
+
+**Defects found:** none in the app.
+
+## 77. Change request: Order Booking Form, phase 6: work copy, cost per SKU, short of stock (21 Dec 2026)
+
+**What changed:**
+- **Work copy** (`GET /sales/orders/{id}/work-copy`, the "Work Copy" button on an order form, `WorkCopy_<buyer PO>.pdf`): the order form for the team, with no prices.
+  - It shows buyer, buyer PO, booked and due dates, transport and Goods To.
+  - Lines are grouped by product and colour with the sizes ordered ("S-22, M-4"), qty, unit and boxes, free goods on their own line, and what is still left to pack ("All", the sizes left, or "Nothing").
+  - It also shows notes, and a notice when the form was closed.
+  - It needs `sales.view` only.
+- **Cost per SKU** (`services/order_costing.py`). The first of these that applies:
+  1. the stock the line would take now, oldest batches first, each at its own cost, up to the line's qty (all of the stock if there is less);
+  2. the SKU's latest batch with a cost, even if used up: a production lot's cost per piece or a purchase rate;
+  3. the SKU's cost price, else the product's.
+  - Batches with no cost are skipped. A line with none of these has no cost and is left out of the margin, which says how many lines that is.
+- **Margin** = the line's taxable value (after its share of the order's discounts, before tax) less its cost. Free lines are all cost. A paid line selling for less than its cost is "below cost".
+- **Where costs show** (only for users with `inventory.value`):
+  - the order form's footer: Cost, Margin and %, the lines below cost by number and product, and lines with no cost. The numbers come from the server's totals preview, which adds `costs` only for those users;
+  - a "Cost & margin" table on the order form page (`GET /sales/orders/{id}/costing`, 403 without `inventory.value`): cost per piece, where it came from, cost, margin and % per line, with below-cost lines marked.
+- **Short of stock** (`GET /sales/orders/{id}/shortage`, `sales.view`):
+  - For each line of an open order form: what is left to pack, stock in all warehouses, what the company's other open, not-closed order forms hold (as the stock check counts it), and what is short. Lines of the same SKU share its free stock, first line first.
+  - The order form page lists the short lines. For users with `production.create` there is a "Plan production" link per product.
+- **Plan production** opens New Production Lot with the order form linked (`sales_order_id`). It fills in:
+  - the customer, the buyer PO as order reference and the due date;
+  - the product's style and its pieces per box;
+  - the short pieces by size and the total.
+  - A notice says which order form and how many pieces. Saving goes to the new lot.
+- **Shared code:** the packing list print and the work copy build their lines with one helper. `downloadPdf` replaces the packing-slip-only download.
+
+**Backend tests** (`tests/test_obf_cost.py`, 2 tests, both pass):
+- **Margin:** free lines, below cost, unknown cost, order % (33.04).
+- **Cost sources in order:**
+  - stock in FIFO order (15 pieces: 10 at 50 + 5 at 60 = 53.3333; 500 pieces with 20 in stock = their average 55);
+  - a used-up SKU takes its latest costed batch (production 70, past a newer zero-cost batch and an older purchase at 40);
+  - the variant's cost price, then the product's;
+  - nothing gives no cost;
+  - another company's batches count for nothing.
+- **Form preview:** cost 1,070 and margin 172, with the 10% entry spread and the free line all cost; no costs without `inventory.value`.
+- **Saved order costing:** the same, 403 without `inventory.value`.
+- **Shortage:**
+  - 20 in stock and 23 held by two other forms: 10, 12 and 4 short; 26 short for the product with its style; by size S 22 and M 4;
+  - after the other forms are cancelled, the two lines share the 20 (0 and 2 short);
+  - another company gets 404.
+- **Work copy:** a PDF named by the buyer PO. Its HTML (the PDF step is swapped out in the test) has the PO, product, "S-22" and "M-4" and "All" left, and no ₹, Rate, Amount or price.
+- **Mutation checks:** it fails with each of ten parts removed in turn:
+  - newest batches first;
+  - the oldest instead of the latest batch;
+  - the product's cost price before the variant's;
+  - the company filter on batches;
+  - free lines counted as below cost;
+  - the form itself counted as holding stock;
+  - lines not sharing free stock;
+  - costs on the preview without `inventory.value`;
+  - the costing without `inventory.value`;
+  - zero-cost batches used.
+  - Two of these needed the test made sharper first: lines of 10 and 12 so sharing shows, and a newer zero-cost batch.
+
+**Harness:** `obf-cost.mjs` passes 20 of 20, run twice.
+- **Form:**
+  - three lines from the picker;
+  - Cost ₹1,060 and Margin ₹400 (27.4%), with line 2 named below cost;
+  - priced above cost, the warning goes.
+- **Order page:**
+  - Work Copy downloads `WorkCopy_<PO>.pdf`;
+  - Cost & margin shows the totals; size 1 at the FIFO 53.33 (cost 800, margin 400, 33.33%); size 3 from the cost price (25, margin 30, 37.5%); size 2 marked below cost (70 vs 60, −30, −16.67%) and "1 line is priced below cost".
+- **Short of stock:**
+  - size 2 (3 left, 5 in stock, 5 held by the other form, 3 short) and size 3 (2 short); size 1 not listed;
+  - "Plan production: … · 5 pcs".
+- **Plan production:**
+  - the lot dialog says what it plans;
+  - style, customer and order reference are filled in, with sizes 2 and 3;
+  - the lot saves linked to the order form with 5 pieces, the style, 5 per box, and 3 + 2 by size.
+- **Access:**
+  - a user without sales or stock-value access is refused the costing;
+  - B gets 404 for A's costing, shortage and work copy.
+- **Also:** no console errors.
+- **Cleanup:** deletes the lot, cancels the order forms, and switches off the product, style and customer.
+- **Regression:** `obf-totals.mjs` (32/32) and `obf-packing.mjs` (54/54) were run again after these changes.
+
+**Defect found and fixed (D-322):**
+- **Symptom:** a lot planned from an order form lost its sizes. It saved 5 pieces as a total, not 3 + 2 by size.
+- **Root cause:** `LotSizePlan` resets the size rows to the style's own sizes whenever a style loads, which overwrote the sizes Plan production had filled in.
+- **Fix:** it takes `keepRowsForStyle` and keeps the caller's rows the first time that style loads. Choosing another style still resets them, as before.
+
+**Noted:**
+- The QA viewer users have no sales access, so the UI hiding of costs from a sales user without `inventory.value` was checked in the backend test (no costs on the preview, 403 on the costing). The pages show the cost panels only when `can("inventory.value")`.
+- The first harness run expected size 3, priced at 10 against a cost of 25, not to be below cost. That was the harness's arithmetic; the app was right. It now sells at 40.
+
+**Defects found:** D-322 (above).

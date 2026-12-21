@@ -79,103 +79,115 @@ class PricingService:
         customer_id: UUID | None,
         quantity: Decimal,
         on_date: date,
+        price_list_id: UUID | None = None,
     ) -> PriceResult:
         """Resolution order (each step only tried if the previous finds
         nothing): customer-specific price-list override -> generic price
-        for the customer's assigned list -> Product/Variant.wholesale_price
+        for the list (the one given, e.g. an order form's, else the
+        customer's assigned list) -> Product/Variant.wholesale_price
         -> Product/Variant.mrp -> not_found. The `source` on the result
         distinguishes an actually-configured price from either fallback, so
         callers never mistake one for the other."""
+        return (await self.get_prices(
+            company_id, [(product_id, variant_id, quantity)],
+            customer_id=customer_id, on_date=on_date, price_list_id=price_list_id,
+        ))[0]
+
+    async def get_prices(
+        self,
+        company_id: UUID,
+        lines: list[tuple[UUID, UUID | None, Decimal]],
+        customer_id: UUID | None,
+        on_date: date,
+        price_list_id: UUID | None = None,
+    ) -> list[PriceResult]:
+        """`get_price` for many (product, variant, quantity) lines at once,
+        in a fixed number of queries. When several list prices fit a line,
+        the customer's own price beats the list's general one, a SKU's own
+        price beats the product's, then the highest quantity break that
+        applies wins."""
         if self.db is None:
-            raise RuntimeError("get_price requires a database session")
+            raise RuntimeError("get_prices requires a database session")
+        if not lines:
+            return []
 
         from app.models.master import Product, ProductVariant
         from app.models.sales import Customer, PriceList, PriceListItem
 
-        price_list_id: UUID | None = None
-        if customer_id:
-            cust_result = await self.db.execute(
-                select(Customer.price_list_id).where(Customer.id == customer_id, Customer.company_id == company_id)
-            )
-            price_list_id = cust_result.scalar_one_or_none()
-
         if price_list_id:
-            qty_filters = [
-                PriceListItem.price_list_id == price_list_id,
-                PriceListItem.product_id == product_id,
-                or_(PriceListItem.variant_id == variant_id, PriceListItem.variant_id.is_(None)) if variant_id
-                else PriceListItem.variant_id.is_(None),
-                PriceListItem.min_quantity <= quantity,
-                or_(PriceListItem.max_quantity.is_(None), PriceListItem.max_quantity >= quantity),
+            price_list_id = (await self.db.execute(
+                select(PriceList.id).where(PriceList.id == price_list_id, PriceList.company_id == company_id)
+            )).scalar_one_or_none()
+        elif customer_id:
+            price_list_id = (await self.db.execute(
+                select(Customer.price_list_id).where(Customer.id == customer_id, Customer.company_id == company_id)
+            )).scalar_one_or_none()
+
+        product_ids = {p for p, _v, _q in lines}
+        variant_ids = {v for _p, v, _q in lines if v}
+
+        candidates: dict[UUID, list] = {}
+        if price_list_id:
+            scope = (or_(PriceListItem.customer_id == customer_id, PriceListItem.customer_id.is_(None))
+                     if customer_id else PriceListItem.customer_id.is_(None))
+            for item, list_from, list_to in (await self.db.execute(
+                select(PriceListItem, PriceList.valid_from, PriceList.valid_to)
+                .join(PriceList, PriceList.id == PriceListItem.price_list_id)
+                .where(PriceListItem.price_list_id == price_list_id, PriceListItem.product_id.in_(product_ids), scope)
+            )).all():
+                if _item_valid_on(item, list_from, list_to, on_date):
+                    candidates.setdefault(item.product_id, []).append(item)
+
+        products = {p.id: p for p in (await self.db.execute(
+            select(Product).where(Product.id.in_(product_ids)))).scalars().all()}
+        variants = {v.id: v for v in (await self.db.execute(
+            select(ProductVariant).where(ProductVariant.id.in_(variant_ids)))).scalars().all()} if variant_ids else {}
+
+        results: list[PriceResult] = []
+        for product_id, variant_id, quantity in lines:
+            fits = [
+                i for i in candidates.get(product_id, [])
+                if (i.variant_id is None or i.variant_id == variant_id)
+                and (i.min_quantity or Decimal("0")) <= quantity
+                and (i.max_quantity is None or i.max_quantity >= quantity)
             ]
-
-            async def _best_match(customer_scoped: bool):
-                scope = PriceListItem.customer_id == customer_id if customer_scoped else PriceListItem.customer_id.is_(None)
-                res = await self.db.execute(
-                    select(PriceListItem, PriceList.valid_from, PriceList.valid_to)
-                    .join(PriceList, PriceList.id == PriceListItem.price_list_id)
-                    .where(*qty_filters, scope)
-                )
-                for item, list_from, list_to in res.all():
-                    if _item_valid_on(item, list_from, list_to, on_date):
-                        return item
-                return None
-
-            item = await _best_match(customer_scoped=True) if customer_id else None
-            source = "customer_price_list"
-            if not item:
-                item = await _best_match(customer_scoped=False)
-                source = "price_list"
-
-            if item:
+            if fits:
+                fits.sort(key=lambda i: (
+                    i.customer_id is None,              # the customer's own price first
+                    i.variant_id is None,               # then the SKU's own price
+                    -(i.min_quantity or Decimal("0")),  # then the highest break that applies
+                    str(i.id),
+                ))
+                item = fits[0]
                 unit_price = Decimal(str(item.unit_price))
                 discount_pct = Decimal(str(item.discount_pct or 0))
                 discount_amount = _round(unit_price * quantity * discount_pct / 100)
-                taxable = _round(unit_price * quantity - discount_amount)
-                return PriceResult(
-                    unit_price=unit_price, discount_pct=discount_pct,
-                    discount_amount=discount_amount, taxable_amount=taxable, source=source,
-                )
+                results.append(PriceResult(
+                    unit_price=unit_price, discount_pct=discount_pct, discount_amount=discount_amount,
+                    taxable_amount=_round(unit_price * quantity - discount_amount),
+                    source="customer_price_list" if item.customer_id else "price_list",
+                ))
+                continue
 
-        result = await self.db.execute(select(Product).where(Product.id == product_id))
-        product = result.scalar_one_or_none()
-
-        variant = None
-        if variant_id:
-            variant_result = await self.db.execute(select(ProductVariant).where(ProductVariant.id == variant_id))
-            variant = variant_result.scalar_one_or_none()
-
-        wholesale_price = (variant.wholesale_price if variant else None) or (product.wholesale_price if product else None)
-        if wholesale_price:
-            unit_price = Decimal(str(wholesale_price))
-            taxable = _round(unit_price * quantity)
-            return PriceResult(
-                unit_price=unit_price,
-                discount_pct=Decimal("0"),
-                discount_amount=Decimal("0"),
-                taxable_amount=taxable,
-                source="wholesale",
-            )
-
-        mrp = (variant.mrp if variant else None) or (product.mrp if product else None)
-        if mrp:
-            unit_price = Decimal(str(mrp))
-            taxable = _round(unit_price * quantity)
-            return PriceResult(
-                unit_price=unit_price,
-                discount_pct=Decimal("0"),
-                discount_amount=Decimal("0"),
-                taxable_amount=taxable,
-                source="mrp",
-            )
-
-        return PriceResult(
-            unit_price=Decimal("0"),
-            discount_pct=Decimal("0"),
-            discount_amount=Decimal("0"),
-            taxable_amount=Decimal("0"),
-            source="not_found",
-        )
+            product = products.get(product_id)
+            variant = variants.get(variant_id) if variant_id else None
+            for price, source in (
+                ((variant.wholesale_price if variant else None) or (product.wholesale_price if product else None), "wholesale"),
+                ((variant.mrp if variant else None) or (product.mrp if product else None), "mrp"),
+            ):
+                if price:
+                    unit_price = Decimal(str(price))
+                    results.append(PriceResult(
+                        unit_price=unit_price, discount_pct=Decimal("0"), discount_amount=Decimal("0"),
+                        taxable_amount=_round(unit_price * quantity), source=source,
+                    ))
+                    break
+            else:
+                results.append(PriceResult(
+                    unit_price=Decimal("0"), discount_pct=Decimal("0"), discount_amount=Decimal("0"),
+                    taxable_amount=Decimal("0"), source="not_found",
+                ))
+        return results
 
     def calculate_cost_sheet(
         self,

@@ -147,24 +147,41 @@ async def sales_order_pdf(so_id: UUID, db: DBSession, user: AuthUser, hide: str 
         {
             "description": _item_name(i, products, variants)[0], "sub": _item_name(i, products, variants)[1],
             "hsn": i.hsn_code, "qty": qty(i.quantity), "unit": units.get(i.unit_id),
-            "rate": inr(i.unit_price), "discount": qty(i.discount_pct) if i.discount_pct else None,
-            "amount": inr(i.taxable_amount),
+            "rate": "Free" if i.is_free else inr(i.unit_price),
+            "discount": qty(i.discount_pct) if i.discount_pct else None,
+            # Before the order's other entries, which are listed in the totals.
+            "amount": "Free" if i.is_free else inr(i.taxable_amount + (i.order_discount_amount or 0)),
         }
         for i in so.items
     ]
-    meta = [("Order date", date_text(so.order_date)), ("Expected delivery", date_text(so.expected_delivery))]
+    entries = [("Items", inr(sum((i.taxable_amount + (i.order_discount_amount or 0) for i in so.items), Decimal("0"))))]
+    for ch in so.charges:
+        label = f"{ch.name} ({qty(ch.pct)}%)" if ch.pct is not None else ch.name
+        entries.append((label, ("− " if ch.kind == "discount" else "+ ") + inr(ch.applied_amount)))
+    meta = [("Order date", date_text(so.order_date)), ("Due date", date_text(so.expected_delivery))]
     if so.customer_po_number:
-        meta.append(("Customer PO", so.customer_po_number))
+        meta.append(("Order ref", so.order_number))
+    for label, value in (("Agent", so.agent_name), ("Transport", so.transport_name), ("Destination", so.destination),
+                         ("Price list", so.price_list_name)):
+        if value:
+            meta.append((label, value))
+    parties = [{"label": "Customer", "name": so.customer_name, "lines": await _customer_lines(db, so.customer_id)}]
+    if so.ship_to:
+        parties.append({"label": "Ship to", "name": so.customer_name, "lines": [so.ship_to]})
     doc = {
-        "title": "Sales order", "number": so.order_number, "date": date_text(so.order_date), "status": so.status,
+        # The buyer's PO number is the order form's number.
+        "title": "Order form", "number": so.customer_po_number or so.order_number,
+        "date": date_text(so.order_date), "status": so.status,
         "meta": meta,
-        "parties": [{"label": "Customer", "name": so.customer_name, "lines": await _customer_lines(db, so.customer_id)}],
+        "parties": parties,
         "lines": items,
-        "totals": _tax_totals(so.taxable_amount, so.cgst_amount, so.sgst_amount, so.igst_amount, so.total_amount)
-        + ([("Discount", inr(so.discount_amount))] if so.discount_amount else []),
+        "totals": (entries if so.charges else [])
+        + _tax_totals(so.taxable_amount, so.cgst_amount, so.sgst_amount, so.igst_amount, so.total_amount)
+        + ([("Round off", inr(so.round_off))] if so.round_off else [])
+        + ([("Received", inr(so.received_amount))] if so.received_amount else []),
         "grand_total": inr(so.total_amount), "notes": so.notes,
     }
-    return _pdf(await _company(db, user.company_id), doc, "SalesOrder", so.order_number, hide=hide)
+    return _pdf(await _company(db, user.company_id), doc, "OrderForm", so.customer_po_number or so.order_number, hide=hide)
 
 
 @router.get("/deliveries/{delivery_id}/pdf")
@@ -283,6 +300,7 @@ async def invoice_pdf(invoice_id: UUID, db: DBSession, user: AuthUser, hide: str
         "parties": [{"label": "Bill to", "name": inv.customer_name, "lines": await _customer_lines(db, inv.customer_id)}],
         "lines": items,
         "totals": _tax_totals(inv.taxable_amount, inv.cgst_amount, inv.sgst_amount, inv.igst_amount, inv.total_amount)
+        + ([("Round off", inr(inv.round_off))] if inv.round_off else [])
         + ([("Credit notes", inr(inv.credited_amount))] if inv.credited_amount > 0 else [])
         + [("Paid", inr(inv.paid_amount)), ("Balance due", inr(inv.balance_amount))],
         "grand_total": inr(inv.total_amount), "notes": inv.notes,

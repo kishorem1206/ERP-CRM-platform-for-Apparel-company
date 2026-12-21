@@ -18,6 +18,7 @@ from uuid import UUID
 from sqlalchemy import func, or_, select
 
 from app.domain.business_rules import BusinessRulesError
+from app.models.sales import SalesOrder, SalesOrderCharge
 from app.models.retail import RetailCoupon, RetailCouponRedemption, RetailCustomer, RetailInvoice, RetailLoyaltyEntry
 
 CENT = Decimal("0.01")
@@ -58,7 +59,18 @@ class RetailEngagementMixin:
             .where(RetailCouponRedemption.coupon_id.in_(coupon_ids), RetailCouponRedemption.status == "active")
             .group_by(RetailCouponRedemption.coupon_id)
         )).all()
-        return {cid: (n, Decimal(total)) for cid, n, total in rows}
+        usage = {cid: (n, Decimal(total)) for cid, n, total in rows}
+        # Uses on wholesale order forms that aren't cancelled count too.
+        on_orders = (await self.db.execute(
+            select(SalesOrderCharge.coupon_id, func.count(), func.coalesce(func.sum(SalesOrderCharge.applied_amount), 0))
+            .join(SalesOrder, SalesOrder.id == SalesOrderCharge.sales_order_id)
+            .where(SalesOrderCharge.coupon_id.in_(coupon_ids), SalesOrder.status != "cancelled")
+            .group_by(SalesOrderCharge.coupon_id)
+        )).all()
+        for cid, n, total in on_orders:
+            was_n, was_total = usage.get(cid, (0, Decimal("0")))
+            usage[cid] = (was_n + n, was_total + Decimal(total))
+        return usage
 
     async def find_usable_coupon(
         self, code: str, company_id: UUID, customer: RetailCustomer | None, on: date,

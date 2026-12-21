@@ -66,7 +66,7 @@ interface Order {
   items: OrderLine[];
 }
 interface Challan {
-  id: string; delivery_number: string; sales_order_id: string; sales_order_number: string | null;
+  id: string; delivery_number: string; sales_order_id: string; sales_order_number: string | null; sales_order_po: string | null;
   customer_id: string; customer_name: string | null; delivery_date: string; purpose: string;
   items: { so_item_id: string; quantity: string }[];
 }
@@ -123,8 +123,8 @@ const addDays = (iso: string, days: number) => {
   return `${dt.getFullYear()}-${String(dt.getMonth() + 1).padStart(2, "0")}-${String(dt.getDate()).padStart(2, "0")}`;
 };
 
-/** What a challan will bill: each line's share of its order line's taxable
- *  value and GST — the same sum the server makes. */
+/** What a packing list will bill: each line's share of its order line's
+ *  taxable value and GST, rounded to the rupee — the same sum the server makes. */
 function challanAmounts(ch: Challan, order: Order | undefined) {
   const lines = new Map((order?.items ?? []).map((l) => [l.id, l]));
   let taxable = 0, cgst = 0, sgst = 0, igst = 0;
@@ -137,11 +137,13 @@ function challanAmounts(ch: Challan, order: Order | undefined) {
   }
   const r = (v: number) => Math.round(v * 100) / 100;
   taxable = r(taxable); cgst = r(cgst); sgst = r(sgst); igst = r(igst);
-  return { taxable, cgst, sgst, igst, total: r(taxable + cgst + sgst + igst) };
+  const exact = r(taxable + cgst + sgst + igst);
+  const total = Math.round(exact);          // half a rupee goes up, as on the server
+  return { taxable, cgst, sgst, igst, roundOff: r(total - exact), total };
 }
 
 // ── Modal ─────────────────────────────────────────────────────────────────────
-function AddInvoiceModal({ invoices, onClose }: { invoices: Invoice[]; onClose: () => void }) {
+function AddInvoiceModal({ invoices, onClose, presetDelivery = "" }: { invoices: Invoice[]; onClose: () => void; presetDelivery?: string }) {
   const qc = useQueryClient();
   const router = useRouter();
   const today = localToday();
@@ -209,6 +211,15 @@ function AddInvoiceModal({ invoices, onClose }: { invoices: Invoice[]; onClose: 
     if (c) { setCustomerId(c.customer_id); setSoId(c.sales_order_id); }
     else setSoId("");
   }
+  // "Create Invoice" on a packing list opens this with that list chosen.
+  const [presetDone, setPresetDone] = useState(!presetDelivery);
+  useEffect(() => {
+    if (presetDone || !challans) return;
+    setPresetDone(true);
+    if (openChallans.some((c) => c.id === presetDelivery)) chooseChallan(presetDelivery);
+    else setError("That packing list is already billed, or its order form was billed whole.");
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [challans, presetDone]);
   function chooseOrder(id: string) {
     setSoId(id);
     const o = orderById.get(id);
@@ -225,14 +236,17 @@ function AddInvoiceModal({ invoices, onClose }: { invoices: Invoice[]; onClose: 
 
   const amounts = mode === "challan"
     ? (challan ? challanAmounts(challan, orderById.get(challan.sales_order_id)) : null)
-    : (order ? { taxable: n(order.taxable_amount), cgst: n(order.cgst_amount), sgst: n(order.sgst_amount), igst: n(order.igst_amount), total: n(order.total_amount) } : null);
+    : (order ? {
+        taxable: n(order.taxable_amount), cgst: n(order.cgst_amount), sgst: n(order.sgst_amount), igst: n(order.igst_amount), total: n(order.total_amount),
+        roundOff: Math.round((n(order.total_amount) - n(order.taxable_amount) - n(order.cgst_amount) - n(order.sgst_amount) - n(order.igst_amount)) * 100) / 100,
+      } : null);
   const billedFrom = mode === "challan" ? challan?.delivery_date : order?.order_date;
 
   const problem =
-    mode === "challan" && !deliveryId ? "Choose the delivery challan to bill."
+    mode === "challan" && !deliveryId ? "Choose the packing list to bill."
     : mode === "order" && !soId ? "Choose the sales order to bill."
     : !invoiceDate ? "Enter the invoice date."
-    : billedFrom && invoiceDate < billedFrom ? `The invoice date can't be before the ${mode === "challan" ? "challan" : "order"} date (${formatDate(billedFrom)}).`
+    : billedFrom && invoiceDate < billedFrom ? `The invoice date can't be before the ${mode === "challan" ? "packing list" : "order"} date (${formatDate(billedFrom)}).`
     : dueDate && dueDate < invoiceDate ? "The due date can't be before the invoice date."
     : "";
 
@@ -259,7 +273,7 @@ function AddInvoiceModal({ invoices, onClose }: { invoices: Invoice[]; onClose: 
     .filter((c) => !customerId || c.customer_id === customerId)
     .map((c) => ({
       value: c.id,
-      label: `${c.delivery_number} · ${c.sales_order_number ?? "—"} · ${c.customer_name ?? ""}`,
+      label: `${c.delivery_number} · ${c.sales_order_po || c.sales_order_number || "—"} · ${c.customer_name ?? ""}`,
       meta: `${formatDate(c.delivery_date)}${c.purpose !== "sale" ? ` · ${PURPOSE_LABEL[c.purpose] ?? c.purpose}` : ""}`,
     }));
   const orderOptions = openOrders
@@ -283,7 +297,7 @@ function AddInvoiceModal({ invoices, onClose }: { invoices: Invoice[]; onClose: 
         <div>
           <span className="text-xs font-medium text-muted-foreground">Bill</span>
           <div className="mt-1 flex gap-1 p-1 bg-muted/50 rounded-lg w-fit" role="radiogroup" aria-label="What this invoice bills">
-            {([["challan", "A delivery challan"], ["order", "A whole sales order"]] as const).map(([v, l]) => (
+            {([["challan", "A packing list"], ["order", "A whole order form"]] as const).map(([v, l]) => (
               <button key={v} type="button" role="radio" aria-checked={mode === v} onClick={() => chooseMode(v)}
                 className={`px-3 py-1 rounded-md text-xs font-semibold ${mode === v ? "bg-card shadow-sm text-foreground" : "text-muted-foreground"}`}>
                 {l}
@@ -307,28 +321,28 @@ function AddInvoiceModal({ invoices, onClose }: { invoices: Invoice[]; onClose: 
         </div>
         {mode === "challan" ? (
           <div>
-            <label className="text-xs font-medium text-muted-foreground">Delivery Challan *</label>
+            <label className="text-xs font-medium text-muted-foreground">Packing List *</label>
             <SearchableSelect
               value={deliveryId}
               onChange={chooseChallan}
-              placeholder="Select challan…"
+              placeholder="Select packing list…"
               accent={INDIGO}
               options={challanOptions}
             />
             {challans && challanOptions.length === 0 && (
               <p className="mt-1 text-xs text-muted-foreground">
-                {customerId ? "No challans left to invoice for this customer." : "No challans left to invoice."}
+                {customerId ? "No packing lists left to invoice for this customer." : "No packing lists left to invoice."}
               </p>
             )}
             {challan && (
               <p className="mt-1 text-xs text-muted-foreground">
-                Order {challan.sales_order_number} · dispatched {formatDate(challan.delivery_date)}
+                Buyer PO {challan.sales_order_po || challan.sales_order_number} · packed {formatDate(challan.delivery_date)}
               </p>
             )}
           </div>
         ) : (
           <div>
-            <label className="text-xs font-medium text-muted-foreground">Sales Order *</label>
+            <label className="text-xs font-medium text-muted-foreground">Order Form *</label>
             <SearchableSelect
               value={soId}
               onChange={chooseOrder}
@@ -336,7 +350,7 @@ function AddInvoiceModal({ invoices, onClose }: { invoices: Invoice[]; onClose: 
               accent={INDIGO}
               options={orderOptions}
             />
-            <p className="mt-1 text-xs text-muted-foreground">Bills every line of the order. Orders already billed by challan aren&apos;t listed.</p>
+            <p className="mt-1 text-xs text-muted-foreground">Bills every line of the order form. Order forms already billed by packing list aren&apos;t listed.</p>
           </div>
         )}
         <div className="grid grid-cols-2 gap-3">
@@ -361,6 +375,9 @@ function AddInvoiceModal({ invoices, onClose }: { invoices: Invoice[]; onClose: 
                   <div className="flex justify-between"><span className="text-muted-foreground">CGST</span><span>{formatRupees(amounts.cgst)}</span></div>
                   <div className="flex justify-between"><span className="text-muted-foreground">SGST</span><span>{formatRupees(amounts.sgst)}</span></div>
                 </>}
+            {amounts.roundOff !== 0 && (
+              <div className="flex justify-between"><span className="text-muted-foreground">Round off</span><span>{formatRupees(amounts.roundOff)}</span></div>
+            )}
             <div className="flex justify-between font-semibold border-t pt-1"><span>Total</span><span>{formatRupees(amounts.total)}</span></div>
           </div>
         )}
@@ -390,6 +407,13 @@ export default function InvoicesPage() {
   const [statusFilter, setStatusFilter] = useState("");
   const [search, setSearch] = useState("");
   const [showAdd, setShowAdd] = useState(false);
+  const [presetDelivery, setPresetDelivery] = useState("");
+
+  // "Create Invoice" on a packing list links here with ?delivery=<id>.
+  useEffect(() => {
+    const d = new URLSearchParams(window.location.search).get("delivery");
+    if (d) { setPresetDelivery(d); setShowAdd(true); }
+  }, []);
 
   const { data, isLoading, isError, error, refetch } = useQuery({
     queryKey: ["invoices", "all"],
@@ -419,11 +443,14 @@ export default function InvoicesPage() {
   const emptyMessage = search.trim()
     ? `No invoices match "${search.trim()}".`
     : statusFilter ? `No ${STATUS_FILTERS.find((f) => f.value === statusFilter)?.label.toLowerCase()} invoices.`
-    : "No invoices yet. Use New Invoice to bill a delivery challan.";
+    : "No invoices yet. Use New Invoice to bill a packing list.";
 
   return (
     <div className="p-8 space-y-8">
-      {showAdd && <AddInvoiceModal invoices={data ?? []} onClose={() => setShowAdd(false)} />}
+      {showAdd && (!presetDelivery || data) && (
+        <AddInvoiceModal invoices={data ?? []} presetDelivery={presetDelivery}
+          onClose={() => { setShowAdd(false); setPresetDelivery(""); }} />
+      )}
 
       {/* Page header */}
       <div className="flex items-start justify-between gap-4 flex-wrap">
