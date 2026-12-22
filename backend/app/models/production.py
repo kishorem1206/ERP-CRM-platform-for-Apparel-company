@@ -208,7 +208,7 @@ class StyleYarn(Base):
     style_fabric_id: Mapped[Optional[uuid.UUID]] = mapped_column(UUID(as_uuid=True), ForeignKey("style_fabrics.id", ondelete="CASCADE"))
     yarn_name: Mapped[str] = mapped_column(String(200), nullable=False)
     lot_id: Mapped[Optional[uuid.UUID]] = mapped_column(UUID(as_uuid=True), ForeignKey("inventory_lots.id"))
-    colour_id: Mapped[Optional[uuid.UUID]] = mapped_column(UUID(as_uuid=True), ForeignKey("colours.id", ondelete="SET NULL"))
+    colour_id: Mapped[Optional[uuid.UUID]] = mapped_column(UUID(as_uuid=True), ForeignKey("colours.id"))
     counts: Mapped[Optional[str]] = mapped_column(String(20))   # yarn thickness spec, e.g. "30S"
     consumption_pct: Mapped[Optional[Decimal]] = mapped_column(Numeric(5, 2))   # blend % within the parent fabric
     quantity: Mapped[Optional[Decimal]] = mapped_column(Numeric(15, 4))
@@ -239,7 +239,7 @@ class StyleFabric(Base):
     product_id: Mapped[Optional[uuid.UUID]] = mapped_column(UUID(as_uuid=True), ForeignKey("products.id", ondelete="SET NULL"))
     lot_id: Mapped[Optional[uuid.UUID]] = mapped_column(UUID(as_uuid=True), ForeignKey("inventory_lots.id"))
     style_part_id: Mapped[Optional[uuid.UUID]] = mapped_column(UUID(as_uuid=True), ForeignKey("style_parts.id", ondelete="SET NULL"))
-    colour_id: Mapped[Optional[uuid.UUID]] = mapped_column(UUID(as_uuid=True), ForeignKey("colours.id", ondelete="SET NULL"))
+    colour_id: Mapped[Optional[uuid.UUID]] = mapped_column(UUID(as_uuid=True), ForeignKey("colours.id"))
     source_type: Mapped[Optional[str]] = mapped_column(String(20))   # yarn / purchased — NULL inherits Style.fabric_source
     knit_dia: Mapped[Optional[Decimal]] = mapped_column(Numeric(8, 2))
     finish_dia: Mapped[Optional[Decimal]] = mapped_column(Numeric(8, 2))
@@ -369,7 +369,7 @@ class StyleTrim(Base):
     style_part_id: Mapped[Optional[uuid.UUID]] = mapped_column(UUID(as_uuid=True), ForeignKey("style_parts.id", ondelete="SET NULL"))
     trim_name: Mapped[str] = mapped_column(String(200), nullable=False)
     lot_id: Mapped[Optional[uuid.UUID]] = mapped_column(UUID(as_uuid=True), ForeignKey("inventory_lots.id"))
-    colour_id: Mapped[Optional[uuid.UUID]] = mapped_column(UUID(as_uuid=True), ForeignKey("colours.id", ondelete="SET NULL"))
+    colour_id: Mapped[Optional[uuid.UUID]] = mapped_column(UUID(as_uuid=True), ForeignKey("colours.id"))
     quantity: Mapped[Optional[Decimal]] = mapped_column(Numeric(15, 4))
     unit: Mapped[Optional[str]] = mapped_column(String(30))
     category: Mapped[Optional[str]] = mapped_column(String(30))   # Sizable / Non-Sizable
@@ -581,7 +581,7 @@ class LotPartColour(Base):
     production_lot_id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), ForeignKey("production_lots.id", ondelete="CASCADE"), nullable=False)
     style_part_colour_id: Mapped[Optional[uuid.UUID]] = mapped_column(UUID(as_uuid=True), ForeignKey("style_part_colours.id"))
     style_part_id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), ForeignKey("style_parts.id"), nullable=False)
-    colour_id: Mapped[Optional[uuid.UUID]] = mapped_column(UUID(as_uuid=True), ForeignKey("colours.id", ondelete="SET NULL"))
+    colour_id: Mapped[Optional[uuid.UUID]] = mapped_column(UUID(as_uuid=True), ForeignKey("colours.id"))
     sort_order: Mapped[int] = mapped_column(SmallInteger, nullable=False, default=0)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
 
@@ -909,7 +909,7 @@ class LotFabric(Base):
     style_fabric_id: Mapped[Optional[uuid.UUID]] = mapped_column(UUID(as_uuid=True), ForeignKey("style_fabrics.id"))
     fabric_name: Mapped[str] = mapped_column(String(200), nullable=False)
     style_part_id: Mapped[Optional[uuid.UUID]] = mapped_column(UUID(as_uuid=True), ForeignKey("style_parts.id", ondelete="SET NULL"))
-    colour_id: Mapped[Optional[uuid.UUID]] = mapped_column(UUID(as_uuid=True), ForeignKey("colours.id", ondelete="SET NULL"))
+    colour_id: Mapped[Optional[uuid.UUID]] = mapped_column(UUID(as_uuid=True), ForeignKey("colours.id"))
     source_type: Mapped[Optional[str]] = mapped_column(String(20))
     unit: Mapped[Optional[str]] = mapped_column(String(30))
     planned_qty: Mapped[Optional[Decimal]] = mapped_column(Numeric(15, 4))
@@ -938,7 +938,7 @@ class LotYarn(Base):
     lot_fabric_id: Mapped[Optional[uuid.UUID]] = mapped_column(UUID(as_uuid=True), ForeignKey("lot_fabrics.id", ondelete="CASCADE"))
     style_yarn_id: Mapped[Optional[uuid.UUID]] = mapped_column(UUID(as_uuid=True), ForeignKey("style_yarns.id"))
     yarn_name: Mapped[str] = mapped_column(String(200), nullable=False)
-    colour_id: Mapped[Optional[uuid.UUID]] = mapped_column(UUID(as_uuid=True), ForeignKey("colours.id", ondelete="SET NULL"))
+    colour_id: Mapped[Optional[uuid.UUID]] = mapped_column(UUID(as_uuid=True), ForeignKey("colours.id"))
     counts: Mapped[Optional[str]] = mapped_column(String(20))
     consumption_pct: Mapped[Optional[Decimal]] = mapped_column(Numeric(5, 2))
     unit: Mapped[Optional[str]] = mapped_column(String(30))

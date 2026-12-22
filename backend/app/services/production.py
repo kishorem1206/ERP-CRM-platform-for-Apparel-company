@@ -3,7 +3,7 @@ from datetime import date, datetime, timedelta, timezone
 from decimal import Decimal
 from uuid import UUID, uuid4
 
-from sqlalchemy import delete, func, select, text, update
+from sqlalchemy import Numeric, cast, delete, func, select, text, update
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
@@ -38,6 +38,7 @@ from app.schemas.production import (
 )
 from app.services.inventory import InventoryService
 from app.services.sku import build_variant_sku, refresh_product_skus
+from app.services.numbering import hold_numbering
 
 
 # Everything the API's _stage_out() reads off a ProductionStage. Any query
@@ -139,10 +140,17 @@ class QuantityValidationError(ValueError):
 
 
 async def _next_seq(db: AsyncSession, prefix: str, company_id: UUID, model_cls) -> str:
-    """Non-safe fallback used only for MIS/OUT sequences until document_sequences covers them."""
-    result = await db.execute(select(func.count()).where(model_cls.company_id == company_id))
-    seq = (result.scalar() or 0) + 1
-    return f"{prefix}{seq:05d}"
+    """MIS / OUT numbers: one more than the highest used (or the count, if
+    higher), worked out under the numbering lock so two saved at once don't
+    collide (D-341)."""
+    await hold_numbering(db, company_id, model_cls.__tablename__)
+    number_field = next(c for c in model_cls.__table__.columns if c.name in ("issue_number", "output_number"))
+    count = (await db.execute(select(func.count()).where(model_cls.company_id == company_id))).scalar() or 0
+    highest = (await db.execute(
+        select(func.max(cast(func.substring(number_field, f"^{prefix}([0-9]+)$"), Numeric)))
+        .where(model_cls.company_id == company_id)
+    )).scalar() or 0
+    return f"{prefix}{max(count, int(highest)) + 1:05d}"
 
 
 def _qty_text(q) -> str:
@@ -766,6 +774,68 @@ class ProductionService:
         await self.db.flush()
         return product.id
 
+    async def _settle_size_skus(self, style: Style, removed: set, added: set) -> str | None:
+        """When sizes leave a style, their SKUs go off only when it is safe:
+        no stock in any warehouse and not on an open order form with pieces
+        still to pack. The rest stay on, and the message says why. A size put
+        back on the style brings its SKUs back on. (O-1, decided 2026-12-22.)"""
+        if not style.product_id or not (removed or added):
+            return None
+        from app.models.sales import SalesOrder, SalesOrderItem
+        if added:
+            await self.db.execute(
+                update(ProductVariant)
+                .where(ProductVariant.product_id == style.product_id, ProductVariant.size_id.in_(added),
+                       ProductVariant.is_active.is_(False))
+                .values(is_active=True))
+        if not removed:
+            return None
+        variants = (await self.db.execute(
+            select(ProductVariant).where(ProductVariant.product_id == style.product_id,
+                                         ProductVariant.size_id.in_(removed), ProductVariant.is_active.is_(True))
+            .order_by(ProductVariant.sku)
+        )).scalars().all()
+        if not variants:
+            return None
+        ids = [v.id for v in variants]
+        stock = dict((await self.db.execute(
+            select(InventoryTransaction.variant_id, func.sum(InventoryTransaction.quantity * InventoryTransaction.direction))
+            .where(InventoryTransaction.company_id == style.company_id, InventoryTransaction.variant_id.in_(ids))
+            .group_by(InventoryTransaction.variant_id)
+        )).all())
+        on_order: dict = {}
+        for vid, number in (await self.db.execute(
+            select(SalesOrderItem.variant_id, SalesOrder.order_number)
+            .join(SalesOrder, SalesOrder.id == SalesOrderItem.sales_order_id)
+            .where(SalesOrder.company_id == style.company_id, SalesOrderItem.variant_id.in_(ids),
+                   SalesOrder.status.in_(("confirmed", "processing", "partial")),
+                   SalesOrder.closed_short_at.is_(None),
+                   SalesOrderItem.quantity > func.coalesce(SalesOrderItem.delivered_qty, 0))
+            .order_by(SalesOrder.order_number)
+        )).all():
+            on_order.setdefault(vid, []).append(number)
+        off, kept = [], []
+        for v in variants:
+            why = []
+            qty = Decimal(stock.get(v.id) or 0)
+            if qty != 0:
+                why.append(f"{_qty_text(qty)} in stock")
+            if v.id in on_order:
+                nums = sorted(set(on_order[v.id]))
+                why.append("on open order " + ", ".join(nums[:3]) + (f" and {len(nums) - 3} more" if len(nums) > 3 else ""))
+            if why:
+                kept.append(f"{v.sku} ({'; '.join(why)})")
+            else:
+                v.is_active = False
+                off.append(v.sku)
+        await self.db.flush()
+        parts = []
+        if off:
+            parts.append(f"Switched off {len(off)} SKU{'s' if len(off) != 1 else ''} of the removed size{'s' if len(removed) != 1 else ''}: {', '.join(off)}.")
+        if kept:
+            parts.append(f"Kept on, switch off on the product when clear: {', '.join(kept)}.")
+        return " ".join(parts) or None
+
     async def _ensure_variants(self, style: Style) -> None:
         """Turns a Style's size x colour combinations into real ProductVariant
         SKUs under its linked product (§4: "Style + applicable variant
@@ -1184,6 +1254,9 @@ class ProductionService:
         # replaced. Every other section is referenced by the lots made from
         # this style, so its old rows stay until the new ones exist and each
         # lot's link has been moved across (see _relink_lots_and_drop_old).
+        old_size_ids = set((await self.db.execute(
+            select(StyleSize.size_id).where(StyleSize.style_id == style_id))).scalars().all())
+        new_size_ids = {sz.size_id for sz in body.sizes}
         await self.db.execute(delete(StyleSize).where(StyleSize.style_id == style_id))
         await self.db.execute(delete(StyleColour).where(StyleColour.style_id == style_id))
         old_keys = {}
@@ -1287,6 +1360,10 @@ class ProductionService:
         style = await self.get_style(style_id, company_id)
         await self._ensure_variants(style)
         await self._ensure_part_variants(style)
+        # What happened to the SKUs of sizes taken off (or put back); the
+        # endpoint adds it to its message.
+        self.size_sku_note = await self._settle_size_skus(
+            style, old_size_ids - new_size_ids, new_size_ids - old_size_ids)
         return style
 
     async def _relink_lots_and_drop_old(self, style_id: UUID, old_keys: dict) -> None:
@@ -1616,13 +1693,20 @@ class ProductionService:
             # plan would read as a saving.
             variance_amount = cost_planned - cost.total_actual if cost.total_actual else None
 
+            # Rejected follows the stage entries, challans and FG receipts, as
+            # the lot's cost summary and yield do (H9, 2026-12-22); the size
+            # grid is an optional view that isn't always filled. Pending is
+            # what is neither received good nor rejected yet.
+            rejected = int(cost.rejected_qty or 0)
+            pending = max(lot.planned_qty - (lot.actual_qty or 0) - rejected, 0)
+
             rows.append({
                 "lot_id": lot.id, "lot_number": lot.lot_number,
                 "style_name": lot.style.name if lot.style else None,
                 "style_code": lot.style.code if lot.style else None,
                 "customer_id": lot.customer_id, "status": lot.status,
                 "planned_qty": lot.planned_qty, "produced_qty": lot.actual_qty,
-                "pending_qty": summary["remaining_qty"], "rejected_qty": summary["rejected_qty"],
+                "pending_qty": pending, "rejected_qty": rejected,
                 "rework_qty": summary["rework_qty"], "yield_pct": cost.yield_pct,
                 "material_shortage_lines": bom["shortage_lines"],
                 "cost_planned": cost_planned, "cost_actual": cost.total_actual,
@@ -1634,8 +1718,8 @@ class ProductionService:
             totals["lots"] += 1
             totals["planned_qty"] += lot.planned_qty
             totals["produced_qty"] += lot.actual_qty
-            totals["pending_qty"] += summary["remaining_qty"]
-            totals["rejected_qty"] += summary["rejected_qty"]
+            totals["pending_qty"] += pending
+            totals["rejected_qty"] += rejected
             totals["rework_qty"] += summary["rework_qty"]
             totals["material_shortage_lines"] += bom["shortage_lines"]
             totals["cost_planned"] += cost_planned
@@ -2073,12 +2157,30 @@ class ProductionService:
 
     async def advance_lot_status(
         self, lot_id: UUID, company_id: UUID, new_status: str, user_id: UUID | None = None,
+        reason: str | None = None,
     ) -> ProductionLot | None:
         lot = await self.get_lot(lot_id, company_id)
         if not lot:
             return None
         if new_status not in self._LOT_STATUS_FLOW.values() and new_status not in ("cancelled", "completed"):
             return None
+        if (new_status == "completed" and lot.status not in ("packing", "completed", "cancelled")
+                and any(r.short_qty > 0 for r in await self.sku_progress(lot))):
+            # Completing before packing with pieces still short is closing
+            # early, so it needs what Close early needs: a reason (H10,
+            # 2026-12-22). A lot whose every planned SKU is in may complete
+            # from any step, as an early-sent lot does.
+            # With a reason it is closed early (stages nobody started are
+            # skipped, the reason is kept); that also overrides the SKU check.
+            if (reason or "").strip():
+                return await self.close_lot_early(lot_id, reason, company_id, user_id)
+            # Without one: a lot with early dispatches falls to the SKU check
+            # below, which lists the short SKUs; any other lot is refused here.
+            if not lot.dispatches:
+                raise BusinessRulesError(
+                    "REASON_REQUIRED",
+                    f"This lot is at {lot.status} and not every planned piece is in. "
+                    "Give a reason to close it early, or advance it step by step.")
         if new_status != "cancelled" and self._LOT_STATUS_FLOW.get(lot.status) == new_status:
             missing = self._lot_stage_gate(lot)
             if missing:
@@ -3360,6 +3462,9 @@ class ProductionService:
         # button disables). If an MIS with that key already exists, return
         # it unchanged instead of issuing the same stock a second time.
         if body.idempotency_key:
+            # Held before the check, so a retry sent at the same moment waits
+            # and then finds the first one (D-341).
+            await hold_numbering(self.db, company_id, MaterialIssue.__tablename__)
             existing = await self.db.execute(
                 select(MaterialIssue)
                 .where(MaterialIssue.company_id == company_id, MaterialIssue.idempotency_key == body.idempotency_key)
@@ -3707,6 +3812,31 @@ class ProductionService:
         by_id = {o.id: o for o in result.scalars().all()}
         return [by_id[i] for i in ids]
 
+    async def fg_over_receipt_warning(self, lot_id: UUID, company_id: UUID) -> str | None:
+        """A warning, never a refusal (H7, 2026-12-22): finished pieces
+        received on the lot (good + rejected at receipt) have gone past the
+        good pieces of its last stage that recorded any. A lot that records
+        no stages has nothing to compare with, so it gets no warning."""
+        # Read from the tables, not a lot loaded earlier in this request.
+        made = (await self.db.execute(
+            select(ProductionStage.stage_name,
+                   func.coalesce(ProductionStage.output_qty, 0) + func.coalesce(ProductionStage.received_qty, 0))
+            .join(ProductionLot, ProductionLot.id == ProductionStage.production_lot_id)
+            .where(ProductionStage.production_lot_id == lot_id, ProductionLot.company_id == company_id,
+                   func.coalesce(ProductionStage.output_qty, 0) + func.coalesce(ProductionStage.received_qty, 0) > 0)
+            .order_by(ProductionStage.created_at.desc()).limit(1)
+        )).first()
+        if made is None:
+            return None
+        received = (await self.db.execute(
+            select(func.coalesce(func.sum(ProductionOutput.quantity + func.coalesce(ProductionOutput.rejected_qty, 0)), 0))
+            .where(ProductionOutput.production_lot_id == lot_id, ProductionOutput.company_id == company_id)
+        )).scalar() or Decimal("0")
+        if received <= made[1]:
+            return None
+        return (f"Received {_qty_text(received)} finished pieces, more than the {made[1]} "
+                f"good pieces recorded at {made[0]}. Check the receipt, or record the stage.")
+
     async def _cost_lot_outputs(self, lot_id: UUID, company_id: UUID, fallback_product_id: UUID | None = None) -> None:
         """Cost every automatically-costed output of the lot at the lot's
         current cost per first-quality piece, and push that onto the product's
@@ -3828,7 +3958,9 @@ class ProductionService:
         for (colour_id, size_id), qty in planned.items():
             v = match(colour_id, size_id)
             key = v.id if v else None
-            row = rows.setdefault(key, {"variant": v, "colour_id": colour_id, "size_id": size_id, "planned": 0})
+            # A lot planned by size only has no colour of its own: show the SKU's.
+            row = rows.setdefault(key, {"variant": v, "colour_id": colour_id or (v.colour_id if v else None),
+                                        "size_id": size_id, "planned": 0})
             row["planned"] += qty
         for key in set(received) | set(sent):
             if key not in rows:
@@ -3870,6 +4002,7 @@ class ProductionService:
     async def _next_dispatch_number(self, company_id: UUID) -> str:
         """LDS00001…: one more than the highest number used (not a count, so a
         gap never repeats a number)."""
+        await hold_numbering(self.db, company_id, "lot_dispatches")
         rows = (await self.db.execute(
             select(LotDispatch.dispatch_number).where(LotDispatch.company_id == company_id)
         )).scalars().all()

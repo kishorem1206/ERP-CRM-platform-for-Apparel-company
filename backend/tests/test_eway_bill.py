@@ -316,7 +316,9 @@ def test_eway_bill_for_an_invoice(monkeypatch):
 
         async def fake_call(self, action, data):
             sent["action"], sent["data"], sent["gstin"] = action, data, self.gstin
-            return {"ewayBillNo": 331000000123, "ewayBillDate": "21/12/2026 10:00:00 AM", "validUpto": "23/12/2026 11:59:00 PM"}
+            # Made "now", so the 24-hour cancel window below is open whatever day the test runs.
+            return {"ewayBillNo": 331000000123, "ewayBillDate": ewb._portal_time(ewb.now_utc()),
+                    "validUpto": "23/12/2026 11:59:00 PM"}
         monkeypatch.setattr(ewb.NicEwbProvider, "_call", fake_call)
         for k in ("NIC_EWB_BASE_URL", "NIC_EWB_CLIENT_ID", "NIC_EWB_CLIENT_SECRET", "NIC_EWB_USERNAME", "NIC_EWB_PASSWORD",
                   "NIC_EWB_PUBLIC_KEY"):

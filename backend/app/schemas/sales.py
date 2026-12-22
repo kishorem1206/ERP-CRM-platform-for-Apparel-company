@@ -620,6 +620,8 @@ class OrderFormContextOut(BaseModel):
     transport_name: str | None = None
     destination: str | None = None
     unpaid_balance: Decimal = Decimal("0")
+    # 0 = no limit; the order form warns when unpaid + this order goes over it.
+    credit_limit: Decimal = Decimal("0")
     agents: list[OrderFormPerson] = []
 
 
@@ -1069,6 +1071,7 @@ class InvoiceOut(BaseModel):
     credited_amount: Decimal = Decimal("0")  # credit notes against it (detail only)
     notes: str | None
     source: str | None = None
+    buyer_snapshot: dict | None = None   # billed/shipped-to as issued (prints use it)
     ship_to_address_id: UUID | None = None
     agent_id: UUID | None = None
     agent_name: str | None = None

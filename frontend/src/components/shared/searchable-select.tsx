@@ -1,5 +1,5 @@
 "use client";
-import { useState, useRef, useEffect } from "react";
+import { useState, useRef, useEffect, useLayoutEffect } from "react";
 import { createPortal } from "react-dom";
 import { ChevronDown, ChevronUp, Check, Plus, X } from "lucide-react";
 import { parseApiError } from "@/lib/api-error";
@@ -71,6 +71,10 @@ export function SearchableSelect({
   const [createError, setCreateError] = useState("");
   const [coords, setCoords] = useState<Coords | null>(null);
   const ref = useRef<HTMLDivElement>(null);
+  // In a table cell (the line tables of order forms, POs, GRNs, bills…) the
+  // trigger takes the same 32px height as the cell's other boxes.
+  const [compact, setCompact] = useState(false);
+  useLayoutEffect(() => { setCompact(!!ref.current?.closest("td")); }, []);
   const dropdownRef = useRef<HTMLDivElement>(null);
   const inputRef = useRef<HTMLInputElement>(null);
 
@@ -200,7 +204,8 @@ export function SearchableSelect({
       <div
         onClick={openDropdown}
         className={[
-          "flex items-center w-full rounded-xl border bg-background cursor-text transition-all duration-150",
+          "flex items-center w-full border bg-background cursor-text transition-all duration-150",
+          compact ? "h-8 rounded-md" : "rounded-xl",
           disabled ? "opacity-50 cursor-not-allowed" : "",
         ].join(" ")}
         style={{
@@ -235,7 +240,8 @@ export function SearchableSelect({
           }}
           onFocus={openDropdown}
           className={[
-            "flex-1 bg-transparent px-3 py-2.5 text-sm outline-none min-w-0",
+            "flex-1 bg-transparent outline-none min-w-0",
+            compact ? "h-full px-2 py-0 text-xs" : "px-3 py-2.5 text-sm",
             !open && !selected ? "text-muted-foreground" : "text-foreground",
             !open ? "cursor-pointer select-none" : "cursor-text",
           ].join(" ")}
@@ -251,22 +257,25 @@ export function SearchableSelect({
             title="Clear"
             onMouseDown={(e) => e.preventDefault()}
             onClick={(e) => { e.stopPropagation(); onChange(""); }}
-            className="flex-shrink-0 rounded p-1 mr-0.5 text-muted-foreground hover:text-foreground hover:bg-muted"
+            className={`flex-shrink-0 rounded p-1 ${compact ? "mr-1" : "mr-0.5"} text-muted-foreground hover:text-foreground hover:bg-muted`}
           >
             <X className="h-3.5 w-3.5" />
           </button>
         )}
 
-        {/* Right icon */}
-        <span className="pr-3 flex-shrink-0 flex items-center">
-          {isSelected && !open ? (
-            <Check className="h-4 w-4" style={{ color: SELECTED_COLOR }} />
-          ) : open ? (
-            <ChevronUp className="h-4 w-4 text-muted-foreground" />
-          ) : (
-            <ChevronDown className="h-4 w-4 text-muted-foreground" />
-          )}
-        </span>
+        {/* Right icon. Compact: the × (when shown) stands in for the ✓, so a
+            narrow cell still has room for the value. */}
+        {!(compact && canClear && !open) && (
+          <span className={`${compact ? "pr-1.5" : "pr-3"} flex-shrink-0 flex items-center`}>
+            {isSelected && !open ? (
+              <Check className={compact ? "h-3.5 w-3.5" : "h-4 w-4"} style={{ color: SELECTED_COLOR }} />
+            ) : open ? (
+              <ChevronUp className={`${compact ? "h-3.5 w-3.5" : "h-4 w-4"} text-muted-foreground`} />
+            ) : (
+              <ChevronDown className={`${compact ? "h-3.5 w-3.5" : "h-4 w-4"} text-muted-foreground`} />
+            )}
+          </span>
+        )}
       </div>
 
       {/* ── Dropdown panel — portaled so ancestor overflow-hidden can't clip it ── */}

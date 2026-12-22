@@ -27,7 +27,7 @@ from app.models.purchase import PurchaseEntry, PurchaseOrder
 from app.models.sales import Customer, CustomerAddress, Invoice, SalesOrder, SalesOrderItem
 from app.models.user import User
 from app.services.business_document import date_text, document_filename, inr, qty, render_business_document_pdf
-from app.services.sales import SalesService, address_text
+from app.services.sales import SalesService, address_text, billed_shipped, party_block
 from app.services.eway_bill import EwayBillService, print_data as ewb_print_data
 from app.services.tax_invoice import (
     amount_in_words, gst_summary, invoice_groups, render_eway_bill_pdf, render_tax_invoice_pdf,
@@ -312,10 +312,7 @@ async def eway_bill_pdf(invoice_id: UUID, db: DBSession, user: AuthUser):
         "Content-Disposition": f'inline; filename="{document_filename("EwayBill", bill.ewb_no)}"'})
 
 
-def _party(name, gstin, phone, a) -> dict:
-    return {"name": name, "gstin": gstin, "phone": phone, "address": address_text(a) if a else None,
-            "state": a.state if a else None,
-            "state_code": f"{a.state_code:02d}" if a is not None and a.state_code is not None else None}
+_party = party_block
 
 
 async def _invoice_bank(db, company_id) -> dict | None:
@@ -338,19 +335,7 @@ def _company_block(company) -> dict:
     }
 
 
-def _billed_shipped(customer, ship_id):
-    """Billed-to and shipped-to blocks and the place of supply."""
-    addrs = list(customer.addresses)
-    bill = (next((a for a in addrs if a.address_type == "billing" and a.is_default), None)
-            or next((a for a in addrs if a.address_type == "billing"), None)
-            or next((a for a in addrs if a.is_default), None) or (addrs[0] if addrs else None))
-    ship = next((a for a in addrs if a.id == ship_id), None) if ship_id else None
-    billed_to = _party(customer.legal_name, customer.gstin, customer.mobile, bill)
-    shipped_to = _party(customer.legal_name, customer.gstin, None, ship) if ship and (not bill or ship.id != bill.id) else None
-    supply = ship or bill
-    place = (f"{supply.state}{f' ({supply.state_code:02d})' if supply.state_code is not None else ''}"
-             if supply is not None and supply.state else None)
-    return billed_to, shipped_to, place
+_billed_shipped = billed_shipped
 
 
 async def proforma_args(db, user, proforma_id: UUID, hide: str | None = None) -> dict:
@@ -499,7 +484,11 @@ async def tax_invoice_args(db, user, invoice_id: UUID, copy: str = "tax", hide: 
                                .order_by(SalesOrder.order_date, SalesOrder.order_number))).scalars().all() if order_ids else []
     if ship_id is None and orders:
         ship_id = orders[0].ship_to_address_id
-    billed_to, shipped_to, place = _billed_shipped(customer, ship_id)
+    if inv.buyer_snapshot:  # as issued
+        snap = inv.buyer_snapshot
+        billed_to, shipped_to, place = snap.get("billed_to"), snap.get("shipped_to"), snap.get("place_of_supply")
+    else:  # invoices from before 2026-12-22 keep printing the current details
+        billed_to, shipped_to, place = _billed_shipped(customer, ship_id)
 
     # Packing lists, their weights and the order forms behind them.
     pls = list(inv.packing_lists)

@@ -87,6 +87,7 @@ interface FormContext {
   transport_name: string | null;
   destination: string | null;
   unpaid_balance: string;
+  credit_limit: string;
   agents: { id: string; name: string }[];
 }
 
@@ -345,6 +346,12 @@ function OrderFormModal({ onClose }: { onClose: () => void }) {
   const totalBoxes = filled.reduce((s, it) => s + (Number(it.boxes) || 0), 0);
   const estimate = filled.reduce((s, it) => { const t = lineTotals(it, intrastate); return s + t.taxable + t.tax; }, 0);
   const unpaid = Number(ctx?.unpaid_balance ?? 0);
+  // A warning only: the order still saves over the customer's credit limit.
+  const creditLimit = Number(ctx?.credit_limit ?? 0);
+  const orderTotal = totals ? Number(totals.total_amount) : estimate;
+  const overCredit = creditLimit > 0 && filled.length > 0 && unpaid + orderTotal > creditLimit
+    ? `Over the credit limit: unpaid ${formatRupees(unpaid)} + this order ${formatRupees(orderTotal)} = ${formatRupees(unpaid + orderTotal)}, limit ${formatRupees(creditLimit)}`
+    : "";
   const listOptions = (priceLists ?? []).map((l) => ({ value: l.id, label: l.name, meta: l.kind === "retail" ? "Retail" : "Wholesale" }));
   if (ctx?.price_list_id && !listOptions.some((o) => o.value === ctx.price_list_id)) {
     listOptions.push({ value: ctx.price_list_id, label: ctx.price_list_name ?? "Customer's list", meta: "Customer's list" });
@@ -594,6 +601,7 @@ function OrderFormModal({ onClose }: { onClose: () => void }) {
             {!totals && (
               <p>Net Total <span className="font-semibold text-foreground">{formatRupees(estimate)}</span>{filled.length > 0 && !totalsError && " (working out…)"}</p>
             )}
+            {overCredit && <p role="status" aria-label="Credit limit warning" className="text-amber-700 font-medium">{overCredit}</p>}
           </div>
           <div className="flex items-center gap-3">
             {error ? <p role="alert" className="text-xs text-destructive">{error}</p>

@@ -302,6 +302,19 @@ class GRNItemCreate(BaseModel):
             raise ValueError(f"quality_status must be one of {allowed}")
         return v
 
+    @model_validator(mode="after")
+    def _quantities_fit(self) -> "GRNItemCreate":
+        # As the GRN form and a GRN edit already hold: nothing below zero, and
+        # what's accepted plus rejected can't be more than what arrived
+        # (audit D-342: accepted 9 of 5 received put 9 into stock).
+        if self.received_qty < 0 or self.accepted_qty < 0 or self.rejected_qty < 0:
+            raise ValueError("Quantities can't be negative")
+        if self.accepted_qty + self.rejected_qty > self.received_qty:
+            raise ValueError(
+                f"Accepted {self.accepted_qty.normalize():f} + rejected {self.rejected_qty.normalize():f} "
+                f"is more than the {self.received_qty.normalize():f} received")
+        return self
+
 
 class GRNItemOut(BaseModel):
     id: UUID

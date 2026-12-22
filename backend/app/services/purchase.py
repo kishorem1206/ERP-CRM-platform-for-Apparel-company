@@ -23,6 +23,8 @@ from app.schemas.purchase import (
     PurchaseOrderUpdate, VendorCreate, VendorUpdate,
 )
 from app.services.inventory import InventoryService
+from app.services.active_refs import require_active, require_known
+from app.services.numbering import hold_numbering
 
 
 def _compute_item_amounts(
@@ -121,6 +123,7 @@ def _receipt_status(po: PurchaseOrder) -> str:
 async def _next_sequence(db: AsyncSession, prefix: str, company_id: UUID, model_cls, number_field) -> str:
     """Next number after the highest one used, so a deleted record never
     makes a number come round again."""
+    await hold_numbering(db, company_id, model_cls.__tablename__)
     count = (await db.execute(
         select(func.count()).where(getattr(model_cls, "company_id") == company_id)
     )).scalar() or 0
@@ -400,6 +403,9 @@ class PurchaseService:
         company_id: UUID,
         user_id: UUID,
     ) -> PurchaseOrder:
+        await require_active(self.db, company_id, vendor_id=body.vendor_id, warehouse_ids=[body.warehouse_id],
+                             product_ids=[i.product_id for i in body.items],
+                             variant_ids=[i.variant_id for i in body.items])
         po_number = await _next_sequence(self.db, "PO", company_id, PurchaseOrder, PurchaseOrder.po_number)
         now = datetime.now(timezone.utc)
 
@@ -475,6 +481,8 @@ class PurchaseService:
         po = await self.get_purchase_order(po_id, company_id)
         if not po or po.status != "draft":
             return None
+        if body.warehouse_id and body.warehouse_id != po.warehouse_id:
+            await require_active(self.db, company_id, warehouse_ids=[body.warehouse_id])
         for field, value in body.model_dump(exclude_unset=True).items():
             setattr(po, field, value)
         po.updated_at = datetime.now(timezone.utc)
@@ -777,6 +785,12 @@ class PurchaseService:
         company_id: UUID,
         user_id: UUID,
     ) -> PurchaseEntry:
+        # Goods already ordered on a PO can still come in after the vendor is
+        # switched off; a new purchase without a PO can't.
+        await require_active(self.db, company_id, warehouse_ids=[body.warehouse_id],
+                             vendor_id=None if body.purchase_order_id else body.vendor_id)
+        await require_known(self.db, company_id, product_ids=[i.product_id for i in body.items],
+                            variant_ids=[i.variant_id for i in body.items])
         entry_number = await _next_sequence(self.db, "GRN", company_id, PurchaseEntry, PurchaseEntry.entry_number)
         now = datetime.now(timezone.utc)
 

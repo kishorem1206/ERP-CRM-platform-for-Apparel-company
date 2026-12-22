@@ -34,6 +34,7 @@ from app.schemas.retail import (
 from app.services.inventory import InventoryService
 from app.services.retail_credit import RetailCreditMixin
 from app.services.retail_engagement import RetailEngagementMixin
+from app.services.numbering import hold_numbering
 
 CENT = Decimal("0.01")
 HUNDRED = Decimal("100")
@@ -79,6 +80,7 @@ class RetailService(RetailCreditMixin, RetailEngagementMixin):
 
     async def _next_number(self, model, column, prefix: str, company_id: UUID) -> str:
         """Next number in this document's own series (RE / RI / RR)."""
+        await hold_numbering(self.db, company_id, f"retail:{prefix}")
         last = (await self.db.execute(
             select(func.max(column)).where(model.company_id == company_id, column.like(f"{prefix}%"))
         )).scalar()

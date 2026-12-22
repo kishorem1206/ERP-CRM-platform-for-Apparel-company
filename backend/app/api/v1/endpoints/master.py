@@ -548,7 +548,7 @@ async def delete_process(process_id: UUID, db: DBSession, user: AuthUser):
         await db.commit()
     except IntegrityError:
         await db.rollback()
-        raise HTTPException(409, "Cannot delete — this process is used by existing styles")
+        raise HTTPException(409, "Cannot delete — this process is used by existing styles or fabric runs")
     return ApiResponse(success=True, message="Process deleted")
 
 

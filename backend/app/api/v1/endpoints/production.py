@@ -345,7 +345,9 @@ async def update_style(style_id: UUID, body: StyleCreate, db: DBSession, user: A
     s = await svc.update_style(style_id, body, user.company_id, user.user_id)
     if not s:
         raise HTTPException(404, "Style not found")
-    return ApiResponse(success=True, data=await _style_detail_out(db, s), message="Style updated")
+    note = getattr(svc, "size_sku_note", None)
+    return ApiResponse(success=True, data=await _style_detail_out(db, s),
+                       message=f"Style updated. {note}" if note else "Style updated")
 
 
 class StyleActiveIn(BaseModel):
@@ -512,13 +514,15 @@ async def get_lot_bom(lot_id: UUID, db: DBSession, user: AuthUser):
 
 class StatusBody(ProductionLotUpdate):
     status: str
+    # Needed to complete a lot before packing while pieces are still short (H10).
+    reason: str | None = None
 
 
 @router.post("/lots/{lot_id}/status")
 async def advance_lot_status(lot_id: UUID, body: StatusBody, db: DBSession, user: AuthUser):
     user.require("production.edit")
     svc = ProductionService(db)
-    lot = await svc.advance_lot_status(lot_id, user.company_id, body.status, user.user_id)
+    lot = await svc.advance_lot_status(lot_id, user.company_id, body.status, user.user_id, reason=body.reason)
     if not lot:
         raise HTTPException(400, "Lot not found or invalid status transition")
     return ApiResponse(success=True, data=await _lot_out(lot, svc))
@@ -1050,7 +1054,8 @@ async def create_output(body: ProductionOutputCreate, db: DBSession, user: AuthU
     user.require("production.create")
     svc = ProductionService(db)
     output = await svc.create_output(body, user.company_id, user.user_id)
-    return ApiResponse(success=True, data=await _output_out(db, output))
+    warning = await svc.fg_over_receipt_warning(body.production_lot_id, user.company_id)
+    return ApiResponse(success=True, data=await _output_out(db, output), message=warning)
 
 
 @router.post("/outputs/batch", status_code=201)
@@ -1059,8 +1064,11 @@ async def create_outputs(body: ProductionOutputBatchCreate, db: DBSession, user:
     user.require("production.create")
     svc = ProductionService(db)
     outputs = await svc.create_outputs(body, user.company_id, user.user_id)
+    message = f"{len(outputs)} SKU{'s' if len(outputs) != 1 else ''} received"
+    # A warning only: receipts beyond the last stage's good pieces still save (H7).
+    warning = await svc.fg_over_receipt_warning(body.production_lot_id, user.company_id)
     return ApiResponse(success=True, data=[await _output_out(db, o) for o in outputs],
-                       message=f"{len(outputs)} SKU{'s' if len(outputs) != 1 else ''} received")
+                       message=f"{message}. {warning}" if warning else message)
 
 
 @router.get("/outputs/{output_id}")

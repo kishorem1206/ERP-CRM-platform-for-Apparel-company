@@ -286,7 +286,7 @@ class FabricProductionProcess(Base):
     production_id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), ForeignKey("fabric_productions.id", ondelete="CASCADE"), nullable=False)
     seq: Mapped[int] = mapped_column(SmallInteger, nullable=False)
     process_name: Mapped[str] = mapped_column(String(100), nullable=False)
-    process_master_id: Mapped[Optional[uuid.UUID]] = mapped_column(UUID(as_uuid=True), ForeignKey("process_masters.id", ondelete="SET NULL"))
+    process_master_id: Mapped[Optional[uuid.UUID]] = mapped_column(UUID(as_uuid=True), ForeignKey("process_masters.id"))
     mode: Mapped[str] = mapped_column(String(20), nullable=False, default="internal")   # internal / external
     vendor_id: Mapped[Optional[uuid.UUID]] = mapped_column(UUID(as_uuid=True), ForeignKey("vendors.id"))
     input_qty: Mapped[Optional[Decimal]] = mapped_column(Numeric(15, 3))
@@ -375,7 +375,7 @@ class FabricProductionDyeingLine(Base):
     id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
     production_id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), ForeignKey("fabric_productions.id", ondelete="CASCADE"), nullable=False)
     production_fabric_id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), ForeignKey("fabric_production_fabrics.id", ondelete="CASCADE"), nullable=False)
-    colour_id: Mapped[Optional[uuid.UUID]] = mapped_column(UUID(as_uuid=True), ForeignKey("colours.id", ondelete="SET NULL"))
+    colour_id: Mapped[Optional[uuid.UUID]] = mapped_column(UUID(as_uuid=True), ForeignKey("colours.id"))
     colour: Mapped[str] = mapped_column(String(100), nullable=False)
     dia: Mapped[Optional[Decimal]] = mapped_column(Numeric(8, 2))
     vendor_id: Mapped[Optional[uuid.UUID]] = mapped_column(UUID(as_uuid=True), ForeignKey("vendors.id"))

@@ -23,6 +23,7 @@ from app.schemas.finance import (
     LedgerEntry,
     PaymentCreate, VendorPaymentCreate,
 )
+from app.services.numbering import hold_numbering
 
 ZERO = Decimal("0")
 
@@ -37,6 +38,7 @@ async def _next_seq(db: AsyncSession, prefix: str, company_id: UUID, model_cls) 
     """Next number after the highest one used (or the count, if higher), so a
     deleted record never makes a number come round again and hit the unique
     index."""
+    await hold_numbering(db, company_id, model_cls.__tablename__)
     number_field = next(c for c in model_cls.__table__.columns if c.name in _NUMBER_COLUMNS)
     count = (await db.execute(select(func.count()).where(model_cls.company_id == company_id))).scalar() or 0
     highest = (await db.execute(

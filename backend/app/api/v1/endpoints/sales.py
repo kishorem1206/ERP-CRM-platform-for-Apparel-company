@@ -243,6 +243,7 @@ def _invoice_out(inv: Invoice) -> InvoiceOut:
         id=inv.id, invoice_number=inv.invoice_number, customer_id=inv.customer_id,
         customer_name=inv.customer.legal_name if inv.customer else None,
         sales_order_id=inv.sales_order_id, delivery_id=inv.delivery_id,
+        buyer_snapshot=inv.buyer_snapshot,
         # Only when the caller loaded them (list, detail, create do).
         sales_order_number=inv.sales_order.order_number if "sales_order" in inv.__dict__ and inv.sales_order else None,
         delivery_number=inv.delivery.delivery_number if "delivery" in inv.__dict__ and inv.delivery else None,
@@ -1329,6 +1330,14 @@ async def delete_price_list(price_list_id: UUID, db: DBSession, user: AuthUser):
     in_use = await db.execute(select(func.count(Customer.id)).where(Customer.price_list_id == price_list_id))
     if (in_use.scalar() or 0) > 0:
         raise HTTPException(409, "Cannot delete — this price list is assigned to existing customers")
+    # Order forms and quotations record which list priced them; deleting the
+    # list would wipe that from their history.
+    used_by = (await db.execute(select(
+        select(func.count(SalesOrder.id)).where(SalesOrder.price_list_id == price_list_id).scalar_subquery(),
+        select(func.count(Quotation.id)).where(Quotation.price_list_id == price_list_id).scalar_subquery(),
+    ))).one()
+    if used_by[0] or used_by[1]:
+        raise HTTPException(409, f"Cannot delete — {used_by[0]} order form(s) and {used_by[1]} quotation(s) were priced from this list")
     await db.delete(pl)
     await db.commit()
     return ApiResponse(success=True, message="Price list deleted")

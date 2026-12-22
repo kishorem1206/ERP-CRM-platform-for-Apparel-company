@@ -237,12 +237,12 @@ export function SalesLinesEditor({
         <table className={`w-full table-fixed text-xs ${showBoxes ? "min-w-[1100px]" : "min-w-[860px]"}`}>
           {showBoxes ? (
             <colgroup>
-              <col className="w-[20%]" /><col className="w-[14%]" /><col className="w-[7%]" /><col className="w-[7%]" /><col className="w-[7%]" />
+              <col className="w-[19%]" /><col className="w-[14%]" /><col className="w-[8%]" /><col className="w-[7%]" /><col className="w-[7%]" />
               <col className="w-[9%]" /><col className="w-[6%]" /><col className="w-[6%]" /><col className="w-[8%]" /><col className="w-[10%]" /><col className="w-[3%]" />
             </colgroup>
           ) : (
             <colgroup>
-              <col className="w-[25%]" /><col className="w-[17%]" /><col className="w-[10%]" /><col className="w-[8%]" />
+              <col className="w-[24%]" /><col className="w-[17%]" /><col className="w-[11%]" /><col className="w-[8%]" />
               <col className="w-[11%]" /><col className="w-[8%]" /><col className="w-[8%]" /><col className="w-[10%]" /><col className="w-[3%]" />
             </colgroup>
           )}

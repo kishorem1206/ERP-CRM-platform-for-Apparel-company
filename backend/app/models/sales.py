@@ -189,7 +189,7 @@ class Quotation(Base):
     terms: Mapped[Optional[str]] = mapped_column(Text)
     approved_by: Mapped[Optional[uuid.UUID]] = mapped_column(UUID(as_uuid=True), ForeignKey("users.id"))
     approved_at: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True))
-    converted_order_id: Mapped[Optional[uuid.UUID]] = mapped_column(UUID(as_uuid=True))
+    converted_order_id: Mapped[Optional[uuid.UUID]] = mapped_column(UUID(as_uuid=True), ForeignKey("sales_orders.id"))
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
     created_by: Mapped[Optional[uuid.UUID]] = mapped_column(UUID(as_uuid=True), ForeignKey("users.id"))
@@ -252,7 +252,7 @@ class SalesOrder(Base):
     agent_commission_pct: Mapped[Optional[Decimal]] = mapped_column(Numeric(5, 2))
     transport_name: Mapped[Optional[str]] = mapped_column(String(150))
     destination: Mapped[Optional[str]] = mapped_column(String(150))
-    price_list_id: Mapped[Optional[uuid.UUID]] = mapped_column(UUID(as_uuid=True), ForeignKey("price_lists.id", ondelete="SET NULL"))
+    price_list_id: Mapped[Optional[uuid.UUID]] = mapped_column(UUID(as_uuid=True), ForeignKey("price_lists.id"))
     intrastate: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True)
     round_off: Mapped[Decimal] = mapped_column(Numeric(15, 2), default=Decimal("0"))
     received_amount: Mapped[Decimal] = mapped_column(Numeric(15, 2), default=Decimal("0"))
@@ -424,6 +424,9 @@ class Invoice(Base):
     bundles: Mapped[Optional[int]] = mapped_column(Integer)
     total_weight_kg: Mapped[Optional[Decimal]] = mapped_column(Numeric(10, 3))
     total_qty: Mapped[Optional[Decimal]] = mapped_column(Numeric(15, 4))
+    # Billed-to / shipped-to / place of supply as they were when the
+    # invoice was issued; the print uses this, not the customer master.
+    buyer_snapshot: Mapped[Optional[dict]] = mapped_column(JSONB)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
     created_by: Mapped[Optional[uuid.UUID]] = mapped_column(UUID(as_uuid=True), ForeignKey("users.id"))

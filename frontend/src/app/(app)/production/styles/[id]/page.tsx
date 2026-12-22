@@ -1,6 +1,6 @@
 "use client";
 import { basisText } from "@/components/production/cost-basis";
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import Link from "next/link";
 import { useParams, useRouter } from "next/navigation";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
@@ -101,6 +101,15 @@ export default function StyleDetailPage() {
   const id = params.id as string;
 
   const [actionErr, setActionErr] = useState<string | null>(null);
+  // Left by the style form after a save that took sizes off (or put them back).
+  const [sizeNote, setSizeNote] = useState<string | null>(null);
+  useEffect(() => {
+    try {
+      const k = `style-note:${id}`;
+      const v = sessionStorage.getItem(k);
+      if (v) { setSizeNote(v); sessionStorage.removeItem(k); }
+    } catch { /* storage off */ }
+  }, [id]);
   const statusOf = (e: unknown) => (e as { response?: { status?: number } })?.response?.status;
   const { data: style, isLoading, isError, error, refetch } = useQuery({
     queryKey: ["style-detail", id],
@@ -169,6 +178,12 @@ export default function StyleDetailPage() {
 
   return (
     <div className="p-8 space-y-8 max-w-5xl">
+      {sizeNote && (
+        <div role="status" aria-label="Size SKU note" className="flex items-start justify-between gap-3 rounded-lg border border-amber-300 bg-amber-50 px-4 py-3 text-sm text-amber-900">
+          <p>{sizeNote}</p>
+          <button type="button" onClick={() => setSizeNote(null)} className="text-xs font-medium underline shrink-0">Dismiss</button>
+        </div>
+      )}
       <div className="flex items-start gap-4">
         <Link href="/production/styles" aria-label="Back to styles" title="Back to styles" className="mt-1 p-2 rounded-lg hover:bg-muted text-muted-foreground transition-colors">
           <ArrowLeft className="h-4 w-4" />

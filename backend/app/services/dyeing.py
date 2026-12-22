@@ -24,6 +24,7 @@ from app.services.fabric_production import today_ist
 from app.services.audit import record_audit
 from app.services.sku import ensure_variant
 from app.utils.dates import future_date_error
+from app.services.numbering import hold_numbering
 
 Q3 = Decimal("0.001")
 # Most a dyeing may gain in weight (moisture, finish); more is a typing mistake.
@@ -39,6 +40,7 @@ class DyeingService:
         self.inv = InventoryService(db)
 
     async def _next_number(self, company_id: UUID) -> str:
+        await hold_numbering(self.db, company_id, "fabric_dyeings")
         last = (await self.db.execute(
             select(func.max(FabricDyeing.dyeing_number)).where(
                 FabricDyeing.company_id == company_id, FabricDyeing.dyeing_number.like("DY%"))

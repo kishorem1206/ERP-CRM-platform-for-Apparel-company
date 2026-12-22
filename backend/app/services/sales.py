@@ -11,6 +11,7 @@ from sqlalchemy.orm import selectinload
 from app.utils.dates import business_today
 from app.utils.search import like_contains
 from app.domain.business_rules import business_rules, BusinessRulesError
+from app.services.active_refs import require_active
 from app.models.sales import (
     Customer, CustomerAddress, CustomerContact, CustomerDetail,
     Delivery, DeliveryItem, Invoice, InvoiceCharge, InvoiceItem,
@@ -29,6 +30,7 @@ from app.schemas.sales import (
     SalesReturnCreate, InvoiceReturnCreate, ProformaAdvanceIn, ProformaCreate,
 )
 from app.services.inventory import InventoryService
+from app.services.numbering import hold_numbering
 
 
 class QuantityValidationError(ValueError):
@@ -163,6 +165,28 @@ def address_text(a) -> str:
     return ", ".join(p for p in (a.line1, a.line2, a.city, a.state, a.pincode) if p)
 
 
+def party_block(name, gstin, phone, a) -> dict:
+    return {"name": name, "gstin": gstin, "phone": phone, "address": address_text(a) if a else None,
+            "state": a.state if a else None,
+            "state_code": f"{a.state_code:02d}" if a is not None and a.state_code is not None else None}
+
+
+def billed_shipped(customer, ship_id):
+    """Billed-to and shipped-to blocks and the place of supply, from the
+    customer's current details."""
+    addrs = list(customer.addresses)
+    bill = (next((a for a in addrs if a.address_type == "billing" and a.is_default), None)
+            or next((a for a in addrs if a.address_type == "billing"), None)
+            or next((a for a in addrs if a.is_default), None) or (addrs[0] if addrs else None))
+    ship = next((a for a in addrs if a.id == ship_id), None) if ship_id else None
+    billed_to = party_block(customer.legal_name, customer.gstin, customer.mobile, bill)
+    shipped_to = party_block(customer.legal_name, customer.gstin, None, ship) if ship and (not bill or ship.id != bill.id) else None
+    supply = ship or bill
+    place = (f"{supply.state}{f' ({supply.state_code:02d})' if supply.state_code is not None else ''}"
+             if supply is not None and supply.state else None)
+    return billed_to, shipped_to, place
+
+
 def default_ship_to(addresses):
     """A customer's shipping address, else its default, else its first."""
     addresses = list(addresses or [])
@@ -192,6 +216,7 @@ async def _next_seq(db: AsyncSession, prefix: str, company_id: UUID, model_cls) 
     """Next number after the highest one used (or the count, if higher), so a
     deleted record never makes a number come round again and hit the unique
     index."""
+    await hold_numbering(db, company_id, model_cls.__tablename__)
     number_field = next(c for c in model_cls.__table__.columns if c.name in _NUMBER_COLUMNS)
     count = (await db.execute(select(func.count()).where(model_cls.company_id == company_id))).scalar() or 0
     highest = (await db.execute(
@@ -339,6 +364,9 @@ class SalesService:
 
     async def create_quotation(self, body: QuotationCreate, company_id: UUID, user_id: UUID) -> Quotation:
         now = datetime.now(timezone.utc)
+        await require_active(self.db, company_id, customer_id=body.customer_id,
+                             product_ids=[i.product_id for i in body.items],
+                             variant_ids=[getattr(i, "variant_id", None) for i in body.items])
         number = await _next_seq(self.db, "QT", company_id, Quotation)
         q = Quotation(
             company_id=company_id, quotation_number=number, customer_id=body.customer_id,
@@ -542,6 +570,11 @@ class SalesService:
             q = q.where(SalesOrder.id != exclude_id)
         return (await self.db.execute(q.limit(1))).scalar_one_or_none()
 
+    async def _buyer_snapshot(self, customer_id: UUID, ship_id, company_id: UUID) -> dict:
+        cust = await self._customer_with_addresses(customer_id, company_id)
+        billed_to, shipped_to, place = billed_shipped(cust, ship_id)
+        return {"billed_to": billed_to, "shipped_to": shipped_to, "place_of_supply": place}
+
     async def _customer_with_addresses(self, customer_id: UUID, company_id: UUID) -> Customer:
         cust = (await self.db.execute(
             select(Customer).where(Customer.id == customer_id, Customer.company_id == company_id)
@@ -599,6 +632,9 @@ class SalesService:
             "transport_name": last.transport_name if last else None,
             "destination": last.destination if last else None,
             "unpaid_balance": Decimal(unpaid),
+            # The order form warns (never blocks) when unpaid invoices plus the
+            # new order would go over this; 0 means no limit is set.
+            "credit_limit": Decimal(cust.credit_limit or 0),
             "agents": [{"id": uid, "name": name or email or "User"} for uid, name, email in agents],
         }
 
@@ -705,8 +741,15 @@ class SalesService:
         # customer's addresses; price list and agent default from the
         # customer; the tax type from the states.
         cust = await self._customer_with_addresses(body.customer_id, company_id)
+        await require_active(self.db, company_id, customer_id=cust.id,
+                             product_ids=[i.product_id for i in body.items],
+                             variant_ids=[i.variant_id for i in body.items])
         po_number = (body.customer_po_number or "").strip() or None
         if po_number:
+            # Held before the check (the same lock the order number takes), so
+            # the same form sent twice at once gets DUPLICATE_PO, not a server
+            # error on the unique index (D-341).
+            await hold_numbering(self.db, company_id, SalesOrder.__tablename__)
             taken = await self._buyer_po_taken(company_id, cust.id, po_number)
             if taken:
                 raise BusinessRulesError(
@@ -831,6 +874,7 @@ class SalesService:
                     raise BusinessRulesError("PO_REQUIRED", "The buyer PO number can't be cleared: it is the order form's number.")
                 changes.pop("customer_po_number")
             else:
+                await hold_numbering(self.db, company_id, SalesOrder.__tablename__)
                 taken = await self._buyer_po_taken(company_id, so.customer_id, po, exclude_id=so.id)
                 if taken:
                     raise BusinessRulesError("DUPLICATE_PO", f"Buyer PO {po} is already booked for this customer.")
@@ -922,6 +966,7 @@ class SalesService:
                 "ORDER_CLOSED", f"Sales order {so.order_number} is {so.status}, so nothing more can be delivered on it.")
         if body.delivery_date < so.order_date:
             raise BusinessRulesError("BAD_DATE", "The delivery date can't be before the order date")
+        await require_active(self.db, company_id, warehouse_ids=[body.warehouse_id])
         lines = {i.id: i for i in so.items}
         asked: dict[UUID, Decimal] = {}
         for n, item in enumerate(body.items, 1):
@@ -1867,6 +1912,15 @@ class SalesService:
             rounded = total.quantize(Decimal("1"), rounding=ROUND_HALF_UP)
             round_off, total = rounded - total, rounded
 
+        # No due date typed: the customer's credit days, as on an invoice from
+        # packing lists.
+        due = body.due_date
+        if due is None:
+            credit_days = (await self.db.execute(
+                select(Customer.credit_days).where(Customer.id == customer_id))).scalar_one_or_none()
+            if credit_days:
+                due = body.invoice_date + timedelta(days=int(credit_days))
+
         number = await _next_seq(self.db, "INV", company_id, Invoice)
         inv = Invoice(
             company_id=company_id, invoice_number=number, customer_id=customer_id,
@@ -1875,12 +1929,13 @@ class SalesService:
             ship_to_address_id=so.ship_to_address_id, agent_id=so.agent_id, intrastate=so.intrastate,
             transport_name=(delivery.transporter if delivery else None) or so.transport_name,
             destination=(delivery.destination if delivery else None) or so.destination,
-            invoice_date=body.invoice_date, due_date=body.due_date, notes=body.notes,
+            invoice_date=body.invoice_date, due_date=due, notes=body.notes,
             subtotal=subtotal, discount_amount=discount, taxable_amount=taxable,
             cgst_amount=cgst, sgst_amount=sgst, igst_amount=igst, round_off=round_off,
             total_amount=total, balance_amount=total,
             created_by=user_id, created_at=now, updated_at=now,
         )
+        inv.buyer_snapshot = await self._buyer_snapshot(customer_id, so.ship_to_address_id, company_id)
         self.db.add(inv)
         await self.db.flush()
         await self._apply_order_advances(inv, so.id, now)
@@ -2099,6 +2154,7 @@ class SalesService:
             total_weight_kg=plan["total_weight_kg"], total_qty=plan["total_qty"],
             created_by=user_id, created_at=now, updated_at=now,
         )
+        inv.buyer_snapshot = await self._buyer_snapshot(body.customer_id, plan["ship_to_address_id"], company_id)
         self.db.add(inv)
         await self.db.flush()
         for it in plan["items"]:

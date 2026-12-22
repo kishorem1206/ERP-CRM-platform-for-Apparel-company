@@ -5,6 +5,15 @@
 @tailwind utilities;
 
 @layer base {
+  /* Line tables in forms and popups (order forms, quotations, POs, GRNs,
+     bills, returns…): every typed box in a row is 32px tall, the same as the
+     dropdowns there (SearchableSelect goes compact inside a table cell). A box
+     with its own height class keeps it: :where() adds no specificity and
+     utilities come after base. */
+  td :where(input:not([type="checkbox"]):not([type="radio"]):not([type="hidden"]):not([type="file"]), select) {
+    height: 2rem;
+  }
+
   :root {
     /* ── Canvas — #F7F8FA light surface ────────────────── */
     --background:        220 23% 97%;

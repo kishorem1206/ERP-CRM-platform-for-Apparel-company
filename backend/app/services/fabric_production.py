@@ -31,6 +31,7 @@ from app.models.master import Colour, Product, Unit
 from app.schemas.inventory import IssueParams, ReceiveParams
 from app.services.inventory import InventoryService
 from app.services.sku import ensure_variant
+from app.services.numbering import hold_numbering
 
 DEFAULT_PROCESSES = ["Knitting", "Dyeing", "Compacting"]
 
@@ -65,6 +66,7 @@ class FabricProductionService:
         self.inv = InventoryService(db)
 
     async def _next_number(self, company_id: UUID) -> str:
+        await hold_numbering(self.db, company_id, "fabric_productions")
         last = (await self.db.execute(
             select(func.max(FabricProduction.production_number)).where(
                 FabricProduction.company_id == company_id, FabricProduction.production_number.like("FP%"))

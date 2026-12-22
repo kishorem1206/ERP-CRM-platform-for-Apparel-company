@@ -2430,6 +2430,15 @@ function RecordOutputModal({ lot, sizeById, onClose }: { lot: LotDetail; sizeByI
   }
   const sizeRank = new Map([...sizeById.keys()].map((id, i) => [id, i]));
   const variants = (product?.variants ?? []).filter((v) => v.is_active !== false);
+  // A lot planned by size only (no part colours): the size's plan belongs to
+  // its SKU when only one SKU has that size; with several colours it can't be
+  // split, so none is shown rather than counting it twice.
+  const sizePlan = new Map(planned.size === 0 ? lot.sizes.map((z) => [z.size_id, Number(z.planned_qty) || 0] as const) : []);
+  const skusPerSize = new Map<string, number>();
+  for (const v of variants) if (v.size_id) skusPerSize.set(v.size_id, (skusPerSize.get(v.size_id) ?? 0) + 1);
+  const plannedFor = (v: FGVariant) =>
+    planned.get(`${v.colour_id ?? ""}|${v.size_id ?? ""}`)
+    ?? (v.size_id && skusPerSize.get(v.size_id) === 1 ? sizePlan.get(v.size_id) : undefined);
   const inLot = (v: FGVariant) =>
     (lotColours.size === 0 || !v.colour_id || lotColours.has(v.colour_id))
     && (lotSizes.size === 0 || !v.size_id || lotSizes.has(v.size_id));
@@ -2455,12 +2464,12 @@ function RecordOutputModal({ lot, sizeById, onClose }: { lot: LotDetail; sizeByI
   const fillPlanned = () => {
     const next: Record<string, { good: string; rejected: string }> = {};
     for (const v of rows) {
-      const n = planned.get(`${v.colour_id ?? ""}|${v.size_id ?? ""}`);
+      const n = plannedFor(v);
       if (n) next[v.id] = { good: String(n), rejected: qty[v.id]?.rejected ?? "" };
     }
     setQty((p) => ({ ...p, ...next }));
   };
-  const hasPlanned = rows.some((v) => planned.get(`${v.colour_id ?? ""}|${v.size_id ?? ""}`));
+  const hasPlanned = rows.some((v) => plannedFor(v));
 
   const mut = useMutation({
     mutationFn: () =>
@@ -2487,6 +2496,21 @@ function RecordOutputModal({ lot, sizeById, onClose }: { lot: LotDetail; sizeByI
 
   const lotTotal = Number(lot.cost_summary.total_actual) || 0;
   const piecesAfter = Number(lot.cost_summary.first_quality_qty || 0) + totalGood;
+
+  // A warning only (H7): finished pieces received (good + rejected) going past
+  // the good pieces of the last stage that recorded any. Lots that record no
+  // stages have nothing to compare with.
+  const lotOutputs = useQuery({
+    queryKey: ["production-outputs", "lot", lot.id],
+    queryFn: async () => (await api.get("/production/outputs", { params: { lot_id: lot.id, page_size: 200 } })).data.data as OutputRow[],
+  });
+  const lastMade = [...lot.stages].reverse().find((s) => (s.output_qty || 0) + (s.received_qty || 0) > 0);
+  const madeQty = lastMade ? (lastMade.output_qty || 0) + (lastMade.received_qty || 0) : 0;
+  const receivedBefore = (lotOutputs.data ?? []).reduce((t, o) => t + Number(o.quantity || 0) + Number(o.rejected_qty || 0), 0);
+  const receivedAfter = receivedBefore + totalGood + totalRejected;
+  const overMade = lastMade && totalGood + totalRejected > 0 && receivedAfter > madeQty
+    ? `This brings the lot to ${receivedAfter} finished pieces, more than the ${madeQty} good pieces recorded at ${lastMade.stage_name}. You can still save.`
+    : "";
 
   return (
     <ModalShell maxWidth="max-w-3xl" onClose={onClose}>
@@ -2577,7 +2601,7 @@ function RecordOutputModal({ lot, sizeById, onClose }: { lot: LotDetail; sizeByI
                   {rows.length === 0 ? (
                     <tr><td colSpan={6} className="px-3 py-4 text-center text-xs text-muted-foreground">No SKU matches.</td></tr>
                   ) : rows.map((v) => {
-                    const p = planned.get(`${v.colour_id ?? ""}|${v.size_id ?? ""}`);
+                    const p = plannedFor(v);
                     return (
                       <tr key={v.id || "product"} className="border-t border-border">
                         <td className="px-3 py-1.5 font-medium">{v.sku}</td>
@@ -2620,6 +2644,7 @@ function RecordOutputModal({ lot, sizeById, onClose }: { lot: LotDetail; sizeByI
             Earlier outputs still in stock are re-valued the same way. Only first-quality pieces go into sellable stock.
           </p>
         </div>
+        {overMade && <p className="text-sm text-amber-700" role="status" aria-label="Over-receipt warning">{overMade}</p>}
         {error && <p className="text-sm text-red-600" role="alert">{error}</p>}
       </div>
       <div className="flex justify-end gap-3 p-6 border-t">

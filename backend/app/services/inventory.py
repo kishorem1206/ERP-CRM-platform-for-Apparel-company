@@ -6,7 +6,7 @@ from sqlalchemy import func, select, text
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.domain.business_rules import business_rules, BusinessRulesError
-from app.models.inventory import InventoryTransaction
+from app.models.inventory import InventoryLot, InventoryTransaction
 from app.models.master import Product, ProductVariant, Warehouse
 from app.models.user import User
 from app.schemas.inventory import AdjustParams, IssueParams, ReceiveParams, TransferParams
@@ -143,6 +143,14 @@ class InventoryService:
                     warehouse_id=params.warehouse_id, user_id=user_id, notes=params.notes,
                 )
                 params = params.model_copy(update={"lot_id": lot.id})
+        elif params.lot_id is not None and params.variant_id is None:
+            # Back into an existing batch with no SKU given (e.g. a material
+            # return whose issue line named only the batch): the batch's SKU,
+            # as a stock-out from it takes, so the SKU's balance stays right.
+            batch_variant = (await self.db.execute(
+                select(InventoryLot.variant_id).where(InventoryLot.id == params.lot_id))).scalar_one_or_none()
+            if batch_variant is not None:
+                params = params.model_copy(update={"variant_id": batch_variant})
         tx = InventoryTransaction(
             company_id=params.company_id,
             transaction_type="stock_in",

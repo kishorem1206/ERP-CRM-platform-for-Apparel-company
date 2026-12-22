@@ -995,6 +995,11 @@ export function StyleForm({ styleId }: { styleId?: string }) {
         qc.invalidateQueries({ queryKey: styleImagesKey(saved.id) });
         if (failed.length) window.alert(`The style is saved, but these pictures didn't upload: ${failed.join(", ")}. Add them again from Edit Style.`);
       }
+      // What happened to the SKUs of sizes taken off (or put back): shown on the style page.
+      const msg: string | undefined = res.data.message;
+      if (msg && msg !== "Style updated") {
+        try { sessionStorage.setItem(`style-note:${saved.id}`, msg.replace(/^Style updated\.\s*/, "")); } catch { /* storage off */ }
+      }
       router.push(`/production/styles/${saved.id}`);
     },
     onError: (e: unknown) => {
