@@ -1,5 +1,6 @@
 "use client";
 import Link from "next/link";
+import { BulkPdfButton } from "@/components/shared/bulk-pdf";
 import { useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Download, Search } from "lucide-react";
@@ -78,10 +79,13 @@ export default function RetailCreditPage() {
   return (
     <div className="p-8 space-y-6">
       {collecting && <CollectModal customerId={collecting.id} customerName={collecting.name} onClose={() => setCollecting(null)} />}
-      <div>
-        <p className="text-[11px] font-semibold uppercase tracking-widest text-muted-foreground mb-1">SALES / RETAIL</p>
-        <h1 className="text-2xl font-bold tracking-tight">Credit Register</h1>
-        <p className="text-sm text-muted-foreground mt-1">What retail customers owe on credit bills, how old it is, and what&apos;s been collected. Collections are not counted as sales.</p>
+      <div className="flex items-start justify-between gap-4 flex-wrap">
+        <div>
+          <p className="text-[11px] font-semibold uppercase tracking-widest text-muted-foreground mb-1">SALES / RETAIL</p>
+          <h1 className="text-2xl font-bold tracking-tight">Credit Register</h1>
+          <p className="text-sm text-muted-foreground mt-1">What retail customers owe on credit bills, how old it is, and what&apos;s been collected. Collections are not counted as sales.</p>
+        </div>
+        <Can perm="retail.view"><BulkPdfButton kinds={["retail-receipts"]} className="flex items-center gap-2 px-4 py-2 rounded-xl text-sm font-medium border border-border hover:bg-muted" /></Can>
       </div>
 
       {s && (

@@ -54,7 +54,7 @@ def _matches(row: dict, f: PickerFilters, skip: str | None = None) -> bool:
 async def stock_and_committed(
     db: AsyncSession, company_id: UUID, product_ids: set[UUID],
 ) -> tuple[dict, dict]:
-    """In hand and held by open order forms, by (product, variant). The same
+    """In hand and held by open order forms (B2B and retail), by (product, variant). The same
     sums as `InventoryService.get_total_balance` and
     `SalesService.get_committed_quantity`, for many SKUs in one query each."""
     if not product_ids:
@@ -70,12 +70,19 @@ async def stock_and_committed(
     }
     committed = {
         (p, v): Decimal(q or 0) for p, v, q in (await db.execute(text("""
-            SELECT soi.product_id, soi.variant_id, SUM(GREATEST(soi.quantity - soi.delivered_qty, 0))
-            FROM sales_order_items soi
-            JOIN sales_orders so ON so.id = soi.sales_order_id
-            WHERE so.company_id = :c AND so.status != 'cancelled' AND so.closed_short_at IS NULL
-              AND soi.product_id = ANY(:p)
-            GROUP BY soi.product_id, soi.variant_id
+            SELECT product_id, variant_id, SUM(q) FROM (
+                SELECT soi.product_id, soi.variant_id, GREATEST(soi.quantity - soi.delivered_qty, 0) AS q
+                FROM sales_order_items soi
+                JOIN sales_orders so ON so.id = soi.sales_order_id
+                WHERE so.company_id = :c AND so.status != 'cancelled' AND so.closed_short_at IS NULL
+                  AND soi.product_id = ANY(:p)
+                UNION ALL
+                SELECT roi.product_id, roi.variant_id, GREATEST(roi.quantity - roi.packed_qty, 0)
+                FROM retail_order_items roi
+                JOIN retail_orders ro ON ro.id = roi.order_id
+                WHERE ro.company_id = :c AND ro.status IN ('open', 'partial') AND roi.product_id = ANY(:p)
+            ) held
+            GROUP BY product_id, variant_id
         """), {"c": company_id, "p": ids})).all()
     }
     return stock, committed

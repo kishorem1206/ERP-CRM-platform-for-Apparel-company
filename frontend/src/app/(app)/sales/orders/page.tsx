@@ -1,5 +1,6 @@
 "use client";
 import { useRouter } from "next/navigation";
+import { BulkPdfButton } from "@/components/shared/bulk-pdf";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { Plus, X } from "lucide-react";
@@ -675,6 +676,8 @@ export default function SalesOrdersPage() {
           <h1 className="text-2xl font-bold tracking-tight">Order Forms</h1>
           <p className="text-sm text-muted-foreground mt-1">Buyers&apos; orders booked for the team to pack. Open one to see what is left to send.</p>
         </div>
+        <div className="flex items-center gap-2">
+        <Can perm="sales.view"><BulkPdfButton kinds={["order-forms"]} className="flex items-center gap-2 px-4 py-2 rounded-xl text-sm font-medium border border-border hover:bg-muted" /></Can>
         <Can perm="sales.create"><button
           onClick={() => setShowAdd(true)}
           className="flex items-center gap-2 px-4 py-2 rounded-xl text-sm font-semibold text-white transition-all hover:opacity-90 active:scale-95"
@@ -682,6 +685,7 @@ export default function SalesOrdersPage() {
         >
           <Plus className="h-4 w-4" /> New Order Form
         </button></Can>
+        </div>
       </div>
 
       {/* Filter tab strip */}

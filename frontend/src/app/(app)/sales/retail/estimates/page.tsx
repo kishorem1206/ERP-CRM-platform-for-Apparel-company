@@ -1,5 +1,6 @@
 "use client";
 import Link from "next/link";
+import { BulkPdfButton } from "@/components/shared/bulk-pdf";
 import { useState } from "react";
 import { useRouter } from "next/navigation";
 import { useQuery } from "@tanstack/react-query";
@@ -39,11 +40,14 @@ export default function RetailEstimatesPage() {
           <h1 className="text-2xl font-bold tracking-tight">Retail Estimates</h1>
           <p className="text-sm text-muted-foreground mt-1">Price quotes for walk-in and retail customers — convert one into a bill when they buy.</p>
         </div>
+        <div className="flex items-center gap-2">
+        <Can perm="retail.view"><BulkPdfButton kinds={["retail-estimates"]} className="flex items-center gap-2 px-4 py-2 rounded-xl text-sm font-medium border border-border hover:bg-muted" /></Can>
         <Can perm="retail.create">
           <Link href="/sales/retail/estimates/create" className="flex items-center gap-2 px-4 py-2 rounded-xl text-sm font-semibold text-white" style={{ background: RETAIL_ACCENT }}>
             <Plus className="h-4 w-4" /> New estimate
           </Link>
         </Can>
+        </div>
       </div>
       <div className="flex flex-wrap items-center gap-3">
         <div className="relative">

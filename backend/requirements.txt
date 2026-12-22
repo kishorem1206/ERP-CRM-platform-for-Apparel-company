@@ -38,6 +38,7 @@ boto3==1.35.32
 
 # PDF reports
 weasyprint==62.3
+pypdf==5.1.0  # merges bulk-downloaded PDFs into one
 pydyf==0.11.0  # weasyprint 62.3 declares pydyf>=0.10.0 but breaks on pydyf 0.12's API change; pin the last compatible version
 jinja2==3.1.4
 

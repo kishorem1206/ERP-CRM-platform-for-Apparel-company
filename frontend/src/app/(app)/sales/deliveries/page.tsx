@@ -1,5 +1,6 @@
 "use client";
 import { useRouter } from "next/navigation";
+import { BulkPdfButton } from "@/components/shared/bulk-pdf";
 import { useEffect, useMemo, useState } from "react";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { Plus, X, Printer } from "lucide-react";
@@ -643,6 +644,8 @@ export default function DeliveriesPage() {
           <h1 className="text-2xl font-bold tracking-tight">Packing Lists</h1>
           <p className="text-sm text-muted-foreground mt-1">What is packed and sent from each order form. Saving one takes the stock out of the warehouse.</p>
         </div>
+        <div className="flex items-center gap-2">
+        <Can perm="sales.view"><BulkPdfButton kinds={["packing-lists", "delivery-challans"]} className="flex items-center gap-2 px-4 py-2 rounded-xl text-sm font-medium border border-border hover:bg-muted" /></Can>
         <Can perm="sales.create"><button
           onClick={() => setShowAdd(true)}
           className="flex items-center gap-2 px-4 py-2 rounded-xl text-sm font-semibold text-white transition-all hover:opacity-90 active:scale-95"
@@ -650,6 +653,7 @@ export default function DeliveriesPage() {
         >
           <Plus className="h-4 w-4" /> New Packing List
         </button></Can>
+        </div>
       </div>
 
       {/* Filter tab strips: invoicing, then purpose (packing lists are dispatched when saved) */}

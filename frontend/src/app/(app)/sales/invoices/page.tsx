@@ -1,5 +1,6 @@
 "use client";
 import { useRouter } from "next/navigation";
+import { BulkPdfButton } from "@/components/shared/bulk-pdf";
 import { useEffect, useMemo, useState } from "react";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { Plus, X } from "lucide-react";
@@ -480,6 +481,8 @@ export default function InvoicesPage() {
           <h1 className="text-2xl font-bold tracking-tight">Invoices</h1>
           <p className="text-sm text-muted-foreground mt-1">GST invoices — track payments and outstanding balances.</p>
         </div>
+        <div className="flex items-center gap-2">
+        <Can perm="sales.view"><BulkPdfButton kinds={["invoices"]} className="flex items-center gap-2 px-4 py-2 rounded-xl text-sm font-medium border border-border hover:bg-muted" /></Can>
         <Can perm="sales.create"><button
           onClick={() => setShowAdd(true)}
           className="flex items-center gap-2 px-4 py-2 rounded-xl text-sm font-semibold text-white transition-all hover:opacity-90 active:scale-95"
@@ -487,6 +490,7 @@ export default function InvoicesPage() {
         >
           <Plus className="h-4 w-4" /> New Invoice
         </button></Can>
+        </div>
       </div>
 
       {/* Filter tab strip */}

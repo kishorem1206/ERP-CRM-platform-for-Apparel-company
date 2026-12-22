@@ -77,6 +77,8 @@ export const MODULE_NAV: ModuleNavEntry[] = [
       { label: "Retail Billing", href: "/sales/retail/bill", icon: Calculator, group: "Retail", permission: "retail.create" },
       { label: "Retail Bills", href: "/sales/retail/invoices", icon: Receipt, group: "Retail", permission: "retail.view" },
       { label: "Retail Estimates", href: "/sales/retail/estimates", icon: FileText, group: "Retail", permission: "retail.view" },
+      { label: "Retail Orders", href: "/sales/retail/orders", icon: ClipboardList, group: "Retail", permission: "retail.view" },
+      { label: "Retail Packing Lists", href: "/sales/retail/packing-lists", icon: PackageCheck, group: "Retail", permission: "retail.view" },
       { label: "Retail Customers", href: "/sales/retail/customers", icon: User, group: "Retail", permission: "retail.view" },
       { label: "Credit Register", href: "/sales/retail/credit", icon: CreditCard, group: "Retail", permission: "retail.view" },
       { label: "Retail Returns", href: "/sales/retail/returns", icon: FileMinus, group: "Retail", permission: "retail.view" },

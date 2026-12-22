@@ -337,6 +337,7 @@ async def preview_invoice(body: RetailInvoiceCreate, db: DBSession, user: AuthUs
         body.items, body.bill_discount_pct, user.company_id, user.user_id,
         user.has_permission("retail.discount_approve"),
         customer=customer, coupon_code=body.coupon_code, redeem_points=body.redeem_points, on=on,
+        round_off=body.round_off,
     )
     b = totals.pop("_benefits")
     settings = await svc.get_settings(user.company_id)

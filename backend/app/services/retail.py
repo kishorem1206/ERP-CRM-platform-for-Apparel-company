@@ -41,6 +41,7 @@ HUNDRED = Decimal("100")
 # Clothing GST when a product has no HSN code: 5% up to ₹2,500 taxable value
 # per piece, 18% above (rates in force from 22 Sep 2025).
 APPAREL_GST_THRESHOLD = Decimal("2500")
+ROUND_OFF_LIMIT = Decimal("5")
 
 
 def _q(v: Decimal) -> Decimal:
@@ -323,8 +324,14 @@ class RetailService(RetailCreditMixin, RetailEngagementMixin):
         self, lines: list[RetailLineIn], bill_discount_pct: Decimal, company_id: UUID,
         user_id: UUID, can_approve: bool, *, customer: RetailCustomer | None = None,
         coupon_code: str | None = None, redeem_points: int = 0, on: date | None = None,
+        round_off: Decimal | None = None, agreed: list[tuple[Decimal, Decimal]] | None = None,
     ) -> tuple[list[dict], dict]:
         """Lines and totals for a bill or estimate, after checking discounts.
+
+        `agreed` (billing a retail order's packing lists): per line, the
+        price and bill discount agreed on the order. The line is billed at
+        that price, not today's MRP, and its discounts — checked (and approved
+        if need be) when the order was taken — are not checked again.
 
         Order: item discount, bill discount (staff discounts, held to the
         min/max limits), then the coupon on the lines it covers, then loyalty
@@ -337,6 +344,8 @@ class RetailService(RetailCreditMixin, RetailEngagementMixin):
 
         def check(pct: Decimal, what: str) -> None:
             nonlocal needs_approval
+            if agreed is not None:
+                return
             if pct and pct < lo:
                 raise BusinessRulesError("DISCOUNT_TOO_LOW", f"{what} discount must be 0 or at least {lo}%.")
             if pct > hi:
@@ -365,17 +374,20 @@ class RetailService(RetailCreditMixin, RetailEngagementMixin):
                 raise BusinessRulesError("NOT_FOUND", f"Size/colour not found for {product.name}")
             mrp = (variant.mrp if variant else None) or product.mrp
             price = Decimal(mrp) if mrp else line.unit_price
+            line_bill = bill
+            if agreed is not None:
+                price, line_bill = agreed[i]
             if not price:
                 raise BusinessRulesError("PRICE_REQUIRED", f"{product.name} has no MRP — enter its price")
             item_pct = Decimal(line.item_discount_pct)
             check(item_pct, "Item")
-            combined = HUNDRED - (HUNDRED - item_pct) * (HUNDRED - bill) / HUNDRED
-            if combined > hi:
+            combined = HUNDRED - (HUNDRED - item_pct) * (HUNDRED - line_bill) / HUNDRED
+            if combined > hi and agreed is None:
                 needs_approval = True
             qty = Decimal(line.quantity)
             gross = _q(price * qty)
             after_item = _q(gross * (HUNDRED - item_pct) / HUNDRED)
-            net = _q(after_item * (HUNDRED - bill) / HUNDRED)
+            net = _q(after_item * (HUNDRED - line_bill) / HUNDRED)
             label = product.name
             if variant:
                 bits = [b for b in (variant.size.name if variant.size else None, variant.colour.name if variant.colour else None) if b]
@@ -450,7 +462,16 @@ class RetailService(RetailCreditMixin, RetailEngagementMixin):
             l.update(discount_amount=l["gross_amount"] - net, taxable_amount=taxable, cgst_amount=cgst, sgst_amount=gst - cgst)
 
         exact = sum((l["net_amount"] for l in priced), Decimal("0"))
-        total = exact.quantize(Decimal("1"), rounding=ROUND_HALF_UP)
+        if round_off is None:
+            total = exact.quantize(Decimal("1"), rounding=ROUND_HALF_UP)
+        else:
+            # The cashier's round off: up to ₹5 either way, outside GST.
+            ro = _q(Decimal(round_off))
+            if abs(ro) > ROUND_OFF_LIMIT:
+                raise BusinessRulesError("ROUND_OFF_TOO_BIG", f"Round off can be at most ₹{ROUND_OFF_LIMIT:g} either way.")
+            total = exact + ro
+            if total < 0:
+                raise BusinessRulesError("ROUND_OFF_TOO_BIG", "Round off can't take the bill below zero.")
 
         # Points this bill earns (on what's paid, outside excluded categories).
         points_earned = 0
@@ -536,8 +557,16 @@ class RetailService(RetailCreditMixin, RetailEngagementMixin):
         return rows, total
 
     async def create_invoice(
-        self, body: RetailInvoiceCreate, company_id: UUID, user_id: UUID, can_approve: bool,
+        self, body: RetailInvoiceCreate, company_id: UUID, user_id: UUID, can_approve: bool, *,
+        agreed: list[tuple[Decimal, Decimal]] | None = None, booked: list[dict] | None = None,
+        advances: list | None = None, warehouse_id: UUID | None = None, approved_by: UUID | None = None,
     ) -> RetailInvoice:
+        """A retail bill. Counter bills issue their stock here. A bill made
+        from retail packing lists passes `booked` (per line: the packing
+        line's stock entry, cost, unit and id — its stock already left at
+        packing), `agreed` (the order's prices and discounts), the order's
+        `advances` (moved onto the bill first, as payments dated when they
+        were received) and the packing `warehouse_id`."""
         if body.client_ref:
             existing = (await self.db.execute(
                 select(RetailInvoice.id).where(RetailInvoice.company_id == company_id, RetailInvoice.client_ref == body.client_ref)
@@ -563,8 +592,15 @@ class RetailService(RetailCreditMixin, RetailEngagementMixin):
         lines, totals = await self._price(
             body.items, body.bill_discount_pct, company_id, user_id, can_approve,
             customer=customer, coupon_code=body.coupon_code, redeem_points=body.redeem_points, on=today,
+            round_off=body.round_off, agreed=agreed,
         )
         benefits = totals.pop("_benefits")
+        if approved_by and not totals["discount_approved_by"]:
+            totals["discount_approved_by"] = approved_by   # approved on the order
+        warehouse = warehouse_id or settings.warehouse_id
+        if booked:
+            for line, b in zip(lines, booked):
+                line["unit_id"] = b["unit_id"] or line["unit_id"]
         # Every line needs a unit for the stock ledger: the product's own, else
         # the unit its stock was recorded in. Checked before anything is saved.
         for line in lines:
@@ -578,15 +614,28 @@ class RetailService(RetailCreditMixin, RetailEngagementMixin):
                 raise BusinessRulesError("NO_UNIT", f"{line['description']} has no unit set in the product master")
         coupon = benefits["coupon"]
         total = totals["total_amount"]
-        paid_now = total if body.payment_mode == "cash" else _q(body.amount_paid_now or Decimal("0"))
-        if paid_now > total:
-            raise BusinessRulesError("OVERPAID", "Amount paid can't be more than the bill total.")
+        # The order's advances pay first; then cash pays the rest, or a credit
+        # bill takes what's paid now.
+        from_advances: list[tuple] = []
+        left = total
+        for adv in advances or []:
+            usable = adv.amount - adv.applied_amount - adv.refunded_amount
+            take = min(usable, left)
+            if take > 0:
+                from_advances.append((adv, take))
+                left -= take
+        prepaid = total - left
+        extra = left if body.payment_mode == "cash" else _q(body.amount_paid_now or Decimal("0"))
+        if extra > left:
+            raise BusinessRulesError("OVERPAID", "Amount paid can't be more than the bill total"
+                                     + (" less the advance." if prepaid else "."))
+        paid_now = prepaid + extra
         now = datetime.now(timezone.utc)
         number = await self._next_number(RetailInvoice, RetailInvoice.invoice_number, "RI", company_id)
         invoice = RetailInvoice(
             company_id=company_id, invoice_number=number, client_ref=body.client_ref,
             customer_id=customer.id if customer else None, invoice_date=today,
-            warehouse_id=settings.warehouse_id, payment_mode=body.payment_mode,
+            warehouse_id=warehouse, payment_mode=body.payment_mode,
             payment_status=_payment_status(total, paid_now), amount_paid=paid_now,
             due_date=today + timedelta(days=settings.credit_days) if body.payment_mode == "credit" else None,
             status="active", estimate_id=body.estimate_id, notes=body.notes,
@@ -607,7 +656,15 @@ class RetailService(RetailCreditMixin, RetailEngagementMixin):
             self._add_points(customer, "redeemed", -benefits["points_redeemed"], user_id,
                              invoice_id=invoice.id, reason=f"Redeemed on {number}")
 
-        for line in lines:
+        for n, line in enumerate(lines):
+            if booked:   # billed from a packing list: its stock already left there
+                b = booked[n]
+                unit_id = line.pop("unit_id")
+                self.db.add(RetailInvoiceItem(
+                    invoice_id=invoice.id, unit_id=unit_id, unit_cost=b["unit_cost"],
+                    inv_transaction_id=b["inv_transaction_id"], packing_item_id=b["packing_item_id"], **line,
+                ))
+                continue
             if line["variant_id"] is None:
                 # Unsized stock only — not the product's per-size stock.
                 unsized = (await self.db.execute(text("""
@@ -634,11 +691,19 @@ class RetailService(RetailCreditMixin, RetailEngagementMixin):
             self.db.add(RetailInvoiceItem(
                 invoice_id=invoice.id, unit_id=unit_id, unit_cost=cost, inv_transaction_id=txn.id, **line,
             ))
-        if paid_now > 0:
+        for adv, take in from_advances:
+            # The advance's own receipt (batch = the advance), dated when received.
+            adv.applied_amount += take
+            self.db.add(RetailPayment(
+                batch_ref=adv.id, company_id=company_id, invoice_id=invoice.id, payment_date=adv.advance_date,
+                amount=take, mode=adv.mode, reference=adv.reference, status="active", created_by=user_id,
+                created_at=now, receipt_number=adv.receipt_number,
+            ))
+        if extra > 0:
             pay_id = uuid4()
             self.db.add(RetailPayment(
                 id=pay_id, batch_ref=pay_id,
-                company_id=company_id, invoice_id=invoice.id, payment_date=today, amount=paid_now,
+                company_id=company_id, invoice_id=invoice.id, payment_date=today, amount=extra,
                 mode=body.collection_mode, status="active", created_by=user_id, created_at=now,
                 receipt_number=await self._next_number(RetailPayment, RetailPayment.receipt_number, "RR", company_id),
             ))
@@ -695,7 +760,9 @@ class RetailService(RetailCreditMixin, RetailEngagementMixin):
         returned = await self.returned_qty_by_item(invoice.id)
         for item in invoice.items:
             left = item.quantity - returned.get(item.id, Decimal("0"))
-            if left <= 0:
+            if left <= 0 or item.packing_item_id:
+                # A line billed from a packing list: the goods are still packed —
+                # its packing list goes back to "packed" (below), stock stays out.
                 continue
             await self.inv.receive(ReceiveParams(
                 company_id=company_id, product_id=item.product_id, variant_id=item.variant_id,
@@ -704,7 +771,20 @@ class RetailService(RetailCreditMixin, RetailEngagementMixin):
                 reference_type="retail_invoice_cancel", reference_id=invoice.id,
                 notes=f"Cancelled retail bill {invoice.invoice_number}",
             ), user_id=user_id)
+        from app.models.retail import RetailOrderAdvance, RetailPackingList
+        packing_lists = (await self.db.execute(
+            select(RetailPackingList).where(RetailPackingList.invoice_id == invoice.id)
+        )).scalars().all()
+        for pl in packing_lists:
+            pl.invoice_id, pl.status = None, "packed"
+        order_ids = {pl.order_id for pl in packing_lists}
+        advances = {a.id: a for a in (await self.db.execute(
+            select(RetailOrderAdvance).where(RetailOrderAdvance.order_id.in_(order_ids)).with_for_update()
+        )).scalars().all()} if order_ids else {}
         for p in invoice.payments:
+            if p.status == "active" and p.batch_ref in advances:
+                # Money from an order's advance goes back to the advance, not out.
+                advances[p.batch_ref].applied_amount -= p.amount
             p.status = "cancelled"
         if invoice.coupon_id:
             for r in (await self.db.execute(
@@ -849,7 +929,7 @@ class RetailService(RetailCreditMixin, RetailEngagementMixin):
             client_ref=body.client_ref, customer_id=est.customer_id, payment_mode=body.payment_mode,
             coupon_code=body.coupon_code, redeem_points=body.redeem_points,
             amount_paid_now=body.amount_paid_now, collection_mode=body.collection_mode,
-            bill_discount_pct=est.bill_discount_pct, notes=est.notes, estimate_id=est.id,
+            round_off=body.round_off, bill_discount_pct=est.bill_discount_pct, notes=est.notes, estimate_id=est.id,
             items=[RetailLineIn(
                 product_id=i.product_id, variant_id=i.variant_id, quantity=i.quantity,
                 item_discount_pct=i.item_discount_pct, unit_price=i.unit_price,

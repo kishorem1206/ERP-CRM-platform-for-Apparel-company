@@ -175,3 +175,38 @@ export interface RetailReturn {
 
 export const collectionStatusLabel = (s: string) =>
   ({ unpaid: "Unpaid", partially_paid: "Partially paid", paid: "Paid", overdue: "Overdue" }[s] ?? s);
+
+
+// ── Order flow: order form → packing list → invoice ─────────────────────────
+
+export interface RetailOrderLine extends RetailLine { packed_qty: string; pending_qty: string }
+
+export interface RetailOrderAdvance {
+  id: string; receipt_number: string; advance_date: string; amount: string; applied_amount: string;
+  refunded_amount: string; available: string; refund_mode: string | null; mode: string; reference: string | null;
+  status: string; cancel_reason: string | null;
+}
+
+export interface RetailPackingList {
+  id: string; packing_number: string; order_id: string; order_number: string | null; customer_id: string;
+  customer_name: string | null; customer_mobile: string | null; packing_date: string; status: string;
+  box_count: number | null; transporter: string | null; lr_number: string | null; vehicle_number: string | null;
+  destination: string | null; notes: string | null; invoice_id: string | null; invoice_number: string | null;
+  cancel_reason: string | null; created_at: string; total_qty: string; value: string;
+  items: { id: string; order_item_id: string; product_id: string; variant_id: string | null; description: string;
+    quantity: string; boxes: string | null; unit_cost: string }[];
+}
+
+export interface RetailOrder extends RetailTotals {
+  id: string; order_number: string; customer_id: string; customer_name: string | null; customer_mobile: string | null;
+  order_date: string; due_date: string | null; status: string; ship_to: string | null; transport_name: string | null;
+  destination: string | null; closed_short_at: string | null; closed_short_reason: string | null; cancel_reason: string | null;
+  discount_approved: boolean; created_at: string; total_qty: string; packed_qty: string; advance_total: string;
+  advance_available: string; items: RetailOrderLine[]; advances: RetailOrderAdvance[];
+  packing_lists: { id: string; packing_number: string; packing_date: string; status: string; invoice_id: string | null; invoice_number: string | null }[];
+}
+
+export const orderStatusLabel = (s: string) =>
+  ({ open: "Open", partial: "Part packed", completed: "Completed", cancelled: "Cancelled" }[s] ?? s);
+export const packingStatusLabel = (s: string) =>
+  ({ packed: "Packed", invoiced: "Invoiced", cancelled: "Cancelled" }[s] ?? s);

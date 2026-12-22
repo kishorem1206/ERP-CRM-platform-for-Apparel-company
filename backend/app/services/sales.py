@@ -532,19 +532,29 @@ class SalesService:
         self, company_id: UUID, product_id: UUID, variant_id: UUID | None = None,
     ) -> Decimal:
         """Outstanding (undelivered) quantity committed across all open Sales
-        Orders for a product/variant - ERP Upgrade §2's 'already committed to
-        other orders'. Cancelled orders are excluded; delivered_qty is kept
+        Orders (and open retail orders, not yet packed) for a product/variant -
+        ERP Upgrade §2's 'already committed to other orders'. Cancelled orders are excluded; delivered_qty is kept
         current by create_delivery(), so this is a live aggregate, not a
         separate reservation ledger."""
         result = await self.db.execute(
             text("""
-                SELECT COALESCE(SUM(GREATEST(soi.quantity - soi.delivered_qty, 0)), 0)
-                FROM sales_order_items soi
-                JOIN sales_orders so ON so.id = soi.sales_order_id
-                WHERE so.company_id = :company_id
-                  AND so.status != 'cancelled' AND so.closed_short_at IS NULL
-                  AND soi.product_id = :product_id
-                  AND (CAST(:variant_id AS UUID) IS NULL OR soi.variant_id = CAST(:variant_id AS UUID))
+                SELECT COALESCE(SUM(q), 0) FROM (
+                    SELECT GREATEST(soi.quantity - soi.delivered_qty, 0) AS q
+                    FROM sales_order_items soi
+                    JOIN sales_orders so ON so.id = soi.sales_order_id
+                    WHERE so.company_id = :company_id
+                      AND so.status != 'cancelled' AND so.closed_short_at IS NULL
+                      AND soi.product_id = :product_id
+                      AND (CAST(:variant_id AS UUID) IS NULL OR soi.variant_id = CAST(:variant_id AS UUID))
+                    UNION ALL
+                    -- Open retail orders hold their unpacked quantity too.
+                    SELECT GREATEST(roi.quantity - roi.packed_qty, 0)
+                    FROM retail_order_items roi
+                    JOIN retail_orders ro ON ro.id = roi.order_id
+                    WHERE ro.company_id = :company_id AND ro.status IN ('open', 'partial')
+                      AND roi.product_id = :product_id
+                      AND (CAST(:variant_id AS UUID) IS NULL OR roi.variant_id = CAST(:variant_id AS UUID))
+                ) held
             """),
             {
                 "company_id": str(company_id),

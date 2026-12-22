@@ -1,6 +1,6 @@
 from fastapi import APIRouter, Depends
 
-from app.api.v1.endpoints import cron, documents, admin, attachments, auth, health, agents, crm, notifications, products, master, purchase, sales, production, finance, inventory, reports, materials, whatsapp, retail, style_images, dyeing, fabric, lot_allocations, platform
+from app.api.v1.endpoints import bulk_documents, retail_orders, cron, documents, admin, attachments, auth, health, agents, crm, notifications, products, master, purchase, sales, production, finance, inventory, reports, materials, whatsapp, retail, style_images, dyeing, fabric, lot_allocations, platform
 
 from app.api.v1.tenant_guard import tenant_guard
 
@@ -33,8 +33,10 @@ api_router.include_router(materials.router, prefix="/api/v1", tags=["materials"]
 api_router.include_router(crm.router, prefix="/api/v1", tags=["crm"])
 api_router.include_router(notifications.router, prefix="/api/v1", tags=["notifications"])
 api_router.include_router(whatsapp.router, prefix="/api/v1", tags=["whatsapp"])
+api_router.include_router(bulk_documents.router, prefix="/api/v1", tags=["documents"])
 api_router.include_router(documents.router, prefix="/api/v1", tags=["documents"])
 api_router.include_router(retail.router, prefix="/api/v1", tags=["retail"])
+api_router.include_router(retail_orders.router, prefix="/api/v1", tags=["retail"])
 api_router.include_router(cron.router, prefix="/api/v1", tags=["internal"])
 # Platform Owner area: its own login and token type, never a company token.
 api_router.include_router(platform.router, prefix="/api/v1", tags=["platform"])

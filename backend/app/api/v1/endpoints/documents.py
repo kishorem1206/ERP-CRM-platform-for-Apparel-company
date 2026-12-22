@@ -738,7 +738,9 @@ def _retail_lines(items) -> list[dict]:
         {
             "description": i.description, "sub": None, "hsn": i.hsn_code, "qty": qty(i.quantity), "unit": "Pcs",
             "rate": inr(i.unit_price),
-            "discount": qty(Decimal(100) - (i.net_amount / i.gross_amount * 100)) if i.gross_amount and i.discount_amount else None,
+            # The line's whole discount (staff, coupon, points) as a percent, to 2 places.
+            "discount": qty((Decimal(100) - (i.net_amount / i.gross_amount * 100)).quantize(Decimal("0.01")))
+            if i.gross_amount and i.discount_amount else None,
             "amount": inr(i.net_amount),
         }
         for i in items
@@ -753,7 +755,9 @@ def _retail_totals(doc, coupon_code: str | None = None) -> list[tuple[str, str]]
         rows.append((f"Coupon {coupon_code or ''}".strip(), f"- {inr(doc.coupon_discount)}"))
     if getattr(doc, "points_discount", 0):
         rows.append((f"Loyalty points ({doc.points_redeemed})", f"- {inr(doc.points_discount)}"))
-    rows += [("Taxable value", inr(doc.taxable_amount)), ("CGST", inr(doc.cgst_amount)), ("SGST", inr(doc.sgst_amount))]
+    # MRP already includes GST: the tax rows show what's inside the price.
+    rows += [("Taxable value", inr(doc.taxable_amount)), ("CGST (incl.)", inr(doc.cgst_amount)),
+             ("SGST (incl.)", inr(doc.sgst_amount))]
     if doc.round_off:
         rows.append(("Round off", inr(doc.round_off)))
     return rows
@@ -869,7 +873,112 @@ async def retail_return_pdf(return_id: UUID, db: DBSession, user: AuthUser, hide
         "meta": meta, "parties": _retail_party(r.customer),
         "lines": [{"description": i.description, "sub": None, "hsn": None, "qty": qty(i.quantity), "unit": "Pcs",
                    "rate": None, "discount": None, "amount": inr(i.amount)} for i in r.items],
-        "totals": [("Taxable value", inr(r.taxable_amount)), ("CGST", inr(r.cgst_amount)), ("SGST", inr(r.sgst_amount))],
+        "totals": [("Taxable value", inr(r.taxable_amount)), ("CGST (incl.)", inr(r.cgst_amount)),
+                   ("SGST (incl.)", inr(r.sgst_amount))],
         "grand_total": inr(r.return_amount), "notes": f"Reason: {r.reason}",
     }
     return _pdf(await _company(db, user.company_id), doc, "RetailReturn", r.return_number, hide=hide)
+
+
+# ── Retail order flow ─────────────────────────────────────────────────────────
+
+@router.get("/retail-orders/{order_id}/pdf")
+async def retail_order_pdf(order_id: UUID, db: DBSession, user: AuthUser, hide: str | None = None):
+    """The retail order form: lines at MRP incl. GST with discounts, the
+    estimated total, due date, delivery details and advance received."""
+    user.require("retail.view")
+    from app.services.retail_orders import RetailOrderService, advance_available
+    o = await RetailOrderService(db).get_order(order_id, user.company_id)
+    if not o:
+        raise HTTPException(404, "Order not found")
+    meta = [("Due date", date_text(o.due_date) if o.due_date else "—")]
+    for label, value in (("Ship to", o.ship_to), ("Transport", o.transport_name), ("Destination", o.destination)):
+        if value:
+            meta.append((label, value))
+    advance = sum((a.amount for a in o.advances if a.status == "active"), Decimal("0"))
+    if advance:
+        meta.append(("Advance received", inr(advance)))
+        held = sum((advance_available(a) for a in o.advances), Decimal("0"))
+        meta.append(("Balance after advance", inr(max(o.total_amount - held, Decimal("0")))))
+    doc = {
+        "title": "Order form", "number": o.order_number, "date": date_text(o.order_date),
+        "status": o.status if o.status in ("cancelled", "completed") else None, "meta": meta,
+        "parties": _retail_party(o.customer), "lines": _retail_lines(o.items),
+        "totals": _retail_totals(o), "grand_total": inr(o.total_amount),
+        "notes": "Prices are inclusive of GST. This is an order, not a bill — the invoice follows the packed goods."
+                 + (f" {o.notes}" if o.notes else ""),
+    }
+    return _pdf(await _company(db, user.company_id), doc, "RetailOrder", o.order_number, hide=hide)
+
+
+@router.get("/retail-packing-lists/{packing_id}/pdf")
+async def retail_packing_list_pdf(packing_id: UUID, db: DBSession, user: AuthUser):
+    """The printed packing list: what was packed grouped by product and
+    colour with the sizes summed up, boxes and transport."""
+    user.require("retail.view")
+    from app.api.v1.endpoints.sales import _print_lines
+    from app.services.packing_slip import packing_groups, packing_slip_filename, render_packing_slip_pdf
+    from app.services.retail_orders import RetailOrderService
+    pl = await RetailOrderService(db).get_packing_list(packing_id, user.company_id)
+    if not pl:
+        raise HTTPException(404, "Packing list not found")
+    lines = await _print_lines(db, [
+        {"product_id": i.product_id, "variant_id": i.variant_id, "unit_id": i.unit_id, "qty": i.quantity}
+        for i in pl.items])
+    for line, item in zip(lines, pl.items):
+        line["boxes"] = item.boxes
+    boxed = [l["boxes"] for l in lines if l["boxes"] is not None]
+    totals = {"qty": f"{sum((l['qty'] for l in lines), Decimal('0')).normalize():f}",
+              "boxes": f"{sum(boxed, Decimal('0')).normalize():f}" if boxed else None}
+    company = (await db.execute(select(Company).where(Company.id == user.company_id))).scalar_one_or_none()
+    c = pl.customer
+    billed_to = {"name": c.name, "gstin": None, "phone": c.mobile,
+                 "address": ", ".join(x for x in (c.billing_address, c.city, c.pincode) if x) or None,
+                 "state": c.state, "state_code": None} if c else None
+    ship = pl.order.ship_to if pl.order else None
+    shipped_to = {"name": c.name if c else None, "gstin": None, "phone": None, "address": ship,
+                  "state": None, "state_code": None} if ship else None
+    pdf = render_packing_slip_pdf(
+        company={"name": company.name if company else None, "gstin": company.gstin if company else None,
+                 "address": ", ".join(x for x in (company.address, company.city, company.pincode) if x) if company else None,
+                 "state": company.state if company else None, "state_code": company.state_code if company else None},
+        delivery={"delivery_number": pl.packing_number, "delivery_date": pl.packing_date.strftime("%d %b %Y"),
+                  "carton_count": pl.box_count, "package_count": None, "packing_marks": None,
+                  "gross_weight": None, "net_weight": None, "transporter": pl.transporter, "lr_number": pl.lr_number,
+                  "vehicle_number": pl.vehicle_number, "destination": pl.destination, "notes": pl.notes},
+        sales_order={"order_number": pl.order.order_number, "po_number": None,
+                     "order_date": pl.order.order_date.strftime("%d %b %Y")} if pl.order else None,
+        billed_to=billed_to, shipped_to=shipped_to, groups=packing_groups(lines), totals=totals,
+    )
+    return Response(content=pdf, media_type="application/pdf", headers={
+        "Content-Disposition": f'inline; filename="{packing_slip_filename(pl.packing_number)}"'})
+
+
+@router.get("/retail-order-advances/{advance_id}/pdf")
+async def retail_order_advance_pdf(advance_id: UUID, db: DBSession, user: AuthUser, hide: str | None = None):
+    """Receipt for an advance taken on a retail order."""
+    user.require("retail.view")
+    from app.models.retail import RetailOrderAdvance
+    from app.services.retail_orders import RetailOrderService
+    adv = (await db.execute(select(RetailOrderAdvance).where(
+        RetailOrderAdvance.id == advance_id, RetailOrderAdvance.company_id == user.company_id))).scalar_one_or_none()
+    if not adv:
+        raise HTTPException(404, "Advance not found")
+    o = await RetailOrderService(db).get_order(adv.order_id, user.company_id)
+    meta = [("Against order", o.order_number), ("Received by", adv.mode.upper() if adv.mode == "upi" else adv.mode.title())]
+    if adv.reference:
+        meta.append(("Reference", adv.reference))
+    if adv.applied_amount:
+        meta.append(("Used on bills", inr(adv.applied_amount)))
+    if adv.refunded_amount:
+        meta.append(("Refunded", f"{inr(adv.refunded_amount)} ({(adv.refund_mode or 'cash').title()})"))
+    doc = {
+        "title": "Advance receipt", "number": adv.receipt_number, "date": date_text(adv.advance_date),
+        "status": "cancelled" if adv.status == "cancelled" else None, "meta": meta,
+        "parties": _retail_party(o.customer),
+        "lines": [{"description": f"Advance against order {o.order_number}", "sub": None, "hsn": None, "qty": None,
+                   "unit": None, "rate": None, "discount": None, "amount": inr(adv.amount)}],
+        "totals": [], "grand_total": inr(adv.amount),
+        "notes": "An advance is not a sale: it is set off against the bill when the order is invoiced.",
+    }
+    return _pdf(await _company(db, user.company_id), doc, "AdvanceReceipt", adv.receipt_number, hide=hide)

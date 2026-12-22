@@ -201,6 +201,9 @@ class RetailInvoiceCreate(BaseModel):
     estimate_id: UUID | None = None
     coupon_code: str | None = Field(default=None, max_length=30)
     redeem_points: int = Field(default=0, ge=0)
+    # The cashier's own round off (e.g. -3.30 to bill 498.30 as 495), at most
+    # ₹5 either way. Left out: the bill rounds to the nearest rupee.
+    round_off: Decimal | None = Field(default=None, ge=-5, le=5)
 
 
 class RetailPaymentOut(BaseModel):
@@ -295,6 +298,7 @@ class RetailEstimateConvert(BaseModel):
     payment_mode: PaymentMode = "cash"
     amount_paid_now: Decimal | None = Field(default=None, ge=0)
     collection_mode: CollectionMode = "cash"
+    round_off: Decimal | None = Field(default=None, ge=-5, le=5)
 
 
 class RetailEstimateOut(_TotalsOut):
@@ -484,3 +488,171 @@ class RetailReturnOut(BaseModel):
     points_reversed: int
     created_at: datetime
     items: list[RetailReturnItemOut] = []
+
+
+# ── Retail order flow ─────────────────────────────────────────────────────────
+
+class RetailOrderCreate(BaseModel):
+    client_ref: str | None = Field(default=None, max_length=64)
+    customer_id: UUID
+    order_date: date | None = None
+    due_date: date | None = None
+    bill_discount_pct: Decimal = Field(default=Decimal("0"), ge=0, le=100)
+    items: list[RetailLineIn] = Field(min_length=1)
+    ship_to: str | None = None
+    transport_name: str | None = Field(default=None, max_length=150)
+    destination: str | None = Field(default=None, max_length=150)
+    notes: str | None = None
+    # An advance taken with the order (optional).
+    advance_amount: Decimal | None = Field(default=None, gt=0)
+    advance_mode: CollectionMode = "cash"
+    advance_reference: str | None = Field(default=None, max_length=100)
+
+
+class RetailOrderLineOut(RetailLineOut):
+    packed_qty: Decimal
+    pending_qty: Decimal = Decimal("0")
+
+
+class RetailOrderAdvanceIn(BaseModel):
+    client_ref: str | None = Field(default=None, max_length=64)
+    amount: Decimal = Field(gt=0)
+    mode: CollectionMode = "cash"
+    reference: str | None = Field(default=None, max_length=100)
+    advance_date: date | None = None
+
+
+class RetailOrderAdvanceOut(BaseModel):
+    id: UUID
+    receipt_number: str
+    advance_date: date
+    amount: Decimal
+    applied_amount: Decimal
+    refunded_amount: Decimal
+    available: Decimal = Decimal("0")
+    refund_mode: str | None
+    mode: str
+    reference: str | None
+    status: str
+    cancel_reason: str | None = None
+    model_config = {"from_attributes": True}
+
+
+class RetailAdvanceRefund(BaseModel):
+    amount: Decimal = Field(gt=0)
+    mode: CollectionMode = "cash"
+
+
+class RetailOrderClose(BaseModel):
+    reason: str = Field(min_length=3)
+    # Leftover advance to give back now (cancel only).
+    refund_mode: CollectionMode | None = None
+
+
+class RetailOrderOut(_TotalsOut):
+    id: UUID
+    order_number: str
+    customer_id: UUID
+    customer_name: str | None = None
+    customer_mobile: str | None = None
+    order_date: date
+    due_date: date | None
+    status: str
+    ship_to: str | None
+    transport_name: str | None
+    destination: str | None
+    closed_short_at: datetime | None
+    closed_short_reason: str | None
+    cancel_reason: str | None
+    discount_approved: bool = False
+    created_at: datetime
+    total_qty: Decimal = Decimal("0")
+    packed_qty: Decimal = Decimal("0")
+    advance_total: Decimal = Decimal("0")
+    advance_available: Decimal = Decimal("0")
+    items: list[RetailOrderLineOut] = []
+    advances: list[RetailOrderAdvanceOut] = []
+    packing_lists: list[dict] = []
+
+
+class RetailOrderListOut(BaseModel):
+    id: UUID
+    order_number: str
+    customer_name: str | None
+    customer_mobile: str | None
+    order_date: date
+    due_date: date | None
+    status: str
+    total_amount: Decimal
+    total_qty: Decimal
+    packed_qty: Decimal
+    advance_available: Decimal
+
+
+class RetailPackingLineIn(BaseModel):
+    order_item_id: UUID
+    quantity: Decimal = Field(gt=0)
+    boxes: Decimal | None = Field(default=None, ge=0)
+
+
+class RetailPackingCreate(BaseModel):
+    client_ref: str | None = Field(default=None, max_length=64)
+    order_id: UUID
+    packing_date: date | None = None
+    items: list[RetailPackingLineIn] = Field(min_length=1)
+    box_count: int | None = Field(default=None, ge=0)
+    transporter: str | None = Field(default=None, max_length=150)
+    lr_number: str | None = Field(default=None, max_length=60)
+    vehicle_number: str | None = Field(default=None, max_length=30)
+    destination: str | None = Field(default=None, max_length=150)
+    notes: str | None = None
+
+
+class RetailPackingItemOut(BaseModel):
+    id: UUID
+    order_item_id: UUID
+    product_id: UUID
+    variant_id: UUID | None
+    description: str
+    quantity: Decimal
+    boxes: Decimal | None
+    unit_cost: Decimal
+    model_config = {"from_attributes": True}
+
+
+class RetailPackingOut(BaseModel):
+    id: UUID
+    packing_number: str
+    order_id: UUID
+    order_number: str | None = None
+    customer_id: UUID
+    customer_name: str | None = None
+    customer_mobile: str | None = None
+    packing_date: date
+    status: str
+    box_count: int | None
+    transporter: str | None
+    lr_number: str | None
+    vehicle_number: str | None
+    destination: str | None
+    notes: str | None
+    invoice_id: UUID | None
+    invoice_number: str | None = None
+    cancel_reason: str | None
+    created_at: datetime
+    total_qty: Decimal = Decimal("0")
+    value: Decimal = Decimal("0")       # at the order's prices, incl. GST
+    items: list[RetailPackingItemOut] = []
+
+
+class RetailInvoiceFromPacking(BaseModel):
+    client_ref: str | None = Field(default=None, max_length=64)
+    packing_list_ids: list[UUID] = Field(min_length=1)
+    invoice_date: date | None = None
+    payment_mode: PaymentMode = "credit"
+    amount_paid_now: Decimal | None = Field(default=None, ge=0)
+    collection_mode: CollectionMode = "cash"
+    coupon_code: str | None = Field(default=None, max_length=30)
+    redeem_points: int = Field(default=0, ge=0)
+    round_off: Decimal | None = Field(default=None, ge=-5, le=5)
+    notes: str | None = None

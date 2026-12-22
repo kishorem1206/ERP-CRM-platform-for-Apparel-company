@@ -121,6 +121,23 @@ class RetailReports:
             FROM retail_coupons c
             WHERE c.company_id = :cid AND c.kind = 'birthday' AND (c.created_at AT TIME ZONE '{TZ}')::date BETWEEN :f AND :t
         """, **p)
+        # Order flow (today's position, not the date range): orders not yet
+        # fully packed, their value still to pack, packed goods not yet
+        # invoiced, and advances held (money taken, not yet a sale).
+        orders = await self._one("""
+            SELECT COUNT(DISTINCT o.id) AS open_orders,
+                   COALESCE(SUM(oi.net_amount * GREATEST(oi.quantity - oi.packed_qty, 0) / oi.quantity), 0) AS to_pack_value
+            FROM retail_orders o JOIN retail_order_items oi ON oi.order_id = o.id
+            WHERE o.company_id = :cid AND o.status IN ('open', 'partial')
+        """, **p)
+        unbilled = await self._one("""
+            SELECT COUNT(*) AS packed_not_invoiced FROM retail_packing_lists
+            WHERE company_id = :cid AND status = 'packed'
+        """, **p)
+        advances = await self._one("""
+            SELECT COALESCE(SUM(amount - applied_amount - refunded_amount), 0) AS advances_held
+            FROM retail_order_advances WHERE company_id = :cid AND status = 'active'
+        """, **p)
         returned_value = Decimal(refunds["return_total"])
         gross = Decimal(bills["gross_sales"])
         kpis = {
@@ -134,6 +151,8 @@ class RetailReports:
             **outstanding,
             "points_earned": points["earned"], "points_redeemed_ledger": points["redeemed"],
             "birthday_coupons_made": birthday["made"], "birthday_coupons_used": birthday["used"],
+            "open_orders": orders["open_orders"], "to_pack_value": Decimal(orders["to_pack_value"]).quantize(Decimal("0.01")),
+            "packed_not_invoiced": unbilled["packed_not_invoiced"], "advances_held": advances["advances_held"],
         }
 
         hourly = await self._rows(f"""

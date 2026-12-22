@@ -5231,3 +5231,108 @@ The client books every buyer order as an **Order Booking Form (OBF)**, numbered 
 - No data was changed.
 - The check is `NOT VALID`, so it holds for every new or changed row but leaves those rows as they are.
 - On production, the same migration runs without failing whether or not such rows exist. It is worth counting them there (read-only) before deciding whether to clean them up and validate the check.
+
+## 84. Change request: retail round off, piece discount decimals, bulk PDF (22 Dec 2026)
+
+**Asked by the client:**
+1. Does the MRP include tax? Yes. MRP is GST-inclusive, and GST is backed out of each line. The bill PDF now labels the rows "CGST (incl.)" and "SGST (incl.)", as does the retail return (credit note) PDF.
+2. Round off editable up to ₹5. Example: 498.30 rounds to 498 (−0.30); changing 0.30 to 3.30 makes the total 495.
+3. Bulk PDF download, with filters, wherever there are bills, challans and so on.
+4. A birthday-coupon piece discount showed long decimals; two are enough.
+
+**Built:**
+- **Round off:**
+  - `round_off` (−5 to +5) on the counter bill and on estimate → bill; the server refuses more than ₹5 (ROUND_OFF_TOO_BIG) or a negative total;
+  - the bill screen shows a −/+ button, the amount, and "Auto";
+  - a change holds only while the amount before rounding stays the same;
+  - when the automatic round off is ₹0 the sign starts at "−", since a counter normally takes it off (D-344).
+- **Discount decimals:** the bill PDF's discount % is rounded to 2 decimals.
+- **Bulk PDF** (`/documents/bulk/{kind}`, max 100, one merged PDF or a ZIP):
+  - B2B kinds: invoices, packing lists, delivery challans, order forms;
+  - retail kinds: retail bills, estimates, returns, receipts, orders, packing lists;
+  - filters: customer, agent (B2B only), from/to date, amount (pieces for retail packing lists), status, number contains;
+  - a live count with sample numbers.
+  - The button is on Invoices, Deliveries (packing lists and challans), Order Forms, Retail Bills, Retail Estimates, Retail Returns, Credit Register (receipts), Retail Orders and Retail Packing Lists.
+
+**Tests:** `test_retail_round_off.py` passes; all 3 of its mutations are caught. Harnesses: `bulk-retail.mjs` 39/39, `bulk-retail-ui.mjs` 42/42, `bulk-retail-more.mjs` 34/34.
+
+**Defect:**
+- **D-344:**
+  - **Symptom:** on an invoice that came to a whole rupee, typing 2 in Round off added ₹2 instead of taking it off.
+  - **Root cause:** the sign defaulted to "+" when the automatic round off was ₹0.
+  - **Fix:** it now defaults to "−", both on the counter bill and in Make invoice.
+
+## 85. Change request: retail order flow — Order Form → Packing List → Invoice → Returns (22 Dec 2026)
+
+**Asked by the client:** the B2B billing flow inside Retail: order form, packing list, invoice from packing lists, and returns/credit notes.
+
+**Their choices:**
+- priced at MRP incl. GST, with the retail discount limits, coupons and points;
+- the counter bill stays alongside;
+- cash or credit through the Credit Register, with advances on the order.
+
+**Design (reuse first):**
+- **Retail order (ROF):**
+  - priced by the counter-bill engine (`RetailService._price`), so the order total equals a counter bill of the same lines;
+  - edit only while open with nothing packed;
+  - a customer is required;
+  - due date, ship-to, transport and destination.
+  - **Held stock:** open orders count as held in the SKU picker and stock checks, beside B2B orders.
+- **Advance (RA):**
+  - kept apart from payments, because a payment must belong to an invoice;
+  - it becomes a payment on the invoice, dated when it was received;
+  - it can be refunded, or cancelled if entered by mistake while unused (retail.manage);
+  - cancelling the order refunds it (the refund mode is required);
+  - it has its own receipt PDF.
+- **Packing list (RPL):**
+  - packs against the order; part packing is allowed, but never more than is left (OVER_PACKED);
+  - stock leaves here, FIFO from the retail warehouse;
+  - cancelling it (before it is invoiced) restocks the pieces at their cost and reopens them on the order;
+  - the PDF reuses the B2B packing slip.
+- **Invoice from packing lists:**
+  - one customer's packed lists (MIXED_CUSTOMERS / MIXED_WAREHOUSES / NOT_BILLABLE);
+  - each line is priced at the order's price, item discount and bill discount; a later MRP change does not apply;
+  - coupon, points and round off (±₹5) apply here;
+  - the advance pays first, then cash pays the rest, or credit takes "paid now";
+  - no second stock-out: each line keeps the packing line's cost and stock transaction.
+  - The result is an ordinary retail bill (RI), so the Credit Register, collections, returns, points, reports, print and bulk PDF all work on it unchanged.
+- **Cancelling that invoice:** the packing lists go back to packed and the advance is released; the stock stays out, since it is still packed.
+- **Returns:** the existing retail return restocks at the packing cost. The order's packed quantity is not reduced, because returned goods aren't "unpacked".
+- **Dashboard (today):** open orders, value still to pack, packing lists packed but not invoiced, advances held.
+- **Navigation:** Retail Orders and Retail Packing Lists, under Retail.
+
+**Data:**
+- migration 107 adds `retail_orders`, `retail_order_items`, `retail_order_advances`, `retail_packing_lists` and `retail_packing_items`;
+- it adds `retail_invoice_items.packing_item_id`;
+- RLS is on the three company tables, with grants on the item tables.
+- Applied, downgraded and re-applied locally.
+
+**Tests:**
+- **`test_retail_order_flow.py`:** the whole flow, in one test:
+  - order = counter bill; idempotent; no stock taken; advance; discount limit;
+  - over-packing; FIFO cost 400 / 488; held stock; dashboard figures; locked edit;
+  - cancel a packing list restocks it;
+  - an MRP change before invoicing is ignored; the invoice adds no stock-out; advance applied;
+  - return at the packing cost;
+  - cancel the invoice; mixed customers; close short; refund on cancel; a cash rebill.
+  - 16 of 16 mutations are caught.
+- **`retail-orders-ui.mjs`:** 67/67, two runs in a row (QA Test Co A):
+  - the order screen: customer required; advance over the total refused; the advance-mode dropdown's options, search and pick; box heights;
+  - Pack: defaults to what's left; over-pack refused; box heights; stock −3;
+  - Part packed: Change and Cancel are hidden; an advance needs an amount; receipt PDF; over-refund refused;
+  - Make invoice: disabled until a list is ticked; order price; advance −450; round off; over ₹5 refused; paid now over the balance refused; the received-by dropdown;
+  - the invoice: total 1,500, 500 paid, no second stock-out, on the Credit Register;
+  - close short needs a reason;
+  - bulk PDF for both new kinds (no agent filter, "Pieces", statuses);
+  - the dashboard panel and the nav;
+  - company B gets 404 for the order, packing list, both PDFs and adding an advance, sees nothing in its list, and its bulk count is 0.
+- **Dropdowns:** the collection-mode dropdowns are a fixed list of four, so add-new, dependent and clear don't apply (a mode is always set). Customers are picked with the retail customer picker by mobile, which already offers "Register a new customer".
+
+**Harness notes (no product change):**
+- the order page draws its action buttons twice, once hidden, so the harness clicks the visible one;
+- `bulk-retail-ui.mjs` had used up the stock of the first "Decide Tee" variant over earlier runs, so it now picks a variant with at least 3 in stock.
+
+**Follow-ups (not built):**
+- **E-way bill for retail invoices over ₹50,000:** retail customers have no GSTIN or structured address, and the B2B e-way bill code is built on the B2B customer and invoice. It needs its own small design.
+- **Store credit:** not built, as agreed. A return larger than what's owed is refunded in cash, UPI, card or bank, as now.
+- **SKU size-grid picker on the retail order screen:** optional in the plan; products are added by search or barcode, as on the counter bill.

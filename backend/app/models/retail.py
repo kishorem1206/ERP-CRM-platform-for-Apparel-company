@@ -213,6 +213,8 @@ class RetailInvoiceItem(_LineMixin, Base):
     unit_id: Mapped[Optional[uuid.UUID]] = mapped_column(UUID(as_uuid=True), ForeignKey("units.id"))
     unit_cost: Mapped[Decimal] = mapped_column(Numeric(15, 4), default=Decimal("0"))   # stock cost when billed
     inv_transaction_id: Mapped[Optional[uuid.UUID]] = mapped_column(UUID(as_uuid=True), ForeignKey("inventory_transactions.id"))
+    # Set when the line was billed from a retail packing list (its stock left there).
+    packing_item_id: Mapped[Optional[uuid.UUID]] = mapped_column(UUID(as_uuid=True), ForeignKey("retail_packing_items.id"))
 
     invoice: Mapped["RetailInvoice"] = relationship(back_populates="items")
 
@@ -356,3 +358,142 @@ class RetailReturnItem(Base):
     inv_transaction_id: Mapped[Optional[uuid.UUID]] = mapped_column(UUID(as_uuid=True), ForeignKey("inventory_transactions.id"))
 
     ret: Mapped["RetailReturn"] = relationship(back_populates="items")
+
+
+# ── Retail order flow: Order Form → Packing List → Invoice ──────────────────
+# For retail orders packed or delivered later. Priced like a counter bill
+# (MRP incl. GST, retail discount limits); stock leaves at the packing list;
+# the invoice is an ordinary RetailInvoice made from packing lists, so the
+# credit register, returns, points and reports work on it unchanged.
+
+
+class RetailOrder(_TotalsMixin, Base):
+    __tablename__ = "retail_orders"
+    __table_args__ = (
+        UniqueConstraint("company_id", "order_number", name="uq_retail_orders_number"),
+        UniqueConstraint("company_id", "client_ref", name="uq_retail_orders_client_ref"),
+    )
+
+    id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
+    company_id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), ForeignKey("companies.id"), nullable=False)
+    order_number: Mapped[str] = mapped_column(String(30), nullable=False)
+    client_ref: Mapped[Optional[str]] = mapped_column(String(64))
+    customer_id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), ForeignKey("retail_customers.id"), nullable=False)
+    order_date: Mapped[date] = mapped_column(Date, nullable=False)
+    due_date: Mapped[Optional[date]] = mapped_column(Date)
+    # open / partial (some packed) / completed (all packed or closed short) / cancelled
+    status: Mapped[str] = mapped_column(String(20), nullable=False, default="open")
+    ship_to: Mapped[Optional[str]] = mapped_column(Text)
+    transport_name: Mapped[Optional[str]] = mapped_column(String(150))
+    destination: Mapped[Optional[str]] = mapped_column(String(150))
+    closed_short_at: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True))
+    closed_short_reason: Mapped[Optional[str]] = mapped_column(Text)
+    cancelled_at: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True))
+    cancel_reason: Mapped[Optional[str]] = mapped_column(Text)
+    created_by: Mapped[Optional[uuid.UUID]] = mapped_column(UUID(as_uuid=True), ForeignKey("users.id"))
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    updated_at: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True))
+
+    customer: Mapped["RetailCustomer"] = relationship()
+    items: Mapped[list["RetailOrderItem"]] = relationship(
+        back_populates="order", cascade="all, delete-orphan", order_by="RetailOrderItem.sort_order",
+    )
+    advances: Mapped[list["RetailOrderAdvance"]] = relationship(
+        back_populates="order", order_by="RetailOrderAdvance.created_at",
+    )
+
+
+class RetailOrderItem(_LineMixin, Base):
+    __tablename__ = "retail_order_items"
+
+    id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
+    order_id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), ForeignKey("retail_orders.id", ondelete="CASCADE"), nullable=False)
+    packed_qty: Mapped[Decimal] = mapped_column(Numeric(12, 3), default=Decimal("0"))
+
+    order: Mapped["RetailOrder"] = relationship(back_populates="items")
+
+
+class RetailOrderAdvance(Base):
+    """Money taken on an order before it is invoiced. It is not a sale. When
+    the order is invoiced it becomes a payment on the invoice (dated when it
+    was received); what's left over can be refunded if the order is cancelled
+    or closed short."""
+    __tablename__ = "retail_order_advances"
+    __table_args__ = (
+        UniqueConstraint("company_id", "receipt_number", name="uq_retail_order_advances_number"),
+        UniqueConstraint("company_id", "client_ref", name="uq_retail_order_advances_client_ref"),
+    )
+
+    id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
+    company_id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), ForeignKey("companies.id"), nullable=False)
+    order_id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), ForeignKey("retail_orders.id"), nullable=False)
+    receipt_number: Mapped[str] = mapped_column(String(30), nullable=False)
+    client_ref: Mapped[Optional[str]] = mapped_column(String(64))
+    advance_date: Mapped[date] = mapped_column(Date, nullable=False)
+    amount: Mapped[Decimal] = mapped_column(Numeric(15, 2), nullable=False)
+    applied_amount: Mapped[Decimal] = mapped_column(Numeric(15, 2), default=Decimal("0"))    # moved onto invoices
+    refunded_amount: Mapped[Decimal] = mapped_column(Numeric(15, 2), default=Decimal("0"))
+    refund_mode: Mapped[Optional[str]] = mapped_column(String(20))
+    mode: Mapped[str] = mapped_column(String(20), nullable=False, default="cash")   # cash / upi / card / bank
+    reference: Mapped[Optional[str]] = mapped_column(String(100))
+    status: Mapped[str] = mapped_column(String(20), nullable=False, default="active")  # active / cancelled
+    cancelled_at: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True))
+    cancel_reason: Mapped[Optional[str]] = mapped_column(Text)
+    created_by: Mapped[Optional[uuid.UUID]] = mapped_column(UUID(as_uuid=True), ForeignKey("users.id"))
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+
+    order: Mapped["RetailOrder"] = relationship(back_populates="advances")
+
+
+class RetailPackingList(Base):
+    __tablename__ = "retail_packing_lists"
+    __table_args__ = (
+        UniqueConstraint("company_id", "packing_number", name="uq_retail_packing_lists_number"),
+        UniqueConstraint("company_id", "client_ref", name="uq_retail_packing_lists_client_ref"),
+    )
+
+    id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
+    company_id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), ForeignKey("companies.id"), nullable=False)
+    packing_number: Mapped[str] = mapped_column(String(30), nullable=False)
+    client_ref: Mapped[Optional[str]] = mapped_column(String(64))
+    order_id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), ForeignKey("retail_orders.id"), nullable=False)
+    customer_id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), ForeignKey("retail_customers.id"), nullable=False)
+    packing_date: Mapped[date] = mapped_column(Date, nullable=False)
+    warehouse_id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), ForeignKey("warehouses.id"), nullable=False)
+    status: Mapped[str] = mapped_column(String(20), nullable=False, default="packed")   # packed / invoiced / cancelled
+    box_count: Mapped[Optional[int]] = mapped_column(Integer)
+    transporter: Mapped[Optional[str]] = mapped_column(String(150))
+    lr_number: Mapped[Optional[str]] = mapped_column(String(60))
+    vehicle_number: Mapped[Optional[str]] = mapped_column(String(30))
+    destination: Mapped[Optional[str]] = mapped_column(String(150))
+    notes: Mapped[Optional[str]] = mapped_column(Text)
+    invoice_id: Mapped[Optional[uuid.UUID]] = mapped_column(UUID(as_uuid=True), ForeignKey("retail_invoices.id"))
+    cancelled_at: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True))
+    cancel_reason: Mapped[Optional[str]] = mapped_column(Text)
+    created_by: Mapped[Optional[uuid.UUID]] = mapped_column(UUID(as_uuid=True), ForeignKey("users.id"))
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+
+    order: Mapped["RetailOrder"] = relationship()
+    customer: Mapped["RetailCustomer"] = relationship()
+    items: Mapped[list["RetailPackingItem"]] = relationship(
+        back_populates="packing_list", cascade="all, delete-orphan", order_by="RetailPackingItem.sort_order",
+    )
+
+
+class RetailPackingItem(Base):
+    __tablename__ = "retail_packing_items"
+
+    id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
+    packing_list_id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), ForeignKey("retail_packing_lists.id", ondelete="CASCADE"), nullable=False)
+    order_item_id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), ForeignKey("retail_order_items.id"), nullable=False)
+    product_id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), ForeignKey("products.id"), nullable=False)
+    variant_id: Mapped[Optional[uuid.UUID]] = mapped_column(UUID(as_uuid=True), ForeignKey("product_variants.id"))
+    description: Mapped[str] = mapped_column(String(300), nullable=False)
+    quantity: Mapped[Decimal] = mapped_column(Numeric(12, 3), nullable=False)
+    boxes: Mapped[Optional[Decimal]] = mapped_column(Numeric(10, 2))
+    unit_id: Mapped[Optional[uuid.UUID]] = mapped_column(UUID(as_uuid=True), ForeignKey("units.id"))
+    unit_cost: Mapped[Decimal] = mapped_column(Numeric(15, 4), default=Decimal("0"))   # FIFO cost when packed
+    inv_transaction_id: Mapped[Optional[uuid.UUID]] = mapped_column(UUID(as_uuid=True), ForeignKey("inventory_transactions.id"))
+    sort_order: Mapped[int] = mapped_column(Integer, default=0)
+
+    packing_list: Mapped["RetailPackingList"] = relationship(back_populates="items")

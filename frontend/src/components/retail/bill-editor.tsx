@@ -11,7 +11,7 @@ import { SearchableSelect } from "@/components/shared/searchable-select";
 import {
   RETAIL_ACCENT, newClientRef, previewBill, previewLine, productLabel, rupees,
   couponText, daysToBirthday,
-  type BillPreview, type DraftLine, type RetailCoupon, type RetailCustomer, type RetailEstimate, type RetailProduct, type RetailSettings,
+  type BillPreview, type DraftLine, type RetailCoupon, type RetailCustomer, type RetailEstimate, type RetailOrder, type RetailProduct, type RetailSettings,
 } from "@/lib/retail";
 
 const inputCls =
@@ -22,8 +22,11 @@ export const COLLECTION_MODES = [
 ];
 const lineKey = (p: RetailProduct) => `${p.product_id}:${p.variant_id ?? ""}`;
 
-/** Counter bill (mode "invoice") or estimate (mode "estimate"), GST-inclusive. */
-export function BillEditor({ mode, estimate }: { mode: "invoice" | "estimate"; estimate?: RetailEstimate | null }) {
+/** Counter bill (mode "invoice"), estimate (mode "estimate") or retail order
+ *  (mode "order", packed and invoiced later), GST-inclusive. */
+export function BillEditor({ mode, estimate, order }: {
+  mode: "invoice" | "estimate" | "order"; estimate?: RetailEstimate | null; order?: RetailOrder | null;
+}) {
   const router = useRouter();
   const qc = useQueryClient();
   const { can } = usePermissions();
@@ -42,18 +45,33 @@ export function BillEditor({ mode, estimate }: { mode: "invoice" | "estimate"; e
   const [collectionMode, setCollectionMode] = useState("cash");
   const [validUntil, setValidUntil] = useState("");
   const [notes, setNotes] = useState("");
+  // Order only: delivery and an advance taken with the order.
+  const [dueDate, setDueDate] = useState("");
+  const [shipTo, setShipTo] = useState("");
+  const [transport, setTransport] = useState("");
+  const [destination, setDestination] = useState("");
+  const [advance, setAdvance] = useState("");
+  const [advanceMode, setAdvanceMode] = useState("cash");
+  const [advanceRef, setAdvanceRef] = useState("");
+  const source = estimate ?? order ?? null;
   const [error, setError] = useState("");
 
   // Defaults: bill discount from settings; an estimate being edited loads its own lines.
   useEffect(() => {
-    if (settings.data && billPct === "" && !estimate) setBillPct(String(Number(settings.data.default_discount_pct) || ""));
-  }, [settings.data, billPct, estimate]);
+    if (settings.data && billPct === "" && !source) setBillPct(String(Number(settings.data.default_discount_pct) || ""));
+  }, [settings.data, billPct, source]);
   useEffect(() => {
-    if (!estimate) return;
-    setBillPct(String(Number(estimate.bill_discount_pct) || ""));
-    setValidUntil(estimate.valid_until ?? "");
-    setNotes(estimate.notes ?? "");
-    setLines(estimate.items.map((i) => ({
+    if (!source) return;
+    setBillPct(String(Number(source.bill_discount_pct) || ""));
+    if (estimate) setValidUntil(estimate.valid_until ?? "");
+    if (order) {
+      setDueDate(order.due_date ?? "");
+      setShipTo(order.ship_to ?? "");
+      setTransport(order.transport_name ?? "");
+      setDestination(order.destination ?? "");
+    }
+    setNotes(source.notes ?? "");
+    setLines(source.items.map((i) => ({
       key: `${i.product_id}:${i.variant_id ?? ""}`,
       product: {
         product_id: i.product_id, variant_id: i.variant_id, name: i.description, sku: null, barcode: null,
@@ -61,10 +79,10 @@ export function BillEditor({ mode, estimate }: { mode: "invoice" | "estimate"; e
       },
       quantity: String(Number(i.quantity)), discount: String(Number(i.item_discount_pct) || ""), price: i.unit_price,
     })));
-    if (estimate.customer_id) {
-      api.get(`/retail/customers/${estimate.customer_id}`).then((r) => setCustomer(r.data.data)).catch(() => undefined);
+    if (source.customer_id) {
+      api.get(`/retail/customers/${source.customer_id}`).then((r) => setCustomer(r.data.data)).catch(() => undefined);
     }
-  }, [estimate]);
+  }, [source, estimate, order]);
 
   // Product search (name, SKU or a scanned barcode).
   const [search, setSearch] = useState("");
@@ -124,11 +142,25 @@ export function BillEditor({ mode, estimate }: { mode: "invoice" | "estimate"; e
   });
   const previewError = wantPreview && preview.isError ? parseApiError(preview.error, "Could not work out this bill.") : "";
   const p = wantPreview && preview.data && !preview.isError ? preview.data : null;
-  const totals = p ? {
+  const autoTotals = p ? {
     gross: Number(p.gross_amount), discount: Number(p.discount_amount), coupon: Number(p.coupon_discount),
     points: Number(p.points_discount), taxable: Number(p.taxable_amount),
     gst: Number(p.cgst_amount) + Number(p.sgst_amount), roundOff: Number(p.round_off), total: Number(p.total_amount),
   } : { ...local, coupon: 0, points: 0 };
+
+  // Round off: the bill rounds to the rupee, and the cashier may change it by
+  // up to ₹5 either way (e.g. 498.30 billed as 495). A change holds only while
+  // the amount before rounding stays the same.
+  const round2 = (n: number) => Math.round(n * 100) / 100;
+  const exact = round2(autoTotals.total - autoTotals.roundOff);
+  const [roEdit, setRoEdit] = useState<{ exact: number; sign: 1 | -1; text: string } | null>(null);
+  const roCustom = mode === "invoice" && roEdit && roEdit.exact === exact && roEdit.text.trim() !== "" ? roEdit : null;
+  const customRo = roCustom ? round2(roCustom.sign * Number(roCustom.text)) : null;
+  const roBad = customRo != null && (Number.isNaN(customRo) || Math.abs(customRo) > 5 || exact + customRo < 0);
+  const totals = customRo != null && !roBad ? { ...autoTotals, roundOff: customRo, total: round2(exact + customRo) } : autoTotals;
+  const roSign: 1 | -1 = roEdit && roEdit.exact === exact ? roEdit.sign : autoTotals.roundOff > 0 ? 1 : -1;
+  const roText = roEdit && roEdit.exact === exact ? roEdit.text : Math.abs(autoTotals.roundOff).toFixed(2);
+  const money = (n: number) => rupees(n, Number.isInteger(round2(n)) ? 0 : 2);
   const bdayIn = daysToBirthday(customer?.date_of_birth ?? null);
   const lo = Number(settings.data?.min_discount_pct ?? 0);
   const hi = Number(settings.data?.max_discount_pct ?? 100);
@@ -140,7 +172,10 @@ export function BillEditor({ mode, estimate }: { mode: "invoice" | "estimate"; e
     customer_id: customer?.id ?? null,
     bill_discount_pct: bill,
     notes: notes || null,
-    ...(mode === "invoice" ? { coupon_code: couponCode || null, redeem_points: redeemPoints } : {}),
+    ...(mode === "invoice" ? {
+      coupon_code: couponCode || null, redeem_points: redeemPoints,
+      ...(customRo != null ? { round_off: customRo } : {}),
+    } : {}),
     items: lines.map((l) => ({
       product_id: l.product.product_id, variant_id: l.product.variant_id,
       quantity: Number(l.quantity), item_discount_pct: Number(l.discount) || 0,
@@ -156,6 +191,16 @@ export function BillEditor({ mode, estimate }: { mode: "invoice" | "estimate"; e
           amount_paid_now: paymentMode === "credit" && paidNow ? Number(paidNow) : null, collection_mode: collectionMode,
         })).data.data;
       }
+      if (mode === "order") {
+        const body = {
+          ...payload(), client_ref: order ? null : clientRef.current, due_date: dueDate || null,
+          ship_to: shipTo || null, transport_name: transport || null, destination: destination || null,
+          ...(!order && Number(advance) > 0 ? { advance_amount: Number(advance), advance_mode: advanceMode, advance_reference: advanceRef || null } : {}),
+        };
+        return order
+          ? (await api.put(`/retail/orders/${order.id}`, body)).data.data
+          : (await api.post("/retail/orders", body)).data.data;
+      }
       const body = { ...payload(), valid_until: validUntil || null };
       return estimate
         ? (await api.put(`/retail/estimates/${estimate.id}`, body)).data.data
@@ -165,7 +210,10 @@ export function BillEditor({ mode, estimate }: { mode: "invoice" | "estimate"; e
       qc.invalidateQueries({ queryKey: ["retail-invoices"] });
       qc.invalidateQueries({ queryKey: ["retail-estimates"] });
       qc.invalidateQueries({ queryKey: ["retail-products"] });
-      router.push(mode === "invoice" ? `/sales/retail/invoices/${doc.id}` : `/sales/retail/estimates/${doc.id}`);
+      qc.invalidateQueries({ queryKey: ["retail-orders"] });
+      qc.invalidateQueries({ queryKey: ["retail-order"] });
+      router.push(mode === "invoice" ? `/sales/retail/invoices/${doc.id}`
+        : mode === "order" ? `/sales/retail/orders/${doc.id}` : `/sales/retail/estimates/${doc.id}`);
     },
     onError: (e: unknown) => setError(parseApiError(e, "Could not save.")),
   });
@@ -179,7 +227,11 @@ export function BillEditor({ mode, estimate }: { mode: "invoice" | "estimate"; e
     if (noPrice) return setError(`${productLabel(noPrice.product)} has no MRP — enter its price.`);
     if (mode === "invoice" && paymentMode === "credit" && !customer) return setError("A credit bill needs a customer.");
     if (mode === "invoice" && paymentMode === "credit" && Number(paidNow) > totals.total) return setError("Paid now can't be more than the total.");
+    if (mode === "order" && !customer) return setError("An order needs a customer.");
+    if (mode === "order" && Number(advance) > totals.total) return setError("The advance can't be more than the order total.");
+    if (mode === "order" && dueDate && dueDate < new Date().toISOString().slice(0, 10) && !order) return setError("The due date can't be in the past.");
     if (previewError) return setError(previewError);
+    if (roBad) return setError("Round off can be at most ₹5 either way.");
     save.mutate();
   }
 
@@ -247,7 +299,7 @@ export function BillEditor({ mode, estimate }: { mode: "invoice" | "estimate"; e
                     <td className="px-3 py-2">
                       <p className="font-medium">{productLabel(l.product)}</p>
                       <p className="text-[11px] text-muted-foreground">
-                        GST {Number(l.product.gst_rate)}%{mode === "invoice" && l.product.in_stock !== "0" ? ` · ${stock} in stock` : ""}
+                        GST {Number(l.product.gst_rate)}%{mode !== "estimate" && l.product.in_stock !== "0" ? ` · ${stock} in stock` : ""}
                       </p>
                       {mode === "invoice" && stock > 0 && Number(l.quantity) > stock && (
                         <p className="text-[11px] text-destructive">Only {stock} in stock</p>
@@ -362,11 +414,29 @@ export function BillEditor({ mode, estimate }: { mode: "invoice" | "estimate"; e
             {totals.points > 0 && <Row label={`Points (${p?.points_redeemed ?? redeemPoints})`} value={`− ${rupees(totals.points)}`} />}
             <Row label="Taxable value" value={rupees(totals.taxable)} muted />
             <Row label="GST (incl.)" value={rupees(totals.gst)} muted />
-            {totals.roundOff !== 0 && <Row label="Round off" value={rupees(totals.roundOff)} muted />}
+            {mode === "invoice" ? (
+              <div className="flex items-center justify-between gap-2 text-muted-foreground text-xs">
+                <dt>Round off <span className="text-[10px]">(up to ₹5)</span></dt>
+                <dd className="flex items-center gap-1">
+                  {roCustom && (
+                    <button type="button" onClick={() => setRoEdit(null)} className="px-1.5 text-[11px] underline">Auto</button>
+                  )}
+                  <button type="button" aria-label="Round off sign" title="Take off or add on"
+                    onClick={() => setRoEdit({ exact, sign: roSign === -1 ? 1 : -1, text: roText })}
+                    className="h-7 w-7 rounded-md border border-input text-sm font-semibold text-foreground">
+                    {roSign === -1 ? "−" : "+"}
+                  </button>
+                  <input type="number" min="0" max="5" step="0.01" value={roText} aria-label="Round off"
+                    onChange={(e) => setRoEdit({ exact, sign: roSign, text: e.target.value })}
+                    className={`${inputCls} h-7 w-20 py-0 text-right text-xs`} />
+                </dd>
+              </div>
+            ) : totals.roundOff !== 0 && <Row label="Round off" value={rupees(totals.roundOff)} muted />}
+            {roBad && <p className="text-[11px] text-destructive text-right">Round off can be at most ₹5 either way.</p>}
           </dl>
           <div className="flex items-baseline justify-between border-t border-border pt-3">
             <span className="text-sm font-semibold">Total</span>
-            <span className="text-2xl font-bold tabular-nums">{rupees(totals.total, 0)}</span>
+            <span className="text-2xl font-bold tabular-nums">{money(totals.total)}</span>
           </div>
           {p && p.points_earned > 0 && (
             <p className="text-[11px] text-muted-foreground text-right">
@@ -405,10 +475,46 @@ export function BillEditor({ mode, estimate }: { mode: "invoice" | "estimate"; e
             )}
             {paymentMode === "credit" && (
               <p className="text-[11px] text-muted-foreground">
-                Balance {rupees(Math.max(totals.total - (Number(paidNow) || 0), 0), 0)} due in {settings.data?.credit_days ?? 30} days.
+                Balance {money(Math.max(totals.total - (Number(paidNow) || 0), 0))} due in {settings.data?.credit_days ?? 30} days.
               </p>
             )}
           </div>
+        ) : mode === "order" ? (
+          <>
+            <div className="rounded-2xl border border-border bg-card p-4 space-y-2">
+              <p className="text-xs font-semibold uppercase tracking-wider text-muted-foreground">Delivery</p>
+              <label className="block text-xs text-muted-foreground">Due date
+                <input type="date" value={dueDate} onChange={(e) => setDueDate(e.target.value)} aria-label="Due date" className={`${inputCls} mt-1 h-9 w-full`} />
+              </label>
+              <textarea value={shipTo} onChange={(e) => setShipTo(e.target.value)} rows={2} placeholder="Ship to (address)" aria-label="Ship to"
+                className={`${inputCls} w-full resize-none`} />
+              <input value={transport} onChange={(e) => setTransport(e.target.value)} placeholder="Transport" aria-label="Transport" className={`${inputCls} h-9 w-full`} />
+              <input value={destination} onChange={(e) => setDestination(e.target.value)} placeholder="Destination" aria-label="Destination" className={`${inputCls} h-9 w-full`} />
+            </div>
+            {!order && (
+              <div className="rounded-2xl border border-border bg-card p-4 space-y-2">
+                <p className="text-xs font-semibold uppercase tracking-wider text-muted-foreground">Advance (optional)</p>
+                <div className="flex items-center justify-between gap-3">
+                  <label className="text-sm">Amount (₹)</label>
+                  <input type="number" min="0" step="1" value={advance} placeholder="0" aria-label="Advance amount"
+                    onChange={(e) => setAdvance(e.target.value)} className={`${inputCls} h-9 w-28 text-right`} />
+                </div>
+                {Number(advance) > 0 && (
+                  <>
+                    <div className="flex items-center justify-between gap-3">
+                      <label className="text-sm">Received by</label>
+                      <div className="w-40">
+                        <SearchableSelect value={advanceMode} onChange={(v) => setAdvanceMode(v || "cash")} accent={RETAIL_ACCENT} options={COLLECTION_MODES} />
+                      </div>
+                    </div>
+                    <input value={advanceRef} onChange={(e) => setAdvanceRef(e.target.value)} placeholder="Reference (UPI / cheque no.)" aria-label="Advance reference"
+                      className={`${inputCls} h-9 w-full`} />
+                    <p className="text-[11px] text-muted-foreground">Balance {money(Math.max(totals.total - Number(advance), 0))} on the invoice.</p>
+                  </>
+                )}
+              </div>
+            )}
+          </>
         ) : (
           <div className="rounded-2xl border border-border bg-card p-4 space-y-2">
             <label className="text-xs font-semibold uppercase tracking-wider text-muted-foreground">Valid until</label>
@@ -420,7 +526,9 @@ export function BillEditor({ mode, estimate }: { mode: "invoice" | "estimate"; e
         {error && <p className="text-sm text-destructive">{error}</p>}
         <button type="button" onClick={submit} disabled={save.isPending}
           className="w-full rounded-xl py-3 text-sm font-semibold text-white disabled:opacity-60" style={{ background: RETAIL_ACCENT }}>
-          {save.isPending ? "Saving…" : mode === "invoice" ? `Save bill · ${rupees(totals.total, 0)}` : estimate ? "Save estimate" : "Create estimate"}
+          {save.isPending ? "Saving…" : mode === "invoice" ? `Save bill · ${money(totals.total)}`
+            : mode === "order" ? (order ? "Save order" : `Create order · ${money(totals.total)}`)
+            : estimate ? "Save estimate" : "Create estimate"}
         </button>
       </div>
     </div>

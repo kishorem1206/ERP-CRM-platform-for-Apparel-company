@@ -140,6 +140,15 @@ export default function RetailDashboardPage() {
             <Tile label="Refunds" value={rupees(k.refunds, 0)} sub={plural(Number(k.returns), "return")} />
           </div>
 
+          <Panel title="Retail orders · today">
+            <dl className="grid grid-cols-2 gap-3 text-sm md:grid-cols-4">
+              <div><dt className="text-xs text-muted-foreground">Open orders</dt><dd className="font-semibold"><Link className="hover:underline" href="/sales/retail/orders">{n(k.open_orders)}</Link></dd></div>
+              <div><dt className="text-xs text-muted-foreground">Still to pack</dt><dd className="font-semibold tabular-nums">{rupees(k.to_pack_value, 0)}</dd></div>
+              <div><dt className="text-xs text-muted-foreground">Packed, not invoiced</dt><dd className="font-semibold"><Link className="hover:underline" href="/sales/retail/packing-lists">{plural(n(k.packed_not_invoiced), "packing list")}</Link></dd></div>
+              <div><dt className="text-xs text-muted-foreground">Advances held</dt><dd className="font-semibold tabular-nums">{rupees(k.advances_held, 0)}</dd></div>
+            </dl>
+          </Panel>
+
           <div className="grid gap-4 lg:grid-cols-2">
             <Panel title="Cash">
               <dl className="grid grid-cols-3 gap-3 text-sm">
