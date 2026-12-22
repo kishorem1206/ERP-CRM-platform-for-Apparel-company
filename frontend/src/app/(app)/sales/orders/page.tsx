@@ -374,7 +374,9 @@ function OrderFormModal({ onClose }: { onClose: () => void }) {
         onSubmit={(e) => { e.preventDefault(); if (!blocker) mut.mutate(); }}
       >
         <div className="grid grid-cols-4 gap-3">
-          <div className="col-span-2">
+          {/* First row on its own 12 columns, so both dates show the full year. */}
+          <div className="col-span-4 grid grid-cols-12 gap-3">
+          <div className="col-span-5">
             <label className={labelCls}>Customer *</label>
             {quickCustomer.modal}
             <SearchableSelect
@@ -395,12 +397,12 @@ function OrderFormModal({ onClose }: { onClose: () => void }) {
               </p>
             )}
           </div>
-          <label className="block">
+          <label className="block col-span-3">
             <span className={labelCls}>Buyer PO No. *</span>
             <input value={buyerPo} maxLength={100} onChange={(e) => setBuyerPo(e.target.value)}
               placeholder="The buyer's order number" className={inputCls} />
           </label>
-          <div className="grid grid-cols-2 gap-2">
+          <div className="col-span-4 grid grid-cols-2 gap-2">
             <div>
               <label className={labelCls}>Create Date *</label>
               <DatePicker value={orderDate} onChange={(v) => setOrderDate(v)} required />
@@ -409,6 +411,7 @@ function OrderFormModal({ onClose }: { onClose: () => void }) {
               <label className={labelCls}>Due Date</label>
               <DatePicker value={dueDate} onChange={(v) => setDueDate(v)} />
             </div>
+          </div>
           </div>
 
           <div className="col-span-2">
