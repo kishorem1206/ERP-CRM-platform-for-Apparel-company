@@ -430,13 +430,13 @@ class RetailReports:
         mrp = self._sum(rows, "mrp_value")
         total = self._sum(rows, "total_discount")
         return {
-            "columns": [_col("day", "Date", "date"), _col("bills", "Bills", "int"), _col("mrp_value", "MRP value", "money"),
+            "columns": [_col("day", "Date", "date"), _col("bills", "Bills", "int"), _col("mrp_value", "Sub total", "money"),
                         _col("staff_discount", "Staff discount", "money"), _col("coupon_discount", "Coupons", "money"),
                         _col("points_discount", "Points", "money"), _col("total_discount", "Total discount", "money"),
-                        _col("discount_pct", "% of MRP", "pct"), _col("approved_over_max", "Approved above max", "int")],
+                        _col("discount_pct", "% of sub total", "pct"), _col("approved_over_max", "Approved above max", "int")],
             "rows": rows,
             "totals": [{"label": "Total discount", "value": total, "type": "money"},
-                       {"label": "% of MRP", "value": (total * 100 / mrp).quantize(Decimal("0.1")) if mrp else ZERO, "type": "pct"},
+                       {"label": "% of sub total", "value": (total * 100 / mrp).quantize(Decimal("0.1")) if mrp else ZERO, "type": "pct"},
                        {"label": "Bills above max", "value": sum(r["approved_over_max"] for r in rows), "type": "int"}],
         }
 

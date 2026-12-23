@@ -135,7 +135,7 @@ export default function RetailDashboardPage() {
             <Tile label="Items sold" value={String(n(k.products_sold))} sub="after returns" />
             <Tile label="Outstanding credit" value={rupees(k.outstanding, 0)} sub={`${plural(Number(k.open_bills), "open bill")} · today`} />
             <Tile label="Money received" value={rupees(k.collected, 0)} sub={`${rupees(k.cash_collected, 0)} at the counter · ${rupees(k.credit_collected, 0)} credit collected`} />
-            <Tile label="Discounts given" value={rupees(k.total_discount, 0)} sub={n(k.mrp_value) ? `${(n(k.total_discount) * 100 / n(k.mrp_value)).toFixed(1)}% of MRP` : undefined} />
+            <Tile label="Discounts given" value={rupees(k.total_discount, 0)} sub={n(k.mrp_value) ? `${(n(k.total_discount) * 100 / n(k.mrp_value)).toFixed(1)}% of sub total` : undefined} />
             <Tile label="Points redeemed" value={String(n(k.points_redeemed))} sub={`${n(k.points_earned)} earned`} />
             <Tile label="Refunds" value={rupees(k.refunds, 0)} sub={plural(Number(k.returns), "return")} />
           </div>

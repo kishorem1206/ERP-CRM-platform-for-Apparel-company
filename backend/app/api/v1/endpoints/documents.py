@@ -748,7 +748,7 @@ def _retail_lines(items) -> list[dict]:
 
 
 def _retail_totals(doc, coupon_code: str | None = None) -> list[tuple[str, str]]:
-    rows = [("MRP value", inr(doc.gross_amount))]
+    rows = [("Sub total", inr(doc.gross_amount))]
     if doc.discount_amount:
         rows.append(("Discount", f"- {inr(doc.discount_amount)}"))
     if getattr(doc, "coupon_discount", 0):

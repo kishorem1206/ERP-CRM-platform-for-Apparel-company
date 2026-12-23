@@ -121,7 +121,7 @@ export function InvoiceFromPacking({ lists, onClose }: { lists: RetailPackingLis
           {preview.isLoading && <p className="text-xs text-muted-foreground">Working it out…</p>}
           {p && (
             <>
-              <Row label="MRP value" value={rupees(p.gross_amount)} />
+              <Row label="Sub total" value={rupees(p.gross_amount)} />
               {Number(p.discount_amount) > 0 && <Row label="Discount" value={`− ${rupees(p.discount_amount)}`} />}
               {Number(p.coupon_discount) > 0 && <Row label={`Coupon ${p.coupon_code ?? ""}`} value={`− ${rupees(p.coupon_discount)}`} />}
               {Number(p.points_discount) > 0 && <Row label={`Points (${p.points_redeemed})`} value={`− ${rupees(p.points_discount)}`} />}

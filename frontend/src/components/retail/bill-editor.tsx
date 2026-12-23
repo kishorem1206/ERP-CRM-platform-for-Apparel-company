@@ -408,7 +408,7 @@ export function BillEditor({ mode, estimate, order }: {
             <p className="text-[11px] text-muted-foreground">Discount allowed: {lo > 0 ? `${lo}–` : "up to "}{hi}%</p>
           )}
           <dl className="space-y-1 text-sm border-t border-border pt-3">
-            <Row label="MRP value" value={rupees(totals.gross)} />
+            <Row label="Sub total" value={rupees(totals.gross)} />
             {totals.discount > 0 && <Row label="Discount" value={`− ${rupees(totals.discount)}`} />}
             {totals.coupon > 0 && <Row label={`Coupon ${p?.coupon_code ?? ""}`} value={`− ${rupees(totals.coupon)}`} />}
             {totals.points > 0 && <Row label={`Points (${p?.points_redeemed ?? redeemPoints})`} value={`− ${rupees(totals.points)}`} />}
